@@ -161,6 +161,8 @@ func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator i
 	})
 }
 
+const ztapiXcloudGLMFreeCacheKey20261128 = "glm-5.2/" + ZTAPIProtocolOpenAICompatible + "/channel:8/tier:1/" + ZTAPIBillingDimensionCacheWrite5m
+
 func ztapiXcloudCostZeroRetail20261128(source *ZTAPIModelPriceSource) error {
 	if _, err := ztapiXcloudRules20261128(source); err != nil {
 		return err
@@ -181,12 +183,27 @@ func ztapiXcloudCostZeroRetail20261128(source *ZTAPIModelPriceSource) error {
 	}
 	for i, rule := range rules {
 		for dimension, price := range rule.Sale {
-			if ztapiSameDecimal(price, "0") {
-				return fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s/%s/channel:%d/tier:%d/%s (generic cost gate requires positive retail; candidate remains unpublished)", source.SourceModel, protocol, channel, i+1, dimension)
+			key := fmt.Sprintf("%s/%s/channel:%d/tier:%d/%s", source.SourceModel, protocol, channel, i+1, dimension)
+			if ztapiSameDecimal(price, "0") && key != ztapiXcloudGLMFreeCacheKey20261128 {
+				return fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s (candidate remains unpublished)", key)
 			}
 		}
 	}
 	return nil
+}
+
+func ztapiXcloudFreeGLMCacheSnapshotMatches20261128(db *gorm.DB) bool {
+	var config ZTAPIModelConfig
+	var snapshot ZTAPIModelPublicationSnapshot
+	var source ZTAPIModelPriceSource
+	if db.Where("source_model = ? AND published = ?", "glm-5.2", true).First(&config).Error != nil || config.PublicationSnapshotID <= 0 ||
+		db.First(&snapshot, config.PublicationSnapshotID).Error != nil || snapshot.ModelConfigID != config.ID || snapshot.ModelVersion != config.Version ||
+		snapshot.PriceSourceID <= 0 || db.First(&source, snapshot.PriceSourceID).Error != nil || ztapiValidateXcloudSnapshot20261128(&source, &snapshot) != nil {
+		return false
+	}
+	var rules []ztapiABFrozenSaleRule
+	return ztapiSameDecimal(source.CacheWrite5mPerMillion, "0") && common.UnmarshalJsonStr(source.TokenPriceRulesJSON, &rules) == nil &&
+		len(rules) == 1 && ztapiSameDecimal(rules[0].Sale[ZTAPIBillingDimensionCacheWrite5m], "0")
 }
 
 func ztapiXcloudCloneCostProof20261128(proof ZTAPIReferralCostAttestation) (ZTAPIReferralCostAttestation, error) {
@@ -235,8 +252,8 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 		for dimension, cash := range quote.CashRates {
 			key := fmt.Sprintf("%s/%s/channel:%d/tier:%d/%s", source.SourceModel, snapshot.Protocol, channel, i+1, dimension)
 			price := rules[i].Sale[dimension]
-			if ztapiSameDecimal(price, "0") {
-				return invalid, fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s (generic cost gate requires positive retail; candidate remains unpublished)", key)
+			if ztapiSameDecimal(price, "0") && (key != ztapiXcloudGLMFreeCacheKey20261128 || !cash.IsZero()) {
+				return invalid, fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s (candidate remains unpublished)", key)
 			}
 			envelope, ok := usage[key]
 			if !ok || envelope.VerificationID != verificationID || strings.TrimSpace(envelope.ReceiptReference) == "" ||

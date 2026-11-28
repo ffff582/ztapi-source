@@ -131,7 +131,8 @@ func EvaluateZTAPIReferralPriceGate(in ZTAPIReferralPriceGateInput) (ZTAPIReferr
 			}
 			d[i] = parsed
 		}
-		if !valid || !d[0].IsPositive() || !d[2].IsPositive() || !d[4].IsPositive() || !d[5].IsPositive() || d[3].GreaterThan(decimal.NewFromInt(1)) {
+		freeGLMCache := item.Key == ztapiXcloudGLMFreeCacheKey20261128 && d[0].IsZero() && d[1].IsZero() && d[6].IsZero()
+		if !valid || (!d[0].IsPositive() && !freeGLMCache) || !d[2].IsPositive() || !d[4].IsPositive() || !d[5].IsPositive() || d[3].GreaterThan(decimal.NewFromInt(1)) {
 			block(item.Key + ":amount_or_multiplier_unknown")
 			continue
 		}

@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // A protected operator-reviewed cost envelope is not a user or admin API input.
@@ -230,7 +231,8 @@ func ZTAPIReferralCatalogIdentity(ctx context.Context, db *gorm.DB) (string, []s
 		routes = append(routes, item)
 	}
 	var options []Option
-	if err := db.Select([]string{"key", "value"}).Where(commonKeyCol+" IN ?", []string{"GroupRatio", "ModelRatio", "CompletionRatio", "ModelPrice", "CacheRatio", "CreateCacheRatio", "CreateCacheRatio1h", "CreateCacheRatio5m"}).Order(commonKeyCol).Find(&options).Error; err != nil {
+	keyColumn := clause.Column{Name: "key"}
+	if err := db.Select([]string{"key", "value"}).Where(clause.IN{Column: keyColumn, Values: []any{"GroupRatio", "ModelRatio", "CompletionRatio", "ModelPrice", "CacheRatio", "CreateCacheRatio", "CreateCacheRatio1h", "CreateCacheRatio5m"}}).Order(clause.OrderByColumn{Column: keyColumn}).Find(&options).Error; err != nil {
 		return "", nil, err
 	}
 	sort.Strings(required)
@@ -268,6 +270,11 @@ func ProductionZTAPIReferralReadiness(ctx context.Context, db *gorm.DB, at time.
 	}
 	if (proof.CatalogSHA256 != fingerprint && !transition) || !reflect.DeepEqual(gate.RequiredKeys, required) {
 		return input, []string{"catalog_prices_or_routes_changed_since_cost_review"}, nil
+	}
+	for _, item := range gate.Items {
+		if item.Key == ztapiXcloudGLMFreeCacheKey20261128 && ztapiSameDecimal(item.CustomerRevenue, "0") && !ztapiXcloudFreeGLMCacheSnapshotMatches20261128(db.WithContext(ctx)) {
+			return input, []string{"xcloud_free_cache_snapshot_missing_or_changed"}, nil
+		}
 	}
 	for _, key := range required {
 		if strings.Contains(key, "/spec:image_sale_") {

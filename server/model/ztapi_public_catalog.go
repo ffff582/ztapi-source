@@ -314,6 +314,10 @@ func ztapiPublicOfficialUSD(rawCost, currency string, fraction decimal.Decimal, 
 }
 
 func ztapiPublicTokenPriceRules(raw string, dimensions []string) ([]ZTAPIPublicTokenPriceRule, error) {
+	return ztapiPublicTokenPriceRulesWithFreeGLMCache(raw, dimensions, false)
+}
+
+func ztapiPublicTokenPriceRulesWithFreeGLMCache(raw string, dimensions []string, freeGLMCache bool) ([]ZTAPIPublicTokenPriceRule, error) {
 	var frozen []struct {
 		Conditions []string          `json:"conditions"`
 		Sale       map[string]string `json:"sale"`
@@ -325,7 +329,8 @@ func ztapiPublicTokenPriceRules(raw string, dimensions []string) ([]ZTAPIPublicT
 	for _, rule := range frozen {
 		for _, dimension := range dimensions {
 			price, err := decimal.NewFromString(rule.Sale[dimension])
-			if err != nil || !price.IsPositive() {
+			free := freeGLMCache && len(frozen) == 1 && dimension == ZTAPIBillingDimensionCacheWrite5m && price.IsZero()
+			if err != nil || (!price.IsPositive() && !free) {
 				return nil, fmt.Errorf("frozen token pricing rule lacks %s", dimension)
 			}
 		}
@@ -867,7 +872,9 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			PricingVersion:         fmt.Sprintf("ztapi-snapshot-%d", publication.SnapshotID),
 		}
 		if publication.TokenPriceRulesJSON != "" {
-			rules, err := ztapiPublicTokenPriceRules(publication.TokenPriceRulesJSON, publication.BillingDimensions)
+			freeGLMCache := publication.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) && publication.SourceModel == "glm-5.2" &&
+				publication.Protocol == ZTAPIProtocolOpenAICompatible && len(publication.AllowedChannelIDs) == 1 && publication.AllowedChannelIDs[0] == 8
+			rules, err := ztapiPublicTokenPriceRulesWithFreeGLMCache(publication.TokenPriceRulesJSON, publication.BillingDimensions, freeGLMCache)
 			if err != nil {
 				continue
 			}

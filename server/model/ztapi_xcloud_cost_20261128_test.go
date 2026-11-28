@@ -437,6 +437,56 @@ func TestZTAPIXcloudCost20261128RejectsMismatchedOrChangedOldProof(t *testing.T)
 	}
 }
 
+func TestZTAPIXcloudCost20261128GLM52FreeFiveMinuteCache(t *testing.T) {
+	const key = "glm-5.2/openai_compatible/channel:8/tier:1/cache_write_5m"
+	f := setupXcloudCost20261128(t, "glm-5.2", "\u56fd\u4ea7\u5206\u7ec4", 8)
+	receipt := f.usage[key]
+	require.NotEmpty(t, receipt.ReceiptReference)
+	delete(f.usage, key)
+	_, err := ApplyZTAPIXcloudPublicationWithCost20261128(t.Context(), 9, f.req, f.usage, f.install(t))
+	require.ErrorContains(t, err, "receipt-bound usage")
+	f.unchanged(t)
+	fee := receipt
+	fee.PlatformFee = "0.000001"
+	f.usage[key] = fee
+	_, err = ApplyZTAPIXcloudPublicationWithCost20261128(t.Context(), 9, f.req, f.usage, f.install(t))
+	require.ErrorContains(t, err, key)
+	f.unchanged(t)
+
+	f.usage[key] = receipt
+	result, err := ApplyZTAPIXcloudPublicationWithCost20261128(t.Context(), 9, f.req, f.usage, f.install(t))
+	require.NoError(t, err)
+	require.Equal(t, []int{8}, result.ChannelIDs())
+	rows, err := loadZTAPIQuotedPublications(f.f.db)
+	require.NoError(t, err)
+	items := buildZTAPIPublicCatalog(rows)
+	found := false
+	for _, item := range items {
+		if item.ModelName != "zt-glm-5.2" {
+			continue
+		}
+		found = true
+		require.Len(t, item.TokenPriceRules, 1)
+		require.Equal(t, "0.0000000000", item.TokenPriceRules[0].SaleUSD["cache_write_5m"])
+		require.True(t, decimal.RequireFromString(item.TokenPriceRules[0].SaleUSD["cache_write_1h"]).IsPositive())
+	}
+	require.True(t, found)
+	input, blockers, err := ProductionZTAPIReferralReadiness(t.Context(), f.f.db, time.Now())
+	require.NoError(t, err)
+	require.Empty(t, blockers)
+	require.Contains(t, input.PriceGate.RequiredKeys, key)
+	for _, item := range input.PriceGate.Items {
+		if item.Key == key {
+			require.Equal(t, "0", item.SupplierCostUpperBound)
+			require.Equal(t, "0", item.PlatformFee)
+			require.Contains(t, item.Evidence, receipt.ReceiptReference)
+		}
+	}
+	verdict, err := EvaluateZTAPIReferralPriceGate(input.PriceGate)
+	require.NoError(t, err)
+	require.True(t, verdict.Allowed, verdict.BlockedReasons)
+}
+
 func TestZTAPIXcloudCost20261128KimiZeroPriceBlocker(t *testing.T) {
 	f := setupXcloudCost20261128(t, "kimi-k3", "\u56fd\u4ea7\u5206\u7ec4", 8)
 	_, err := ApplyZTAPIXcloudPublicationWithCost20261128(t.Context(), 9, f.req, f.usage, f.install(t))
