@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "621e1399f9df228a200560f4d50087b035c3ecf0",
+  "release_commit": "ef84936a342d3c2e3c3afaa35bb8c4c1f71fc47f",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-621e1399f9df228a200560f4d50087b035c3ecf0",
+  "source_tag": "production-ef84936a342d3c2e3c3afaa35bb8c4c1f71fc47f",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "9e95ab0d2f4da3fab5567a7024e70a57e6f852c4413d8978ac0ee082abd9f359",
+      "sha256": "8b144a4385e096ed92b679e52d6dfb7ca72929de9ab4430e488420c2c7af0be2",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "ee7933d4a4eaae0e9ef60ae735da33a0e6528271ecac2005392f83a28396e55c",
+      "sha256": "787c3fdfa31265b866df142a07e7b4fe94245c9c0d3ec1951db8a7fde2d96f19",
       "size": 942
     },
     {
@@ -12746,13 +12746,13 @@
     },
     {
       "path": "web/console/src/api/contracts.token-pricing.test.ts",
-      "sha256": "d662d145889fbeab1ec8f99fe2ff3f2b4f2e739f494ce1ac41bd8bd30c561fd7",
-      "size": 4256
+      "sha256": "aa84af1878cea30c4483dfbe7f228617060024a8fce8e929e4fcc48652ec1a42",
+      "size": 5560
     },
     {
       "path": "web/console/src/api/contracts.ts",
-      "sha256": "94f8eb3f821d53504d36f106055408da6d1c8e889619783ad49bbae56d21665a",
-      "size": 48150
+      "sha256": "10309960dcf677ceba7cf65e96e60c97ba626074a774827b01d5c08aa272d328",
+      "size": 48572
     },
     {
       "path": "web/console/src/api/playground.test.ts",

@@ -384,14 +384,15 @@ function parseRequiredStringRecord(value: unknown): Record<string, string> {
   return result;
 }
 
-function parseDecimalStringRecord(value: unknown): Record<string, string> {
+function parseDecimalStringRecord(value: unknown, explicitlyFreeDimension?: string): Record<string, string> {
   if (!isRecord(value)) {
     throw new DataContractError();
   }
 
   const result: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (!requiredString(key) || !positiveDecimalString(entry)) {
+    const explicitZero = key === explicitlyFreeDimension && typeof entry === 'string' && /^0(?:\.0+)?$/.test(entry);
+    if (!requiredString(key) || (!positiveDecimalString(entry) && !explicitZero)) {
       throw new DataContractError();
     }
     result[key] = entry;
@@ -701,7 +702,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
     throw new DataContractError();
   }
   const tokenPriceRules: UserModelTokenPriceRule[] | undefined = hasTokenTiers
-    ? (value.token_price_rules as unknown[]).map((rule) => {
+    ? (value.token_price_rules as unknown[]).map((rule, _index, tiers) => {
       if (!isRecord(rule) || ![2, 3].includes(Object.keys(rule).length) ||
         Object.keys(rule).some((key) => !['conditions', 'sale_usd', 'official_usd'].includes(key)) ||
         !Object.prototype.hasOwnProperty.call(rule, 'conditions') ||
@@ -709,7 +710,9 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
         throw new DataContractError();
       }
       const conditions = parseStringArray(rule.conditions);
-      const ruleSaleUSD = parseDecimalStringRecord(rule.sale_usd);
+      const freeDimension = value.model_name === 'zt-glm-5.2' && value.provider_family === 'glm' &&
+        protocol === 'openai_compatible' && tiers.length === 1 && conditions.length === 0 ? 'cache_write_5m' : undefined;
+      const ruleSaleUSD = parseDecimalStringRecord(rule.sale_usd, freeDimension);
       const ruleOfficialUSD = rule.official_usd === undefined ? {} : parseDecimalStringRecord(rule.official_usd);
       if (
         new Set(conditions).size !== conditions.length ||
