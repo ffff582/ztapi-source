@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "5781a8e27ddd35bdb9eac029081aba7ee368745a",
+  "release_commit": "36c85d79869dbdbdd1e207f9623624e3cdc9d947",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-5781a8e27ddd35bdb9eac029081aba7ee368745a",
+  "source_tag": "production-36c85d79869dbdbdd1e207f9623624e3cdc9d947",
   "files": [
     {
       "path": ".dockerignore",
@@ -31,8 +31,8 @@
     },
     {
       "path": ".github/workflows/ztapi-financial-ci.yml",
-      "sha256": "8c4cfc4136db8ab8d459a5d0fe4ccd4617e17ebca94d21cfdede45e8708645ae",
-      "size": 17664
+      "sha256": "1fa212c46c870921204800dc068f5f0122f65187754a2c72568fbcd9cafce1c9",
+      "size": 17733
     },
     {
       "path": ".github/workflows/ztapi-production-alert-acceptance.yml",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "7557513d3d7c03603af8e356352cadf5e0c0d9f2910aa5de8192d97a51741137",
+      "sha256": "9bff87a00946bc1a2a97b8072d79cfb0cfa2fe8dac97e497ff0d596cc9eeef96",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "275bdb6c154f77f780d93439215627e2b8660c9b27d1acc249077f98a8f9afe6",
+      "sha256": "56fce010ce43cfb094244227eea343dc81949167783df216851feef326308f17",
       "size": 942
     },
     {
@@ -12866,8 +12866,8 @@
     },
     {
       "path": "web/console/src/app/router.test.tsx",
-      "sha256": "7c32a3d79452f9b1e3575323a1c3009714c217322e668a1f995c2961328f80f9",
-      "size": 8380
+      "sha256": "19c68e2dc81bea9461427a66791fc8ea3b14d7cd5de36fe3b957563260e16da0",
+      "size": 9017
     },
     {
       "path": "web/console/src/app/router.tsx",
@@ -13206,8 +13206,8 @@
     },
     {
       "path": "web/console/src/features/logs/logs.test.tsx",
-      "sha256": "0b10a7eacbb69dab1651ccbf64a4e283e5a722fc20ed471e9f22df3c90d64d59",
-      "size": 12688
+      "sha256": "fe92cd947d14f223bd26a6a45b34abb990d68f7da849d92876569f200aec5f10",
+      "size": 12657
     },
     {
       "path": "web/console/src/features/models/EmbeddingCatalog.browser.mjs",

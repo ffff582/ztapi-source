@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { RouterProvider } from 'react-router-dom';
 import { afterEach, vi } from 'vitest';
 import { clearAuthSession } from '../api/client';
@@ -39,36 +39,28 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
-function renderWithProviders(path: string, authenticated: boolean) {
-  vi.stubGlobal(
-    'fetch',
-    vi.fn().mockResolvedValue(
-      authenticated
-        ? jsonResponse({
-            success: true,
-            data: {
-              access_token: 'memory-token',
-              expires_in: 900,
-              user: {
-                id: 1,
-                username: 'alice',
-                role: 1,
-                group: 'default',
-              },
-            },
-          })
-        : jsonResponse(
-            { success: false, message: 'unauthorized' },
-            401,
-          ),
-    ),
-  );
+async function renderWithProviders(path: string, authenticated: boolean) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (input === '/api/auth/refresh') {
+      return authenticated
+        ? jsonResponse({ success: true, data: {
+          access_token: 'memory-token', expires_in: 900,
+          user: { id: 1, username: 'alice', role: 1, group: 'default' },
+        } })
+        : jsonResponse({ success: false, message: 'unauthorized' }, 401);
+    }
+    if (input === '/api/user/models' && authenticated) {
+      return jsonResponse({ success: true, data: [], catalog: [] });
+    }
+    return jsonResponse({ success: false, message: 'not configured in route fixture' }, 404);
+  }));
 
-  render(
-    <AppProviders>
-      <RouterProvider router={createZTAPIRouter([path])} />
-    </AppProviders>,
-  );
+  const router = createZTAPIRouter([path]);
+  // Commit the refresh and effect-driven redirects before querying the destination DOM.
+  await act(async () => {
+    render(<AppProviders><RouterProvider router={router} /></AppProviders>);
+  });
+  return router;
 }
 
 it('renders the ZTAPI home route', async () => {
@@ -113,7 +105,7 @@ it.each([
   ['/forgot-password', '找回密码'],
   ['/reset-password?email=alice%40example.com&token=one-time-token', '设置新密码'],
 ])('renders the unauthenticated %s route', async (path, heading) => {
-  renderWithProviders(path, false);
+  await renderWithProviders(path, false);
 
   expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
 });
@@ -132,19 +124,25 @@ it.each([
   ['/console/support', '平台客服'],
   ['/console/wallet', '余额充值'],
 ])('renders the authenticated %s route', async (path, heading) => {
-  renderWithProviders(path, true);
+  const legacy = path === '/console/test';
+  const router = await renderWithProviders(legacy ? path + '?model=route-fixture' : path, true);
+  if (legacy) {
+    expect(router.state.location.pathname).toBe('/console/workbench/text');
+    expect(router.state.location.search).toBe('?model=route-fixture');
+    expect(router.state.historyAction).toBe('REPLACE');
+  }
 
   expect(await screen.findByRole('heading', { name: heading })).toBeInTheDocument();
 });
 
 it('protects the standalone support route from unauthenticated access', async () => {
-  renderWithProviders('/console/support', false);
+  await renderWithProviders('/console/support', false);
   expect(await screen.findByRole('heading', { name: '登录 ZTAPI' })).toBeVisible();
   expect(screen.queryByLabelText('客服聊天')).toBeNull();
 });
 
 it('keeps model support and integration guidance in the console navigation', async () => {
-  renderWithProviders('/console', true);
+  await renderWithProviders('/console', true);
 
   await screen.findByRole('heading', { name: '看板' });
   expect(screen.getByRole('link', { name: '模型市场' })).toHaveAttribute(
@@ -163,7 +161,7 @@ it('keeps model support and integration guidance in the console navigation', asy
 
 it('switches the public site to English and persists the language without changing technical values', async () => {
   vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('zh-CN');
-  renderWithProviders('/', false);
+  await renderWithProviders('/', false);
 
   await screen.findByRole('heading', { name: '一个接口，连接主流 AI 模型' }, { timeout: 10_000 });
   const switcher = await screen.findByRole('button', { name: '切换到英文' });
@@ -182,7 +180,7 @@ it('switches the public site to English and persists the language without changi
 it('defaults to Chinese for a first-time visitor without a saved preference', async () => {
   vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('fr-FR');
 
-  renderWithProviders('/register', false);
+  await renderWithProviders('/register', false);
 
   expect(await screen.findByRole('heading', { name: '创建 ZTAPI 账号' })).toBeVisible();
   expect(screen.getByRole('navigation', { name: '公共导航' })).toBeVisible();
@@ -194,7 +192,7 @@ it('keeps a manually saved ZTAPI language ahead of navigator.language', async ()
   localStorage.setItem('ztapi.locale', 'zh-CN');
   vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('en-US');
 
-  renderWithProviders('/login', false);
+  await renderWithProviders('/login', false);
 
   expect(await screen.findByRole('heading', { name: '登录 ZTAPI' })).toBeVisible();
   expect(screen.getByRole('navigation', { name: '公共导航' })).toBeVisible();
@@ -203,7 +201,7 @@ it('keeps a manually saved ZTAPI language ahead of navigator.language', async ()
 it('uses a compatible saved i18next language when no ZTAPI preference exists', async () => {
   localStorage.setItem('i18nextLng', 'en-US');
 
-  renderWithProviders('/login', false);
+  await renderWithProviders('/login', false);
 
   expect(await screen.findByRole('heading', { name: 'Sign in to ZTAPI' })).toBeVisible();
   expect(screen.getByRole('button', { name: 'Switch to Chinese' })).toBeVisible();
@@ -230,7 +228,7 @@ it.each([
   ['/console/wallet', true, 'Add funds'],
 ])('renders fixed copy in English on %s', async (path, authenticated, heading) => {
   localStorage.setItem('ztapi.locale', 'en');
-  renderWithProviders(path, authenticated);
+  await renderWithProviders(path, authenticated);
 
   expect(await screen.findByRole('heading', { name: heading }, { timeout: 10_000 })).toBeVisible();
 }, 15_000);
