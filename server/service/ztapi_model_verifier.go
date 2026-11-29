@@ -943,10 +943,22 @@ func performZTAPIOpenAIProbe(
 	defer response.Body.Close()
 	if collectReceipt {
 		receipt.StatusCode = response.StatusCode
-		for _, name := range []string{"X-Request-ID", "Request-ID", "X-Aihub-Request-ID"} {
-			if id := ztapiProbeReceiptID20261128(response.Header.Get(name), key); id != "" {
-				receipt.RequestID = id
-				break
+		if request.URL.Scheme == "https" && strings.EqualFold(request.URL.Host, "www.xcloudtoken.com") {
+			// On Xcloud the edge trace is not the supplier ledger's request ID.
+			var ledgerID string
+			if ids := response.Header.Values(common.RequestIdKey); len(ids) == 1 {
+				ledgerID = ztapiProbeReceiptID20261128(ids[0], key)
+			}
+			receipt.RequestID = ledgerID
+			if ledgerID == "" {
+				defer func() { receipt.RequestID, receipt.Complete = "", false }()
+			}
+		} else {
+			for _, name := range []string{"X-Request-ID", "Request-ID", "X-Aihub-Request-ID"} {
+				if id := ztapiProbeReceiptID20261128(response.Header.Get(name), key); id != "" {
+					receipt.RequestID = id
+					break
+				}
 			}
 		}
 	}

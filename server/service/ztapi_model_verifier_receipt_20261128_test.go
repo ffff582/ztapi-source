@@ -120,6 +120,41 @@ func TestZTAPIProbeReceipt20261128UsesOnlyExplicitRequestIDs(t *testing.T) {
 	}
 }
 
+func TestZTAPIProbeReceiptXcloudLedgerRequestID(t *testing.T) {
+	const ledger = "2026112900000000000000000000000fixture"
+	for _, tc := range []struct {
+		name, host, want string
+		ids              []string
+	}{
+		{"ledger_not_proxy", "www.xcloudtoken.com", ledger, []string{ledger}},
+		{"other_supplier", "gateway.example", "req-proxy", []string{ledger}},
+		{"different_origin", "www.xcloudtoken.com.example", "req-proxy", []string{ledger}},
+		{"invalid_is_not_a_bill", "www.xcloudtoken.com", "", []string{"sk-synthetic-secret"}},
+		{"duplicate_is_ambiguous", "www.xcloudtoken.com", "", []string{ledger, "req-other"}},
+		{"missing_is_not_a_bill", "www.xcloudtoken.com", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, stream := range []bool{false, true} {
+				client := &http.Client{Transport: ztapiVerifierRoundTripFunc(func(*http.Request) (*http.Response, error) {
+					headers := make(http.Header)
+					headers.Set("X-Request-ID", "req-proxy")
+					for _, id := range tc.ids {
+						headers.Add(common.RequestIdKey, id)
+					}
+					return &http.Response{StatusCode: 200, Header: headers,
+						Body: io.NopCloser(strings.NewReader(ztapiReceiptBody20261128(false, stream, ztapiReceiptChatUsage20261128)))}, nil
+				})}
+				var receipts []model.ZTAPIModelProbeReceipt20261128
+				_, _, err := performZTAPIOpenAIProbe(context.Background(), client, "https://"+tc.host+"/v1/chat/completions", "synthetic-key", "gpt-6.2-sol", stream, &receipts)
+				require.NoError(t, err)
+				require.Len(t, receipts, 1)
+				require.Equal(t, tc.want, receipts[0].RequestID)
+				require.Equal(t, tc.want != "", receipts[0].Complete)
+			}
+		})
+	}
+}
+
 type ztapiReceiptBrokenBody20261128 struct {
 	*strings.Reader
 }
