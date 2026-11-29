@@ -308,6 +308,13 @@ jobs:
           go test ./model ./service ./controller -run '^TestCNY' -count=1 -v
           go test ./service -run '^TestWalletFundingLedgerMySQLIntegration$' -count=1 -v
 
+      - name: Verify guarded Xcloud prices and settlement
+        working-directory: server
+        run: >-
+          go test ./model ./service ./finance ./relay ./relay/channel ./cmd/ztapi-xcloud-r54-price
+          -run '^Test(TokenQuotaGuard|ZTAPITokenGuard|R54Candidate|CandidatePriceCommand|GuardNativeClaude|TokenGuard)'
+          -count=1 -timeout=5m
+
       - name: Stop isolated cached MySQL
         if: always()
         run: bash tools/ci-local-service.sh stop mysql

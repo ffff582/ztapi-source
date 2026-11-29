@@ -8,6 +8,7 @@ import { OfficialPriceReference } from './OfficialPriceReference';
 import { UsageBillingNote } from '../../components/UsageBillingNote';
 import { useLocale } from '../../i18n/locale';
 import { ImageSalePricing } from './ImageSalePricing';
+import { OrderRoundingNote } from './OrderRoundingNote';
 import {
   parseUserModelCatalog,
   type UserModelCatalogItem,
@@ -440,6 +441,7 @@ export function SupportedModelsPage() {
                                 })}
                               </ul>
                             )}
+                            {item.order_rounding && <OrderRoundingNote rule={item.order_rounding} />}
                             {!item.image_sale && <OfficialPriceReference reference={item.official_reference} />}
                           </td>
                           <td className="model-support-actions" role="cell">

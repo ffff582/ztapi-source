@@ -20,7 +20,7 @@ func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Reque
 		if err != nil || info.ZTAPIPublicationSnapshot == nil {
 			return
 		}
-		if info.ZTAPIPublicationSnapshot.PricePolicy == types.ZTAPIXcloudPricePolicy20261128 {
+		if types.IsZTAPIXcloud20261128Policy(info.ZTAPIPublicationSnapshot.PricePolicy) {
 			allowed := info.ZTAPIPublicationSnapshot.AllowedChannelIDs
 			if len(allowed) != 1 || allowed[0] != info.ChannelId {
 				err = errors.New("xcloud_frozen_singleton_route_mismatch")

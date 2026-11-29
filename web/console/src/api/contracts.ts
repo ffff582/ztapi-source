@@ -63,6 +63,7 @@ export interface PricingModel {
   supported_options?: UserModelSupportedOptions;
   pricing_rules?: UserModelPricingRule[];
   token_price_rules?: UserModelTokenPriceRule[];
+  order_rounding?: 'token_quota_guard_v1';
   billing_unit?: string;
   image_sale?: ImageSale;
   model_name: string;
@@ -223,6 +224,7 @@ export interface UserModelCatalogItem {
   supported_options?: UserModelSupportedOptions;
   pricing_rules?: UserModelPricingRule[];
   token_price_rules?: UserModelTokenPriceRule[];
+  order_rounding?: 'token_quota_guard_v1';
   billing_unit?: string;
   image_sale?: ImageSale;
 }
@@ -768,6 +770,8 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
     billing_rule: billingRule as UserModelCatalogItem['billing_rule'],
     pricing_version: value.pricing_version,
     token_price_rules: tokenPriceRules,
+    ...(modality === 'text' && value.order_rounding === 'token_quota_guard_v1'
+      ? { order_rounding: value.order_rounding } as const : {}),
   };
 }
 
@@ -985,6 +989,7 @@ export function parsePricingModels(value: unknown): PricingModel[] {
         supported_options: catalog.supported_options,
         pricing_rules: catalog.pricing_rules,
         token_price_rules: catalog.token_price_rules,
+        ...(catalog.order_rounding ? { order_rounding: catalog.order_rounding } : {}),
         billing_unit: catalog.billing_unit,
         ...(catalog.image_sale ? { image_sale: catalog.image_sale } : {}),
       };

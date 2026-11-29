@@ -500,7 +500,7 @@ func preflight(db *gorm.DB, in acceptanceInput, mode string) error {
 	if db.Where("model_config_id = ?", in.Expected.ConfigID).Order("version DESC, id DESC").Limit(1).Find(&latest).Error != nil || latest.ID != in.Expected.SourceID {
 		return errRejected
 	}
-	if mode != "stage" && (latest.SourceModel != in.SourceModel || latest.SpendTier != in.Group || latest.PricePolicy != string(model.ZTAPIPricePolicyXcloud20261128)) {
+	if mode != "stage" && (latest.SourceModel != in.SourceModel || latest.SpendTier != in.Group || !model.IsZTAPIXcloud20261128Policy(latest.PricePolicy)) {
 		return errRejected
 	}
 	return nil

@@ -69,6 +69,18 @@ test('media commercial CI isolates offline Go fixture writes from the runner dis
   assert.match(cleanup.run, /\^\/dev\/shm\/ztapi-media-ci/);
 });
 
+test('the mandatory console suite limits workers only on the self-hosted runner', () => {
+  const job = loadMediaGateJob();
+  const offlineUI = job.steps.find((step) => step.name === 'Run offline UI suites');
+  assert.ok(offlineUI, 'both runner types must execute the offline UI step');
+  assert.equal(offlineUI.if, undefined, 'the console suite must not be conditional');
+  const consoleCommands = offlineUI.run.trim().split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('pnpm --filter @ztapi/console '));
+  const workerOption = "${{ runner.environment == 'self-hosted' && '--maxWorkers=2' || '' }}";
+  assert.deepEqual(consoleCommands, [`pnpm --filter @ztapi/console test ${workerOption} -- --run`]);
+});
+
 test('media commercial CI runs offline UI suites and the responsive browser acceptance', () => {
   const job = loadMediaGateJob();
   const commands = job.steps
@@ -76,7 +88,6 @@ test('media commercial CI runs offline UI suites and the responsive browser acce
     .map((step) => step.run)
     .join('\n');
 
-  assert.match(commands, /pnpm --filter @ztapi\/console test -- --run/);
   assert.match(commands, /pnpm --dir server\/web\/classic test:ztapi:run/);
   assert.ok(
     job.steps.some((step) => step.uses === 'oven-sh/setup-bun@v2'),

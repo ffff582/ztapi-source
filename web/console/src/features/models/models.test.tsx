@@ -60,6 +60,16 @@ afterEach(() => {
 });
 
 describe('ZTAPI public model pricing', () => {
+  it('only discloses per-request rounding for prices that publish that rule', async () => {
+    const original = managedPublicPricing.data[0];
+    const guarded = { ...original, model_name: 'zt-claude-haiku-5.5', order_rounding: 'token_quota_guard_v1' };
+    renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
+      ? statusResponse() : jsonResponse({ ...managedPublicPricing, data: [original, guarded] })));
+    await screen.findByText(guarded.model_name);
+    expect(within(expandModel(guarded.model_name)).getByText(/0\.000002 U/)).toBeVisible();
+    expect(within(expandModel(original.model_name)).queryByText(/0\.000002 U/)).toBeNull();
+  });
+
   it('shows an exact comparable official discount and keeps full prices in model details', async () => {
     const item = {
       ...managedPublicPricing.data[0],
@@ -211,9 +221,12 @@ describe('ZTAPI public model pricing', () => {
       ? statusResponse() : jsonResponse(fixture)));
     expect(await screen.findByText(`显示 ${fixture.data.length} / ${fixture.data.length}`)).toBeVisible();
     expect(document.querySelectorAll('.catalog-model')).toHaveLength(fixture.data.length);
-    for (const item of fixture.data) expect(screen.getByText(item.model_name, { exact: true })).toBeVisible();
+    const identifiers = Array.from(document.querySelectorAll('.catalog-model__identity code'));
+    expect(identifiers.map(node => node.textContent).sort()).toEqual(fixture.data.map(item => item.model_name).sort());
+    for (const identifier of identifiers) expect(identifier).toBeVisible();
+    const headings = new Map(screen.getAllByRole('heading', { level: 2 }).map(node => [node.textContent, node]));
     for (const vendor of new Set(fixture.data.map((item) => item.vendor_name))) {
-      expect(screen.getByRole('heading', { name: vendor })).toBeVisible();
+      expect(headings.get(vendor)).toBeVisible();
     }
     expect(screen.queryByText('当前没有可展示的公开模型。')).not.toBeInTheDocument();
     const claude = expandModel('zt-claude-haiku-4.5');

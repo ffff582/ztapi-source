@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
@@ -40,6 +41,12 @@ func BeginZTAPIRequestAttempt(op string, channelID int, credentialVersion, proto
 		}
 		if len(prior) >= 2 {
 			return ErrZTAPISettlementConflict
+		}
+		if guardBlocksAdditionalAttempt(row.PriceSnapshotJSON) {
+			var s struct{ AllowedChannelIDs []int }
+			if common.UnmarshalJsonStr(row.PriceSnapshotJSON, &s) != nil || len(s.AllowedChannelIDs) != 1 || s.AllowedChannelIDs[0] != channelID || len(prior) != 0 {
+				return ErrZTAPISettlementConflict
+			}
 		}
 		for _, a := range prior {
 			if a.ChannelID == channelID {

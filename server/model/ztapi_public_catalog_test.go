@@ -44,6 +44,54 @@ func TestZTAPIPublicTokenRuleCloneSerializesUnconditionalTierAsArray(t *testing.
 	require.JSONEq(t, `[{"conditions":[],"sale_usd":{"input_tokens":"1"}}]`, string(encoded))
 }
 
+func TestZTAPITokenGuardPublicPriceDisclosure(t *testing.T) {
+	name := "claude-haiku-5-5"
+	config, parent := guardParent(t, name)
+	s, err := BuildZTAPITokenQuotaGuardSourceV1(config, parent, 4, 9)
+	require.NoError(t, err)
+	preview, err := BuildZTAPIModelPricePreview(&s)
+	require.NoError(t, err)
+	p := ZTAPIRuntimePublication{
+		PricePolicy: s.PricePolicy, Modality: "text", ModelConfigID: config.ID,
+		SnapshotID: 3001, PriceSourceID: 3002, Version: 4, PriceSourceVersion: s.Version, SaleMultiplier: s.SaleMultiplier,
+		SourceModel: name, PublicName: config.PublicNameValue(), ProviderFamily: config.ProviderFamily, Protocol: config.Protocol,
+		Groups: []string{"default"}, AllowedChannelIDs: []int{4}, InputPricePerMillion: 1, OutputPricePerMillion: 5,
+		BillingDimensions: preview.BillingDimensions, SaleUSD: preview.SaleUSD, TokenPriceRulesJSON: s.TokenPriceRulesJSON,
+	}
+	for _, tc := range []struct {
+		name    string
+		change  func(*ZTAPIRuntimePublication)
+		visible bool
+	}{
+		{"bound snapshot", func(*ZTAPIRuntimePublication) {}, true},
+		{"same model old policy", func(p *ZTAPIRuntimePublication) { p.PricePolicy = string(ZTAPIPricePolicyXcloud20261128) }, false},
+		{"old quotation mislabeled", func(p *ZTAPIRuntimePublication) { p.TokenPriceRulesJSON = parent.TokenPriceRulesJSON }, false},
+		{"missing snapshot", func(p *ZTAPIRuntimePublication) { p.SnapshotID = 0 }, false},
+		{"different group", func(p *ZTAPIRuntimePublication) { p.Groups = []string{"other"} }, false},
+		{"discounted snapshot", func(p *ZTAPIRuntimePublication) { p.SaleMultiplier = "0.95" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := p
+			tc.change(&row)
+			pubs := []ZTAPIRuntimePublication{row}
+			catalog, pricing := buildZTAPIPublicCatalog(pubs), projectZTAPIPublicPricing(pubs)
+			require.Len(t, catalog, 1)
+			require.Len(t, pricing, 1)
+			for _, item := range []any{catalog[0], pricing[0]} {
+				raw, err := json.Marshal(item)
+				require.NoError(t, err)
+				var fields map[string]json.RawMessage
+				require.NoError(t, json.Unmarshal(raw, &fields))
+				if tc.visible {
+					require.JSONEq(t, `"token_quota_guard_v1"`, string(fields["order_rounding"]))
+				} else {
+					require.NotContains(t, fields, "order_rounding")
+				}
+			}
+		})
+	}
+}
+
 func TestZTAPIPublicCatalogSerializesVerifiedUnconditionalTierAsArray(t *testing.T) {
 	publication := ZTAPIRuntimePublication{
 		SourceModel: "claude-sonnet-5", PublicName: "zt-claude-sonnet-5",

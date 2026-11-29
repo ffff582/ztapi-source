@@ -21,6 +21,10 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 	}
 	session.mu.Lock()
 	frozenJSON := session.row.PriceSnapshotJSON
+	channel := 0
+	if session.attempt != nil {
+		channel = session.attempt.ChannelID
+	}
 	session.mu.Unlock()
 	var snapshot relaycommon.ZTAPIPublicationSnapshot
 	if err := common.UnmarshalJsonStr(frozenJSON, &snapshot); err != nil {
@@ -47,7 +51,7 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 		}
 		return true
 	}
-	quota, dims, err := calculateZTAPIChargeDimensions(check)
+	quota, dims, err := calculateZTAPIFrozenCharge(&snapshot, channel, check)
 	if err != nil {
 		logger.LogError(c, "managed charge calculation requires reconciliation: "+err.Error())
 		_ = pendZTAPIBilling(info, usage, []string{"charge_calculation_invalid"}, check)

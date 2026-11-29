@@ -11,18 +11,20 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/types"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 type ZTAPIXcloudStage20261128 struct {
-	SourceModel string `json:"source_model"`
-	Group       string `json:"group"`
-	ChannelID   int    `json:"channel_id"`
-	ConfigID    int    `json:"config_id"`
-	Version     uint64 `json:"version"`
-	SnapshotID  int64  `json:"snapshot_id"`
-	SourceID    int64  `json:"source_id"`
+	OrderRounding string `json:"order_rounding,omitempty"`
+	SourceModel   string `json:"source_model"`
+	Group         string `json:"group"`
+	ChannelID     int    `json:"channel_id"`
+	ConfigID      int    `json:"config_id"`
+	Version       uint64 `json:"version"`
+	SnapshotID    int64  `json:"snapshot_id"`
+	SourceID      int64  `json:"source_id"`
 }
 
 type ZTAPIXcloudStaged20261128 struct {
@@ -160,7 +162,15 @@ func StageZTAPIXcloud20261128(operator int, req ZTAPIXcloudStage20261128, visibl
 		if err != nil {
 			return err
 		}
-		source, err := BuildZTAPIXcloudPriceSource20261128(config, req.Group, operator, prior)
+		var source ZTAPIModelPriceSource
+		if req.OrderRounding != "" {
+			if req.OrderRounding != types.ZTAPIOrderRoundingTokenQuotaGuardV1 || common.QuotaPerUnit != 500000 {
+				return errTokenGuardBinding
+			}
+			source, err = BuildZTAPITokenQuotaGuardSourceV1(config, latest, req.ChannelID, operator)
+		} else {
+			source, err = BuildZTAPIXcloudPriceSource20261128(config, req.Group, operator, prior)
+		}
 		if err != nil {
 			return err
 		}
@@ -251,6 +261,9 @@ func applyZTAPIXcloudPublicationChecks20261128(operator int, req ZTAPIXcloudPubl
 		}
 		if source.ID != req.SourceID || source.SourceModel != current.SourceModel {
 			return ErrZTAPIModelVersionConflict
+		}
+		if source.PricePolicy == string(ZTAPIPricePolicyTokenQuotaGuardV1) && (before == nil || common.QuotaPerUnit != 500000) {
+			return errors.New("guard v1 requires the protected per-dimension cost transition")
 		}
 		if _, err := ztapiXcloudRules20261128(&source); err != nil {
 			return err
@@ -393,7 +406,7 @@ func RestoreZTAPIXcloudPublication20261128(operator, configID int, version uint6
 		if err := tx.First(&active, snapshotID).Error; err != nil {
 			return err
 		}
-		if active.ModelConfigID != configID || active.PricePolicy != string(ZTAPIPricePolicyXcloud20261128) {
+		if active.ModelConfigID != configID || !IsZTAPIXcloud20261128Policy(active.PricePolicy) {
 			return errors.New("active snapshot is not owned by this Xcloud release")
 		}
 		var latest ZTAPIModelPriceSource

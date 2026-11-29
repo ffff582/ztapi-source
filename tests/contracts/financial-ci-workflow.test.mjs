@@ -5,6 +5,16 @@ import YAML from 'yaml';
 
 const workflowPath = '.github/workflows/ztapi-financial-ci.yml';
 
+test('both financial runners replay guarded Xcloud price sources and their settlements', () => {
+  const job = YAML.parse(readFileSync(workflowPath, 'utf8')).jobs['financial-integrity'];
+  const step = job.steps.find((s) => s.name === 'Verify guarded Xcloud prices and settlement');
+  assert.ok(step, 'guarded quotation and refund tests must run in the financial job');
+  assert.equal(step.if, undefined);
+  assert.notEqual(step['continue-on-error'], true);
+  assert.equal(step['working-directory'], 'server');
+  assert.equal(step.run.trim(), "go test ./model ./service ./finance ./relay ./relay/channel ./cmd/ztapi-xcloud-r54-price -run '^Test(TokenQuotaGuard|ZTAPITokenGuard|R54Candidate|CandidatePriceCommand|GuardNativeClaude|TokenGuard)' -count=1 -timeout=5m");
+});
+
 test('financial CI executes the MySQL balance and USDT integration suites explicitly', () => {
   const source = readFileSync(workflowPath, 'utf8');
   const workflow = YAML.parse(source);

@@ -521,6 +521,7 @@ const english: Record<string, string> = {
   '全部模型': 'All models',
   '官方 {{discount}} 折': '{{discount}}/10 of official price',
   '查看完整价格': 'View all rates',
+  '每笔按用量汇总，以 0.000002 U 为一个结算单位。与四舍五入相比，最多多计一个单位；用量为零不收费。': 'Usage is totaled per request in units of 0.000002 U. The charge can be at most one unit above standard rounding. Zero usage is free.',
   '仅在同模型、同规格有可核对的官方价格时展示折扣。': 'Discounts appear only when the same model and billing rate have a verified official reference.',
   '一个 Key，连接全球主流 AI 模型': 'One key connects leading AI models worldwide',
   '一个 Key，连接全球主流': 'One key connects leading',

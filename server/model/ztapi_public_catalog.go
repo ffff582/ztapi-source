@@ -33,6 +33,7 @@ type ZTAPIPublicCatalogItem struct {
 	OfficialUSD            map[string]string             `json:"official_usd,omitempty"`
 	OfficialReference      *ZTAPIPublicOfficialReference `json:"official_reference,omitempty"`
 	TokenPriceRules        []ZTAPIPublicTokenPriceRule   `json:"token_price_rules,omitempty"`
+	OrderRounding          string                        `json:"order_rounding,omitempty"`
 	BillingRule            string                        `json:"billing_rule"`
 	PricingVersion         string                        `json:"pricing_version"`
 	SupportedOptions       *ZTAPIPublicSupportedOptions  `json:"supported_options,omitempty"`
@@ -673,7 +674,7 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 		if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) && ztapiValidateXcloudSnapshot20261114(&source, &snapshot) != nil {
 			continue
 		}
-		if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) && ztapiValidateXcloudSnapshot20261128(&source, &snapshot) != nil {
+		if IsZTAPIXcloud20261128Policy(source.PricePolicy) && ztapiValidateXcloudSnapshot20261128(&source, &snapshot) != nil {
 			continue
 		}
 		sourceMultiplier, multiplierErr := ztapiNormalizedSaleMultiplier(source.SaleMultiplier)
@@ -870,6 +871,9 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			OfficialUSD:            copyZTAPIStringMap(publication.OfficialUSD),
 			BillingRule:            ztapiBillingRule(publication.BillingDimensions),
 			PricingVersion:         fmt.Sprintf("ztapi-snapshot-%d", publication.SnapshotID),
+		}
+		if ztapiPublicTokenQuotaGuardEligible(publication) {
+			item.OrderRounding = types.ZTAPIOrderRoundingTokenQuotaGuardV1
 		}
 		if publication.TokenPriceRulesJSON != "" {
 			freeGLMCache := publication.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) && publication.SourceModel == "glm-5.2" &&

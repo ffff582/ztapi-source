@@ -1545,7 +1545,7 @@ func ztapiXcloud20261128CredentialChannel(ctx context.Context, channel *model.Ch
 	}
 	group, known := model.ZTAPIXcloudChannelGroup20261128(channel.Id)
 	if !known || source.SpendTier != group || source.SourceModel != config.SourceModel ||
-		source.PricePolicy != string(model.ZTAPIPricePolicyXcloud20261128) || source.Version == 0 ||
+		!model.IsZTAPIXcloud20261128Policy(source.PricePolicy) || source.Version == 0 ||
 		source.CreatedAt <= 0 || source.CreatedAt > time.Now().UTC().Unix() {
 		return nil, errors.New("operator verification requires the latest staged 20261128 Xcloud source and exact channel group")
 	}

@@ -17,6 +17,7 @@ import { modelOfficialDiscount, modelPriceDetails, type ModelPriceDetail } from 
 import { OfficialPriceComparison, OfficialPriceReference } from './OfficialPriceReference';
 import { PriceCurrencyControl, usePriceDisplay } from './PriceCurrencyControl';
 import { ImageSalePricing } from './ImageSalePricing';
+import { OrderRoundingNote } from './OrderRoundingNote';
 
 type ModelCategory = 'all' | 'text' | 'image' | 'video' | 'embedding';
 
@@ -222,6 +223,7 @@ export function ModelsPage() {
                               </li>
                             ))}
                           </ul>
+                          {model.order_rounding && <OrderRoundingNote rule={model.order_rounding} />}
                           <OfficialPriceReference reference={model.official_reference} />
                           <small>{t('仅比较同模型、同规格的已提供参考价；参考价不是来源认证，也不保证为官网现价。')}</small>
                           </>}

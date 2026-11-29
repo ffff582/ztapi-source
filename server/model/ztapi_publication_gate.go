@@ -257,7 +257,7 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 
 	var priceSource ZTAPIModelPriceSource
 	priceErr := tx.Where("model_config_id = ?", config.ID).Order("version DESC, id DESC").First(&priceSource).Error
-	xcloud20261128 := priceErr == nil && priceSource.PricePolicy == string(ZTAPIPricePolicyXcloud20261128)
+	xcloud20261128 := priceErr == nil && IsZTAPIXcloud20261128Policy(priceSource.PricePolicy)
 	cutoff := time.Now().UTC().Add(-ztapiPublicationEvidenceMaxAge).Unix()
 	// A channel may rename the catalog source model on its way upstream through
 	// model_mapping (for example "claude-opus-5" -> "claude-opus-5-hc" once the
@@ -687,7 +687,7 @@ func ztapiPublicationPriceBasisPermittedTx(tx *gorm.DB, source *ZTAPIModelPriceS
 		_, err := ztapiXcloudRules20261114(source)
 		return err == nil
 	}
-	if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) {
+	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
 		_, err := ztapiXcloudRules20261128(source)
 		return err == nil
 	}

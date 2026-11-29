@@ -27,6 +27,16 @@ function tieredCatalog(overrides: Record<string, unknown> = {}) {
 }
 
 describe('text token tier contracts', () => {
+  it('preserves an explicitly published order-rounding rule in both catalogs, never inferring it from a model name', () => {
+    const rule = 'token_quota_guard_v1';
+    const name = 'zt-claude-haiku-5.5';
+    const payload = tieredCatalog({ model_name: name, order_rounding: rule });
+    expect(parseUserModelCatalog(payload).catalog[0]).toHaveProperty('order_rounding', rule);
+    const row = { ...managedPublicPricing.data[0], ...payload.catalog[0] };
+    expect(parsePricingEnvelope({ ...managedPublicPricing, data: [row] }).models[0]).toHaveProperty('order_rounding', rule);
+    expect(parseUserModelCatalog(tieredCatalog({ model_name: name })).catalog[0]).not.toHaveProperty('order_rounding');
+  });
+
   it('preserves the complete tier prices and conditions in the account catalog', () => {
     expect(parseUserModelCatalog(tieredCatalog()).catalog[0].token_price_rules).toEqual(tieredRules);
   });

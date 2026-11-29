@@ -90,7 +90,10 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var ztapiOutputPrice float64
 	publicationSnapshot := info.ZTAPIPublicationSnapshot
 	useZTAPIPricing := publicationSnapshot != nil
-	reasoningBudgetRaised := useZTAPIPricing && meta != nil && meta.MaxTokens > 0 &&
+	nativeGuard := useZTAPIPricing && publicationSnapshot.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 &&
+		IsXcloudNativeClaudeRoute(info, common.GetContextKeyInt(c, constant.ContextKeyChannelType),
+			common.GetContextKeyInt(c, constant.ContextKeyChannelId), common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl), publicationSnapshot.SourceModel)
+	reasoningBudgetRaised := useZTAPIPricing && !nativeGuard && meta != nil && meta.MaxTokens > 0 &&
 		meta.MaxTokens < ZTAPIReasoningOutputFloor &&
 		(ztapiModelReasonsByDefault(publicationSnapshot.SourceModel) ||
 			ztapiClaudeChatReasonsByDefault(publicationSnapshot.SourceModel) &&
@@ -221,6 +224,37 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	}
 
 	// check if free model pre-consume is disabled
+	if useZTAPIPricing && publicationSnapshot.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 {
+		if common.QuotaPerUnit != 500000 || info.UsingGroup != "default" || len(publicationSnapshot.AllowedChannelIDs) != 1 || info.IsChannelTest {
+			return types.PriceData{}, fmt.Errorf("invalid token guard reservation scope")
+		}
+		if nativeGuard {
+			req, ok := info.Request.(*dto.ClaudeRequest)
+			if !ok || req == nil {
+				return types.PriceData{}, fmt.Errorf("native guard requires a Messages request")
+			}
+			body, err := common.Marshal(req)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+			preConsumedQuota, err = nativeGuardHold(publicationSnapshot, publicationSnapshot.AllowedChannelIDs[0], promptTokens, body, false)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+		} else {
+			units := make(map[string]int64, len(publicationSnapshot.BillingDimensions))
+			for _, dim := range publicationSnapshot.BillingDimensions {
+				units[dim] = 0
+			}
+			units["input_tokens"] = int64(max(0, promptTokens, common.PreConsumedQuota))
+			units["output_tokens"] = int64(max(0, meta.MaxTokens))
+			_, hold, err := model.ZTAPIFrozenGuardQuote(publicationSnapshot, publicationSnapshot.AllowedChannelIDs[0], units)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+			preConsumedQuota = int(hold)
+		}
+	}
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 		// if model price or ratio is 0, do not pre-consume quota
 		if groupRatioInfo.GroupRatio == 0 {

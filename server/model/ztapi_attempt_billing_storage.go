@@ -349,6 +349,9 @@ func validateZTAPIAttemptPrice(row *ZTAPIRequestSettlement, input ZTAPIAttemptBi
 	var total int64
 	for i := range priced.Dimensions {
 		d := &priced.Dimensions[i]
+		if d.OrderRoundingQuota != 0 && !guardBlocksAdditionalAttempt(row.PriceSnapshotJSON) {
+			return 0, ErrZTAPIAttemptBillingConflict
+		}
 		q, ok := units[d.Dimension]
 		n, err := strconv.ParseInt(d.Units, 10, 64)
 		if !ok || err != nil || n != q || d.ChargedQuota < 0 || d.ChargedQuota > maxBalanceLedgerQuota-total {
@@ -511,7 +514,7 @@ func ApproveZTAPIAttemptBilling(proofID uint, operatorID int, reference string, 
 				return pend("existing_finalization_intent")
 			}
 			target = "pending_final"
-		} else if row.Status != ZTAPISettlementSettled || row.FinalAttempt != 2 || input.Attempt != 1 {
+		} else if row.Status != ZTAPISettlementSettled || row.FinalAttempt != 2 || input.Attempt != 1 || (input.Kind == "billed" && guardBlocksAdditionalAttempt(row.PriceSnapshotJSON)) {
 			return pend("unsupported_parent_scope")
 		}
 		if e = validateZTAPIAttemptLineageTx(tx, &row, input); e != nil {
@@ -770,7 +773,7 @@ func ProcessZTAPIAttemptBilling(proofID uint, enqueue ZTAPIAttemptBillingLogEnqu
 			}
 			return pend("unsupported_parent_scope")
 		}
-		if input.Kind != "billed" || approval.ApplyTarget != "additional_attempt" || row.Status != ZTAPISettlementSettled || row.FinalAttempt != 2 || input.Attempt != 1 {
+		if input.Kind != "billed" || approval.ApplyTarget != "additional_attempt" || row.Status != ZTAPISettlementSettled || row.FinalAttempt != 2 || input.Attempt != 1 || guardBlocksAdditionalAttempt(row.PriceSnapshotJSON) {
 			return pend("unsupported_parent_scope")
 		}
 		if e = validateZTAPIAttemptLineageTx(tx, &row, input); e != nil {

@@ -556,7 +556,11 @@ func finalizeZTAPIRequestSettlementWithOptions(op string, actual int64, usage, d
 				return ErrZTAPISettlementConflict
 			}
 		}
-		if _, err := normalizeZTAPIChargeDimensions(dimensions, actual, 0); err != nil {
+		canonicalCharge, err := normalizeZTAPIChargeDimensions(dimensions, actual, 0)
+		if err != nil {
+			return err
+		}
+		if err := validateGuardAllocation(row.PriceSnapshotJSON, canonicalCharge, actual); err != nil {
 			return err
 		}
 		user, token, err := ztapiSettlementOwners(tx, row)
@@ -732,6 +736,9 @@ func saveZTAPISettlementFinalizationIntent(op string, actual int64, usage, dimen
 			return ErrZTAPISettlementPending
 		}
 		original, saved, err := loadZTAPISettlementFinalizationIntentTx(tx, row)
+		if guardErr := validateGuardAllocation(row.PriceSnapshotJSON, canonicalDims, actual); guardErr != nil {
+			return guardErr
+		}
 		if err == nil {
 			if original.ActualQuota != actual || original.UsageJSON != usage || original.ChargeDimensionsJSON != canonicalDims || saved.FinalAttempt != evidence.FinalAttempt || saved.UpstreamTaskID != evidence.UpstreamTaskID {
 				return ErrZTAPISettlementConflict

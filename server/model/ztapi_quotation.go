@@ -605,7 +605,7 @@ func ztapiQuotationChecksumsAllowingStaleABPrice(db *gorm.DB, ids []int64, allow
 		} else if row.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) {
 			_, quoteErr := ztapiXcloudRules20261114(&row.ZTAPIModelPriceSource)
 			basisPermitted = quoteErr == nil
-		} else if row.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) {
+		} else if IsZTAPIXcloud20261128Policy(row.PricePolicy) {
 			_, quoteErr := ztapiXcloudRules20261128(&row.ZTAPIModelPriceSource)
 			basisPermitted = quoteErr == nil
 		} else if row.SourceDocumentChecksum == ZTAPISupplierWorkbook20261019SHA256 {

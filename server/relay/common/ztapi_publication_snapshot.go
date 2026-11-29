@@ -29,6 +29,7 @@ const ztapiPublicationSnapshotContextKey = "ztapi_publication_snapshot"
 // ZTAPIPublicationSnapshot is the authorization and billing authority captured
 // once for an alias request. It must not be refreshed during the request.
 type ZTAPIPublicationSnapshot struct {
+	GuardSnapshotID        int64 `json:"guard_snapshot_id,omitempty"`
 	PricePolicy            string
 	PublicationID          int
 	Version                uint64

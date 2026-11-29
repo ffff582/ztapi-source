@@ -149,7 +149,7 @@ func estimateFrozenXcloudUsage(s Settlement, channelID int, baseURL string, dime
 		return XcloudUsageEstimate{}, ErrXcloudQuoteMissing
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
-	if snapshot.PricePolicy == string(model.ZTAPIPricePolicyXcloud20261128) {
+	if model.IsZTAPIXcloud20261128Policy(snapshot.PricePolicy) {
 		source, exists := sources[snapshot.PriceSourceID]
 		if !exists || source.ID <= 0 || source.Version == 0 || source.Version != snapshot.PriceSourceVersion ||
 			source.PricePolicy != snapshot.PricePolicy || source.CreatedAt <= 0 || s.CreatedAt.IsZero() || source.CreatedAt > s.CreatedAt.Unix() ||

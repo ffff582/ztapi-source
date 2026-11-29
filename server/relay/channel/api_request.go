@@ -321,6 +321,11 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
 	applyUpstreamContentLength(req, info)
+	if usesTokenGuardTransport(info) {
+		if storage, ok := common.BorrowOutboundBodyStorage(requestBody); ok {
+			req.Body = tokenGuardBorrowedBody{storage}
+		}
+	}
 	bodySize := req.ContentLength
 	if bodySize == 0 && req.Body != nil && req.Body != http.NoBody {
 		bodySize = -1
@@ -378,6 +383,9 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 }
 
 func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*websocket.Conn, error) {
+	if usesTokenGuardTransport(info) {
+		return nil, guardWireError("the frozen token price does not cover realtime frames", http.StatusBadRequest)
+	}
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
@@ -506,6 +514,18 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
 	req = req.WithContext(c.Request.Context())
+	guarded := usesTokenGuardTransport(info)
+	transportOwnsBody := false
+	if guarded {
+		defer func() {
+			if !transportOwnsBody && req.Body != nil {
+				_ = req.Body.Close()
+			}
+		}()
+		if err := validateTokenGuardWire(req); err != nil {
+			return nil, err
+		}
+	}
 
 	var client *http.Client
 	var err error
@@ -517,8 +537,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	} else {
 		client = service.GetHttpClient()
 	}
-	if info != nil && info.ZTAPIPublicationSnapshot != nil && info.ZTAPIPublicationSnapshot.Modality == "image" {
-		// Managed image contracts freeze the exact upstream path. Clone the
+	if guarded || (info != nil && info.ZTAPIPublicationSnapshot != nil && info.ZTAPIPublicationSnapshot.Modality == "image") {
+		// These contracts freeze the exact upstream path. Clone the
 		// selected client so shared and proxy clients retain legacy behavior.
 		managedClient := *client
 		managedClient.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -601,6 +621,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	if lease != nil {
 		c.Set("ztapi_upstream_admission_dispatched", true)
 	}
+	transportOwnsBody = true // RoundTripper owns the request body, including on errors and early response headers.
 	resp, err := client.Do(req)
 	if err != nil {
 		healthAttempt.TransportError(err)
@@ -634,7 +655,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
 
-	if req.Body != nil {
+	if !guarded && req.Body != nil {
 		_ = req.Body.Close()
 	}
 	if c.Request.Body != nil {

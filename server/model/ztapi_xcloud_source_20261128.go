@@ -14,6 +14,12 @@ import (
 )
 
 const ZTAPIPricePolicyXcloud20261128 ZTAPIPricePolicy = types.ZTAPIXcloudPricePolicy20261128
+const ZTAPIPricePolicyTokenQuotaGuardV1 ZTAPIPricePolicy = types.ZTAPITokenQuotaGuardPolicyV1
+
+func IsZTAPIXcloud20261128Policy(policy string) bool {
+	return types.IsZTAPIXcloud20261128Policy(policy)
+}
+
 const ZTAPIXcloudQuoteObservedAt20261128 int64 = 1795859891
 
 func ztapiXcloudSourceQuotes20261128(source, group string) ([]ZTAPIXcloudQuote20261128, []string, map[string]decimal.Decimal, error) {
@@ -165,7 +171,7 @@ func ztapiXcloudKnownZeroCost20261128(source *ZTAPIModelPriceSource, dimension s
 }
 
 func ztapiXcloudRules20261128(source *ZTAPIModelPriceSource) (map[string]decimal.Decimal, error) {
-	if source == nil || source.ModelConfigID <= 0 || source.OperatorID <= 0 || source.PricePolicy != string(ZTAPIPricePolicyXcloud20261128) ||
+	if source == nil || source.ModelConfigID <= 0 || source.OperatorID <= 0 || !IsZTAPIXcloud20261128Policy(source.PricePolicy) ||
 		source.SourceDocumentChecksum != ZTAPIXcloudQuoteSHA25620261128 || source.QuotationEffectiveAt != ZTAPIXcloudQuoteObservedAt20261128 ||
 		(source.CreatedAt != 0 && source.CreatedAt < ZTAPIXcloudQuoteObservedAt20261128) ||
 		source.ResourceType != "pool" || source.Currency != "USD" || source.CashMarginBaseSourceID != 0 || source.MediaPriceContractJSON != "" ||
@@ -176,6 +182,12 @@ func ztapiXcloudRules20261128(source *ZTAPIModelPriceSource) (map[string]decimal
 	quotes, dimensions, costs, err := ztapiXcloudSourceQuotes20261128(source.SourceModel, source.SpendTier)
 	if err != nil {
 		return nil, err
+	}
+	if source.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 {
+		scope, ok := r54CandidateScopes[source.SourceModel]
+		if !ok || source.ModelConfigID != scope.config || source.SpendTier != scope.group || len(quotes) != 1 || quotes[0].MinInputTokens != 0 || quotes[0].MaxInputTokens != 0 || source.Version < 2 || (source.ID != 0 && source.ID <= scope.parent) {
+			return nil, errors.New("invalid guard v1 source, scope or tier")
+		}
 	}
 	actualDimensions, err := parseZTAPIBillingDimensions(source.BillingDimensions)
 	if err != nil || !reflect.DeepEqual(actualDimensions, dimensions) {
@@ -195,6 +207,9 @@ func ztapiXcloudRules20261128(source *ZTAPIModelPriceSource) (map[string]decimal
 	}
 	retail := map[string]decimal.Decimal{}
 	for i, rule := range rules {
+		if source.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 && rule.RetailBasisID != r54CandidateScopes[source.SourceModel].parent {
+			return nil, errTokenGuardBinding
+		}
 		if !reflect.DeepEqual(rule.Conditions, ztapiXcloudTierConditions20261128(quotes[i])) || len(rule.Sale) != len(dimensions) {
 			return nil, errors.New("Xcloud frozen retail context or dimensions changed")
 		}
@@ -273,11 +288,14 @@ func ztapiValidateXcloudSnapshot20261128(source *ZTAPIModelPriceSource, snapshot
 	channels := snapshot.ChannelIDs()
 	if err != nil || len(channels) != 1 || snapshot.PriceSourceID != source.ID || snapshot.ModelConfigID != source.ModelConfigID ||
 		snapshot.SourceModel != source.SourceModel || snapshot.PublicName != public || snapshot.ProviderFamily != provider || snapshot.Protocol != protocol ||
-		snapshot.PricePolicy != string(ZTAPIPricePolicyXcloud20261128) || snapshot.TokenPriceRulesJSON != source.TokenPriceRulesJSON ||
+		!IsZTAPIXcloud20261128Policy(source.PricePolicy) || snapshot.PricePolicy != source.PricePolicy || snapshot.TokenPriceRulesJSON != source.TokenPriceRulesJSON ||
 		snapshot.CacheWritePricingMode != "" || !ztapiSameDecimal(snapshot.SaleMultiplier, "1") {
 		return errors.New("Xcloud publication does not match its immutable quotation and identity")
 	}
 	group, known := ZTAPIXcloudChannelGroup20261128(channels[0])
+	if source.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 && (!slices.Equal(snapshot.Groups(), []string{"default"}) || !ztapiSameDecimal(source.SaleMultiplier, "1")) {
+		return errors.New("guard v1 requires the default group and unit multiplier")
+	}
 	if !known || group != source.SpendTier || ValidateZTAPIXcloudRoute20261128(source.SourceModel, channels[0], "https://www.xcloudtoken.com", source.SourceModel) != nil {
 		return errors.New("Xcloud publication does not match its exact supplier group")
 	}

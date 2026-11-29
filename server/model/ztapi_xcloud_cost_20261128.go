@@ -23,11 +23,14 @@ import (
 // UsageUpperBound is the supplier/customer usage ratio ceiling, not a token
 // count. PlatformFee uses the same USD/unit basis as the frozen dimension.
 type ZTAPIXcloudUsageEnvelope20261128 struct {
-	VerificationID   int64
-	ReceiptReference string
-	UsageUpperBound  string
-	PlatformFee      string
-	Evidence         string
+	// Operator-reviewed evidence that the total supplier bill is bounded by
+	// the dated quote rounded half-up to micro-U (not merely a sample match).
+	OrderCostBoundReference string
+	VerificationID          int64
+	ReceiptReference        string
+	UsageUpperBound         string
+	PlatformFee             string
+	Evidence                string
 }
 
 // ApplyZTAPIXcloudPublicationWithCost20261128 is a release-operator entry point,
@@ -256,9 +259,15 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 				return invalid, fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s (candidate remains unpublished)", key)
 			}
 			envelope, ok := usage[key]
+			if source.PricePolicy == string(ZTAPIPricePolicyTokenQuotaGuardV1) && (!ztapiSameDecimal(envelope.UsageUpperBound, "1") || !ztapiSameDecimal(envelope.PlatformFee, "0") || strings.TrimSpace(envelope.OrderCostBoundReference) == "") {
+				return invalid, fmt.Errorf("guard v1 requires a verified unit usage envelope, zero fee and whole-order cost bound: %s", key)
+			}
 			if !ok || envelope.VerificationID != verificationID || strings.TrimSpace(envelope.ReceiptReference) == "" ||
 				strings.TrimSpace(envelope.Evidence) == "" || envelope.UsageUpperBound == "" || envelope.PlatformFee == "" {
 				return invalid, fmt.Errorf("receipt-bound usage upper bound and platform fee are required: %s", key)
+			}
+			if source.PricePolicy == string(ZTAPIPricePolicyTokenQuotaGuardV1) {
+				envelope.Evidence += "; order cost bound: " + envelope.OrderCostBoundReference
 			}
 			// CashRates already includes supplier group and recharge discounts.
 			replacements[key] = ZTAPIReferralPriceGateItem{Key: key, CustomerRevenue: price, SupplierCostUpperBound: cash.String(),
