@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "2e4bf92ac08481e7646c2cc1d5f5c3b36ef778b6",
+  "release_commit": "962ba0930424cb6c18f4f7b2a007f2ba6f283200",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-2e4bf92ac08481e7646c2cc1d5f5c3b36ef778b6",
+  "source_tag": "production-962ba0930424cb6c18f4f7b2a007f2ba6f283200",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "e4fc644ba1dafa72606e074c8738e42ec3c843e432125c838c22b472a4670bd0",
+      "sha256": "ff04b4e0dd20dfb8bfb5e5037a94e43682d018dc2e69d10195a3a9d8c71ec278",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "73bfbf070eb535ff793565a012aabc20ea1a85c6f41ed53979a312b300c0b913",
+      "sha256": "4f353fe32bc0f40ec3ca6f67420fc953c60782655d280fc12ec2ddf3aa5478d6",
       "size": 942
     },
     {
@@ -13106,8 +13106,8 @@
     },
     {
       "path": "web/console/src/features/auth/auth.test.tsx",
-      "sha256": "8a71db96e0447fcf9ce75479389be1e923488efe5178a9858816d5a25c337913",
-      "size": 50710
+      "sha256": "c07454f331f474143921a2080766b8a69cab2b1e03e76f1530c63f42780246a1",
+      "size": 51412
     },
     {
       "path": "web/console/src/features/auth/return-to.test.ts",

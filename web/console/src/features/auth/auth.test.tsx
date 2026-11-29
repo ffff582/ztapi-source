@@ -46,11 +46,26 @@ function requestUrl(input: RequestInfo | URL) {
 }
 
 function renderRoute(path: string) {
-  return render(
+  const router = createZTAPIRouter([path]);
+  const view = render(
     <AppProviders>
-      <RouterProvider router={createZTAPIRouter([path])} />
+      <RouterProvider router={router} />
     </AppProviders>,
   );
+  return { ...view, router };
+}
+
+function mockGuestConsoleFetch(
+  refresh: () => Response | Promise<Response> = () =>
+    jsonResponse({ success: false, message: 'unauthorized' }, 401),
+) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    switch (requestUrl(input)) {
+      case '/api/auth/refresh': return refresh();
+      case '/api/status': return jsonResponse({ success: true, data: {} });
+      default: throw new Error(`Unexpected guest route request: ${requestUrl(input)}`);
+    }
+  }));
 }
 
 async function waitForLoginForm() {
@@ -133,18 +148,11 @@ afterAll(() => {
 
 describe('protected authentication routes', () => {
   it('redirects an unauthenticated console visit to login', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        jsonResponse({ success: false, message: 'unauthorized' }, 401),
-      ),
-    );
-
-    renderRoute('/console');
-
-    expect(
-      await screen.findByRole('heading', { name: '登录 ZTAPI' }),
-    ).toBeInTheDocument();
+    mockGuestConsoleFetch();
+    // Commit the 401 and the resulting Navigate effect before inspecting the destination.
+    const { router } = await act(async () => renderRoute('/console'));
+    expect(router.state.location).toMatchObject({ pathname: '/login', search: '?redirect=%2Fconsole' });
+    expect(screen.getByRole('heading', { name: '登录 ZTAPI' })).toBeVisible();
   });
 
   it('does not flash console content while session recovery is loading', async () => {
@@ -152,10 +160,11 @@ describe('protected authentication routes', () => {
     const refreshResponse = new Promise<Response>((resolve) => {
       resolveRefresh = resolve;
     });
-    vi.stubGlobal('fetch', vi.fn(() => refreshResponse));
+    mockGuestConsoleFetch(() => refreshResponse);
 
     renderRoute('/console');
 
+    expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'true');
     expect(
       screen.queryByRole('heading', { name: '看板' }),
     ).not.toBeInTheDocument();
