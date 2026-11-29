@@ -263,11 +263,11 @@ jobs:
 
       - name: Verify frozen Xcloud quotes and supplier attribution
         working-directory: server
-        run: go test ./finance -run '^TestFinance(UsesExactFrozenXcloudQuoteAndActualChannel|XcloudEstimateWithholdsProfitWhenEarlierAttemptIsUnpriced|XcloudCohortUsesHistoricalQuoteAndWinningRoute)$' -count=1
+        run: go test ./finance -run '^TestFinance(UsesExactFrozenXcloudQuoteAndActualChannel|XcloudEstimateWithholdsProfitWhenEarlierAttemptIsUnpriced|XcloudCohortUsesHistoricalQuoteAndWinningRoute)$|^TestStandaloneDiagnostic' -count=1
 
       - name: Verify 20261128 Xcloud catalog publication and finance
         working-directory: server
-        run: go test ./model ./controller ./finance ./relay/helper ./relay/common -run '20261128|TestFinanceReaderLoadsBothImmutableXcloudGenerations|TestFinanceVerificationCost' -count=1 -timeout=5m
+        run: go test ./model ./controller ./finance ./relay/helper ./relay/common -run '20261128|TestFinanceReaderLoadsBothImmutableXcloudGenerations|TestFinanceVerificationCost|^TestTokenQuotaGuardReaderRetainsHistoricalEstimates$|^TestDirectCost(Cache|LegacyIdempotentRetry)' -count=1 -timeout=5m
 
       - name: Verify persistent paid acceptance budget
         run: node --test tests/compatibility/budget-journal.test.mjs tests/contracts/xcloud-catalog-20261128-ci.test.mjs

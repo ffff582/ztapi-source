@@ -10,3 +10,33 @@ test('financial CI mandates new immutable Xcloud catalog and persistent budget r
   assert.match(workflow, /name: Verify isolated Xcloud temporary credential operator/);
   assert.match(workflow, /go test \.\/cmd\/ztapi-xcloud-acceptance-20261128 -count=1 -timeout=3m/);
 });
+
+test('financial CI runs both diagnostic invoice and managed verification regressions', () => {
+  const workflow = readFileSync('.github/workflows/ztapi-financial-ci.yml', 'utf8');
+  const steps = workflow.split(/^\s*- name: /m);
+  function selectedBy(stepName) {
+    const step = steps.find(s => s.split(/\r?\n/, 1)[0] === stepName);
+    const filter = step?.match(/^\s+run: go test .* -run '([^']+)'/m);
+    assert.ok(filter, stepName);
+    return new RegExp(filter[1]);
+  }
+  const supplier = selectedBy('Verify frozen Xcloud quotes and supplier attribution');
+  for (const name of [
+    'TestFinanceUsesExactFrozenXcloudQuoteAndActualChannel',
+    'TestFinanceXcloudEstimateWithholdsProfitWhenEarlierAttemptIsUnpriced',
+    'TestFinanceXcloudCohortUsesHistoricalQuoteAndWinningRoute',
+    'TestStandaloneDiagnosticIntakeRequiresRootAndExactEvidence',
+    'TestStandaloneDiagnosticCanOnlyAmendMonthlyCoverageAfterApprovalIsRemoved',
+    'TestStandaloneDiagnosticCannotBorrowPreviousFact',
+    'TestStandaloneDiagnosticAndManagedVerificationShareSupplierBillIdentity',
+  ]) assert.match(name, supplier);
+  const catalog = selectedBy('Verify 20261128 Xcloud catalog publication and finance');
+  for (const name of [
+    'TestFinanceReaderLoadsBothImmutableXcloudGenerations',
+    'TestFinanceVerificationCostHTTPUsesReportClockAndNeverFallsBackToSettlement',
+    'TestFinanceVerificationCostActualBillIdentityCannotBeReusedByDirectCost',
+    'TestTokenQuotaGuardReaderRetainsHistoricalEstimates',
+    'TestDirectCostCacheEvidenceRoundTripAndNoAutomaticPricing',
+    'TestDirectCostLegacyIdempotentRetrySurvivesAddedNullFields',
+  ]) assert.match(name, catalog);
+});

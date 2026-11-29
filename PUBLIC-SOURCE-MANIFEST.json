@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "cc3e327d354f38e67f3f5268c531d2abdc4172fe",
+  "release_commit": "37b8091993a140209dc272b1e40b95082670d00c",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-cc3e327d354f38e67f3f5268c531d2abdc4172fe",
+  "source_tag": "production-37b8091993a140209dc272b1e40b95082670d00c",
   "files": [
     {
       "path": ".dockerignore",
@@ -31,8 +31,8 @@
     },
     {
       "path": ".github/workflows/ztapi-financial-ci.yml",
-      "sha256": "07211bb718ca1a35b027b2838f34c642523736007c0c46ad0a705ad1ecf6ffca",
-      "size": 18092
+      "sha256": "bac526c04fdb56481139c5a3413864d4a2733d472bc7396a1522e3b4897a51a8",
+      "size": 18217
     },
     {
       "path": ".github/workflows/ztapi-production-alert-acceptance.yml",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "d9da913e7d279b911cec75127f7f731cc885b41f909e82da80f0c168f1b5f50e",
+      "sha256": "b1dbc5b60f3ff0018c07a4c71b5e4a76c313df8765b6610eb0c7a1419bcdfa6f",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "58097b83ec7b2ee5e693fa02175fc4125a9286559c5d06409ed6eb124e78389f",
+      "sha256": "d7cf5791564a67a5a4029d6657dd96dcc56f958d10a6609c15a2e9c2d0bcf8ff",
       "size": 942
     },
     {
@@ -2426,8 +2426,8 @@
     },
     {
       "path": "server/finance/accounting.go",
-      "sha256": "6a272cc23e2c88feb32e0beb9a3609eaea66c6b71fac8c1763ec3201284542a0",
-      "size": 40692
+      "sha256": "51785c8e5c3a7fea3dc50101497452f7d059f25f3693d04e6c753d2c4cfd46e7",
+      "size": 40857
     },
     {
       "path": "server/finance/accounting_test.go",
@@ -2476,13 +2476,18 @@
     },
     {
       "path": "server/finance/direct_cost.go",
-      "sha256": "c11477a59c369ac6ec28baf630ccd4538b9d09a3715bb3d1c189eb08661b238f",
-      "size": 2771
+      "sha256": "ca98a96421f78a309eb38576e4fc46a1c3631301d7926315a31f3ab960fe778e",
+      "size": 4922
     },
     {
       "path": "server/finance/direct_cost_test.go",
       "sha256": "6ed57c25cf3f638f39dd69e367c623a8c61c3d90c9f3e74533a44648a2dc41d6",
       "size": 23343
+    },
+    {
+      "path": "server/finance/direct_diagnostic_test.go",
+      "sha256": "1e62b7386e52a4d4d7be0cd8b03fae6762f8510e47a697880ac5bf32151340bd",
+      "size": 6434
     },
     {
       "path": "server/finance/hosted_tool.go",
@@ -2496,8 +2501,8 @@
     },
     {
       "path": "server/finance/http.go",
-      "sha256": "1e0e5a56b3951a0a70c41fb1e32cd880caac5bb8b281573b4bbbfba00a870eed",
-      "size": 15371
+      "sha256": "63444e316e03722a9860e9102e7f032dcfe27a77008483cdcfadff843b954402",
+      "size": 16250
     },
     {
       "path": "server/finance/http_test.go",
@@ -2570,6 +2575,11 @@
       "size": 11841
     },
     {
+      "path": "server/finance/sidecar_diagnostic_compat_test.go",
+      "sha256": "85b3094f2a0d0b942c2c944746a2b7132770222ce98da93016bdb90e70becf6f",
+      "size": 4971
+    },
+    {
       "path": "server/finance/source.go",
       "sha256": "484a8394e4b9ca62a111a15160bfe342d42e8006eb5dc3bf4f114306218c9795",
       "size": 5598
@@ -2586,8 +2596,8 @@
     },
     {
       "path": "server/finance/store.go",
-      "sha256": "3e3ad2e659fca4aa66a688003971d09fcd8e588b9a40b957ec86d800f5443598",
-      "size": 13684
+      "sha256": "3ba715ae7232cf66bd48b78d22dce8cb9858548d520ec11019f3df962d2ccc98",
+      "size": 14894
     },
     {
       "path": "server/finance/store_test.go",
@@ -2621,8 +2631,8 @@
     },
     {
       "path": "server/finance/types.go",
-      "sha256": "9e972c3bc1b79a6fdaaf2fe189377c930fefdd6e01879924b429073db850841a",
-      "size": 11726
+      "sha256": "764e8dd96a085a5d3c4869b120ebbcb5360ec6bb224bd844602aea8d62fb6cad",
+      "size": 11920
     },
     {
       "path": "server/finance/verification_test_cost_test.go",
@@ -12481,8 +12491,8 @@
     },
     {
       "path": "tests/contracts/xcloud-catalog-20261128-ci.test.mjs",
-      "sha256": "3c1e9e9adb27440f8483bbf97b5e3a630d1c844e2ef7f4899a837de8fa2989ec",
-      "size": 941
+      "sha256": "cbef698091666609a03d7d56052d300cb5c42488c15ad63fcb464053327e2fdb",
+      "size": 2608
     },
     {
       "path": "tests/e2e/media-models-and-guide.spec.ts",
