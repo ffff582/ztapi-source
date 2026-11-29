@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, cleanup } from '@testing-library/react';
 import { RouterProvider } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AppProviders } from '../../app/providers';
@@ -25,12 +25,18 @@ it('routes public referral visitors through login and back to the real referral 
     throw new Error(`Unexpected request ${url}`);
   }));
   const router = createZTAPIRouter(['/console/referrals']);
-  render(<AppProviders><RouterProvider router={router} /></AppProviders>);
-  await screen.findByRole('heading', { name: '登录 ZTAPI' });
+  // Flush the initial refresh and its effect-driven redirect before checking the login page.
+  await act(async () => {
+    render(<AppProviders><RouterProvider router={router} /></AppProviders>);
+  });
+  expect(router.state.location.pathname).toBe('/login');
+  expect(screen.getByRole('heading', { name: '登录 ZTAPI' })).toBeVisible();
   expect(router.state.location.search).toBe('?redirect=%2Fconsole%2Freferrals');
   fireEvent.change(screen.getByLabelText('账号'), { target: { value: 'offline' } });
   fireEvent.change(screen.getByLabelText('密码'), { target: { value: 'offline-password' } });
-  fireEvent.click(screen.getByRole('button', { name: '登录' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '登录' }));
+  });
   await screen.findByRole('heading', { name: '推广返利' });
   await waitFor(() => expect(router.state.location.pathname).toBe('/console/referrals'));
 });

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "37b8091993a140209dc272b1e40b95082670d00c",
+  "release_commit": "2e4bf92ac08481e7646c2cc1d5f5c3b36ef778b6",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-37b8091993a140209dc272b1e40b95082670d00c",
+  "source_tag": "production-2e4bf92ac08481e7646c2cc1d5f5c3b36ef778b6",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "b1dbc5b60f3ff0018c07a4c71b5e4a76c313df8765b6610eb0c7a1419bcdfa6f",
+      "sha256": "e4fc644ba1dafa72606e074c8738e42ec3c843e432125c838c22b472a4670bd0",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "d7cf5791564a67a5a4029d6657dd96dcc56f958d10a6609c15a2e9c2d0bcf8ff",
+      "sha256": "73bfbf070eb535ff793565a012aabc20ea1a85c6f41ed53979a312b300c0b913",
       "size": 942
     },
     {
@@ -12400,6 +12400,11 @@
       "size": 2359
     },
     {
+      "path": "tests/contracts/ci-local-mysql-readiness.sh",
+      "sha256": "6c80ea4f3545116d03f6012750d1f670a508e92a230a44ccc37897e5a5d83cf9",
+      "size": 2174
+    },
+    {
       "path": "tests/contracts/commercial-finance-ci.test.mjs",
       "sha256": "000743e0fbe57ec04db3ac5f8b8e5d8a18c476d5ad16f06b2180f61d264eab4a",
       "size": 2070
@@ -12426,8 +12431,8 @@
     },
     {
       "path": "tests/contracts/financial-ci-workflow.test.mjs",
-      "sha256": "b0ecc58ab300de850ed38c24281316559e1a9073a4e9afacab0d0ab3716e20ba",
-      "size": 2155
+      "sha256": "372497bdbf1149d8bc28b3b12e518c611a8b4c2a64fdf4c7e6549b4a040e0868",
+      "size": 2505
     },
     {
       "path": "tests/contracts/health-deployment.test.mjs",
@@ -12571,8 +12576,8 @@
     },
     {
       "path": "tools/ci-local-service.sh",
-      "sha256": "c46bcae127ea00c313fdddacb136df0ed8268afadf20c91a0664ef8d71a162bb",
-      "size": 2164
+      "sha256": "00ceb203ca148fbb09332fd72e99cca91ce66f22ffd6f6570263a0b42bdec0c9",
+      "size": 2490
     },
     {
       "path": "tools/codex-catalog/.dockerignore",
@@ -13526,8 +13531,8 @@
     },
     {
       "path": "web/console/src/features/referrals/ReferralRouting.test.tsx",
-      "sha256": "ea4bb301a33e6ca86246faa3c8f944302dc179bc57980de2025229b9495d36f7",
-      "size": 4642
+      "sha256": "bce27f51571434ff701b5cfe36be94ceb8fdaa81d07a43729f3485d3ac8e06f2",
+      "size": 4881
     },
     {
       "path": "web/console/src/features/referrals/WithdrawalForm.tsx",
