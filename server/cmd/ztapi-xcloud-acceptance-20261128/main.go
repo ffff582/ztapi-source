@@ -56,6 +56,7 @@ type expectedCAS struct {
 }
 
 type acceptanceInput struct {
+	NativeProbe       string      `json:"native_probe,omitempty"`
 	BatchID           string      `json:"batch_id"`
 	AttemptID         string      `json:"attempt_id"`
 	OperatorID        int         `json:"operator_id"`
@@ -73,6 +74,7 @@ type acceptanceInput struct {
 
 // A protected external journal attestation, not a supplier billing-cap mechanism.
 type reservation struct {
+	NativeProbe      string      `json:"native_probe,omitempty"`
 	BatchID          string      `json:"batch_id"`
 	AttemptID        string      `json:"attempt_id"`
 	OperatorID       int         `json:"operator_id"`
@@ -95,6 +97,10 @@ type reservation struct {
 }
 
 type outcome struct {
+	NativeProbe         string                                   `json:"native_probe,omitempty"`
+	NativeMessages      *service.ZTAPIXcloudNativeClaudeEvidence `json:"native_messages,omitempty"`
+	SupplierLedgerCheck string                                   `json:"supplier_ledger_check,omitempty"`
+
 	State                      string                                 `json:"state"`
 	BatchID                    string                                 `json:"batch_id"`
 	AttemptID                  string                                 `json:"attempt_id"`
@@ -178,14 +184,21 @@ func strictObject(raw []byte, dst any, required, optional string) error {
 func decodeInput(r io.Reader, mode string) (acceptanceInput, error) {
 	var in acceptanceInput
 	raw, err := boundedRead(r, inputLimit)
-	if err != nil || (mode != "stage" && mode != "verify-paid") {
+	if err != nil || (mode != "stage" && mode != "verify-paid" && mode != "verify-native") {
 		return in, errRejected
 	}
 	required := "batch_id attempt_id operator_id source_model channel_id group expected key_reference_id limit_proof_id limit_proof_sha256 evidence_dir"
-	if mode == "verify-paid" {
+	if mode != "stage" {
 		required += " reservation_file reservation_sha256"
 	}
+	if mode == "verify-native" {
+		required += " native_probe"
+	}
 	if strictObject(raw, &in, required, "") != nil {
+		return in, errRejected
+	}
+	if mode == "verify-native" && (!model.ZTAPIXcloudNativeClaudeRoute20261129(in.SourceModel, in.ChannelID, upstream) ||
+		!service.ValidZTAPIXcloudNativeClaudeProbe(in.NativeProbe)) {
 		return in, errRejected
 	}
 	group, ok := model.ZTAPIXcloudChannelGroup20261128(in.ChannelID)
@@ -204,7 +217,7 @@ func decodeInput(r io.Reader, mode string) (acceptanceInput, error) {
 	} else if in.Expected.Version == 0 {
 		return in, errRejected
 	}
-	if mode == "verify-paid" && (in.Expected.SourceID == 0 || !filepath.IsAbs(in.ReservationFile) || !digestPattern.MatchString(in.ReservationSHA256)) {
+	if mode != "stage" && (in.Expected.SourceID == 0 || !filepath.IsAbs(in.ReservationFile) || !digestPattern.MatchString(in.ReservationSHA256)) {
 		return in, errRejected
 	}
 	return in, nil
@@ -217,7 +230,7 @@ func validateReservation(in acceptanceInput, r reservation, now time.Time) error
 		r.BatchLimitU != "10" || r.PerModelLimitU != "1" || r.State != "reserved" ||
 		!identifier.MatchString(r.ReservationID) || r.BatchID != in.BatchID || r.AttemptID != in.AttemptID ||
 		r.OperatorID != in.OperatorID || r.SourceModel != in.SourceModel || r.ChannelID != in.ChannelID ||
-		r.Group != in.Group || r.Expected != in.Expected || r.KeyReferenceID != in.KeyReferenceID ||
+		r.NativeProbe != in.NativeProbe || r.Group != in.Group || r.Expected != in.Expected || r.KeyReferenceID != in.KeyReferenceID ||
 		r.LimitProofID != in.LimitProofID || r.LimitProofSHA256 != in.LimitProofSHA256 ||
 		r.ReservedAt.IsZero() || r.ReservedAt.After(now) || !r.ExpiresAt.After(now) || !r.ExpiresAt.After(r.ReservedAt) {
 		return errRejected
@@ -381,7 +394,7 @@ func createAttempt(in acceptanceInput, mode, keyPath string, proof *reservation)
 		return errRejected
 	}
 	claimDirectory := filepath.Dir(keyPath)
-	if mode == "verify-paid" {
+	if mode != "stage" {
 		if proof == nil {
 			return errRejected
 		}
@@ -425,7 +438,7 @@ func createAttempt(in acceptanceInput, mode, keyPath string, proof *reservation)
 func preflight(db *gorm.DB, in acceptanceInput, mode string) error {
 	// Take the current-row lock before any consistent read establishes a MySQL
 	// repeatable-read snapshot, including when a concurrent Stage just committed.
-	if mode == "verify-paid" {
+	if mode != "stage" {
 		var target model.ZTAPIModelConfig
 		if db.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", in.Expected.ConfigID).First(&target).Error != nil ||
 			target.SourceModel != in.SourceModel || target.Version != in.Expected.Version || target.PublicationSnapshotID != in.Expected.SnapshotID {
@@ -487,7 +500,7 @@ func preflight(db *gorm.DB, in acceptanceInput, mode string) error {
 	if db.Where("model_config_id = ?", in.Expected.ConfigID).Order("version DESC, id DESC").Limit(1).Find(&latest).Error != nil || latest.ID != in.Expected.SourceID {
 		return errRejected
 	}
-	if mode == "verify-paid" && (latest.SourceModel != in.SourceModel || latest.SpendTier != in.Group || latest.PricePolicy != string(model.ZTAPIPricePolicyXcloud20261128)) {
+	if mode != "stage" && (latest.SourceModel != in.SourceModel || latest.SpendTier != in.Group || latest.PricePolicy != string(model.ZTAPIPricePolicyXcloud20261128)) {
 		return errRejected
 	}
 	return nil
@@ -603,7 +616,7 @@ func run(args []string, stdin io.Reader, stdout io.Writer, h hooks) (exit int) {
 		}
 	}
 	reject := func() int { write(map[string]string{"state": "rejected"}); return 1 }
-	if len(args) != 1 || (args[0] != "--stage" && args[0] != "--verify-paid") {
+	if len(args) != 1 || (args[0] != "--stage" && args[0] != "--verify-paid" && args[0] != "--verify-native") {
 		return reject()
 	}
 	mode := strings.TrimPrefix(args[0], "--")
@@ -621,14 +634,18 @@ func run(args []string, stdin io.Reader, stdout io.Writer, h hooks) (exit int) {
 		return reject()
 	}
 	var proof *reservation
-	if mode == "verify-paid" {
+	if mode != "stage" {
 		raw, err := readProtectedFile(in.ReservationFile, inputLimit)
 		sum := sha256.Sum256(raw)
 		if err != nil || hex.EncodeToString(sum[:]) != in.ReservationSHA256 {
 			return reject()
 		}
 		proof = &reservation{}
-		if strictObject(raw, proof, "batch_id attempt_id operator_id source_model channel_id group expected key_reference_id limit_proof_id limit_proof_sha256 credential_sha256 claim_directory reservation_id state cap_u batch_limit_u per_model_limit_u reserved_at expires_at", "") != nil || validateReservation(in, *proof, h.Now().UTC()) != nil {
+		required := "batch_id attempt_id operator_id source_model channel_id group expected key_reference_id limit_proof_id limit_proof_sha256 credential_sha256 claim_directory reservation_id state cap_u batch_limit_u per_model_limit_u reserved_at expires_at"
+		if mode == "verify-native" {
+			required += " native_probe"
+		}
+		if strictObject(raw, proof, required, "") != nil || validateReservation(in, *proof, h.Now().UTC()) != nil {
 			return reject()
 		}
 		credentialDigest := sha256.Sum256([]byte(key))
@@ -646,6 +663,9 @@ func run(args []string, stdin io.Reader, stdout io.Writer, h hooks) (exit int) {
 		ProbeReceipts: []model.ZTAPIModelProbeReceipt20261128{}}
 	if proof != nil {
 		result.ReservationID = proof.ReservationID
+	}
+	if mode == "verify-native" {
+		result.NativeProbe, result.SupplierLedgerCheck = in.NativeProbe, "required"
 	}
 	exit = 1
 	defer func() {
@@ -706,6 +726,18 @@ func run(args []string, stdin io.Reader, stdout io.Writer, h hooks) (exit int) {
 		}
 		model.DB = tx
 		defer func() { model.DB = db }()
+		if mode == "verify-native" {
+			probeCtx, cancel := context.WithDeadline(ctx, proof.ExpiresAt)
+			defer cancel()
+			e, nativeErr := service.VerifyZTAPIXcloudNativeClaude20261129(probeCtx, h.Client, in.ChannelID, in.SourceModel, key, in.NativeProbe)
+			verifyErr = nativeErr
+			if containsSecret(e.RequestID, key, dsn) {
+				e.RequestID = ""
+				e.Complete = false
+			}
+			result.NativeMessages = &e
+			return nil
+		}
 		verification, verifyErr = h.Verify(ctx, in.ChannelID, in.SourceModel, in.OperatorID, key)
 		if verification != nil {
 			result.VerificationID = verification.ID
@@ -717,6 +749,13 @@ func run(args []string, stdin io.Reader, stdout io.Writer, h hooks) (exit int) {
 		return exit
 	}
 	result.State = "verification_failed"
+	if mode == "verify-native" {
+		if verifyErr == nil && result.NativeMessages != nil && result.NativeMessages.Complete {
+			result.State = "native_probe_observed_pending_ledger"
+			return 0
+		}
+		return exit
+	}
 	if verifyErr == nil && verificationPassed(verification, in, result.ProbeReceipts) {
 		result.State = "verified"
 		return 0

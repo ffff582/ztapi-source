@@ -1,6 +1,6 @@
 # Xcloud 本轮受控验收工具
 
-本命令仅支持 `--stage`（免费报价及目录核验、私有暂存）和 `--verify-paid`（两种响应模式的上游探测）。没有迁移、发布、回滚、改渠道、改客户余额或客户 Key 的入口。
+本命令支持 `--stage`（免费报价及目录核验、私有暂存）、`--verify-paid`（原有 Chat/Responses 路由按模型探测）和 `--verify-native`（单次原生 Messages 取证）。没有迁移、发布、回滚、改渠道、改客户余额或客户 Key 的入口。
 
 ## 运行条件
 
@@ -20,6 +20,14 @@
 - `reservation_id`、`state: "reserved"`、`cap_u`、`batch_limit_u: "10"`、`per_model_limit_u: "1"`、RFC3339 格式的 `reserved_at`、`expires_at`。
 
 `cap_u` 必须是大于 0、不超过 1 的十进制字符串。全批累计额度由外部持久预算账本负责，本命令不是供应商扣费硬限额，输出会明确保留 `supplier_billing_cap_enforced: false`。上游 Key 的真实额度、分组、型号白名单及过期时间要另行核实。
+
+## 原生 Messages 的独立边界
+
+`--verify-native` 仅允许 `claude-haiku-5-5`、`claude-sonnet-5-5`、`claude-fable-5-2` 的 Xcloud 原站 #4 / `claude-max`。输入与预算凭证必须同时包含相同的 `native_probe`：`nonstream`、`stream` 或 `invalid_key`。每份凭证只授权该项的一次 `POST /v1/messages`；即使是 invalid-key 也单独占位。负测校验同一临时凭证的指纹，但线上请求头只使用固定无效值，要求原生认证错误，不将拒绝等同于零扣款。禁止换模式、跟随重定向、自动重试或在一次运行中自动接着发下一单。
+
+预算账本应在**每一单前**核对本批/本模型剩余额度和实际供应商硬限额，以全新 attempt、reservation 和相同的固定 claim 命名空间签发单次预留；旧 Chat 凭证不能复用。**每一单后**按 `native_messages.x_oneapi_request_id` 唯一匹配供应商流水，并核对模型、分组、凭证标识、时间、各项 token 和实扣，再由外部账本结算。缺 ID、无匹配、多匹配、未知费用、断流或中断都应保持预留，人工查明前不得签发下一单。工具没有供应商查账权限，不会自动对账、退款或释放预留；防跨进程累计超支和前单未结时禁止签发由外部账本负责。
+
+`native_probe_observed_pending_ledger` 仅表示本次选择的正测/负测已观测；`supplier_ledger_check: required` 不是结算成功。正测必须得到唯一安全的 `x-oneapi-request-id` 和原生 input、output、cache read、cache creation 及 5m/1h 两档计数；缺字段是未知，不用总数推 TTL。零缓存计数不是非零缓存命中或写入能力证明。流式还要求具名事件、文本块和有序终止。此输出与 `probe_receipts`、`verification_id` 分离，不创建通用验收行，也不读取旧 Chat 基础证明代替它。平台客户端路由、真实 SDK 和财务结算仍须分别验收。
 
 ## 回执与失败
 

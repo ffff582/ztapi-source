@@ -36,7 +36,7 @@ func testInput() acceptanceInput {
 }
 
 func testReservation(in acceptanceInput) reservation {
-	claimDirectory := "/private/claims"
+	claimDirectory := filepath.Join(os.TempDir(), "private", "claims")
 	if filepath.IsAbs(in.ReservationFile) {
 		claimDirectory = filepath.Dir(in.ReservationFile)
 	}

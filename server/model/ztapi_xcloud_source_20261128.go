@@ -226,6 +226,20 @@ func ValidateZTAPIXcloudRoute20261128(source string, channel int, baseURL, physi
 	return err
 }
 
+// ZTAPIXcloudNativeClaudeRoute20261129 identifies the three offers approved
+// for Anthropic Messages; it does not change any channel or its credentials.
+func ZTAPIXcloudNativeClaudeRoute20261129(source string, channel int, baseURL string) bool {
+	if channel != 4 {
+		return false
+	}
+	switch source {
+	case "claude-haiku-5-5", "claude-sonnet-5-5", "claude-fable-5-2":
+		return ValidateZTAPIXcloudRoute20261128(source, channel, baseURL, source) == nil
+	default:
+		return false
+	}
+}
+
 func ztapiXcloudChannelPhysical20261128(channel *Channel, source, group string) (string, error) {
 	if channel == nil || !channel.ZTAPIManaged || channel.Status != common.ChannelStatusEnabled {
 		return "", errors.New("Xcloud requires an enabled managed channel")
