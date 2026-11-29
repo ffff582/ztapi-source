@@ -1,0 +1,25 @@
+name: Observe deployment host public identity
+on:
+  push:
+    branches: [xcloud-hostcheck-cc3e327]
+    paths: [.github/workflows/ztapi-public-host-identity.yml]
+permissions: {}
+jobs:
+  host-identity:
+    if: github.repository == 'ffff582/ztapi-source'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Read one public ED25519 host key without authentication
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          out=$(mktemp)
+          trap 'rm -f "$out"' EXIT
+          timeout 15s ssh-keyscan -T 8 -p 22 -t ed25519 123.254.104.157 >"$out" 2>/dev/null || true
+          if ! awk 'NF == 3 && $1 == "123.254.104.157" && $2 == "ssh-ed25519" {n++} END {exit !(NR == 1 && n == 1)}' "$out"; then
+            echo 'No unique ED25519 host key returned by the approved endpoint.'
+            exit 1
+          fi
+          ssh-keygen -E sha256 -lf "$out" | awk '{print "Observed ED25519 fingerprint: " $2}'
