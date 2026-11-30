@@ -14,9 +14,10 @@ import (
 )
 
 type pollOps struct {
-	match   func(string, int, string, string) (bool, error)
-	record  func(debit) error
-	observe func(string, int, string, time.Time) error
+	anyRegistered func(credential string, ids []string) (bool, error)
+	match         func(string, int, string, string) (bool, error)
+	record        func(debit) error
+	observe       func(string, int, string, time.Time) error
 }
 
 type wireRow struct {
@@ -85,6 +86,11 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 	index, e := indexWires(rows)
 	if e != nil {
 		return result, e
+	}
+	if len(index) > 512 && ops.anyRegistered != nil {
+		if e := skipUnregisteredChunks(index, b.KeySHA256, ops.anyRegistered); e != nil {
+			return result, errors.New("could not check statement against request registry; no heartbeats renewed")
+		}
 	}
 	var routes []string
 	for name, g := range groups {
@@ -199,6 +205,29 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 		return result, errors.New("not all credential health heartbeats renewed")
 	}
 	return result, nil
+}
+
+// Never filter by the supplier's model label. A chunk containing even one known
+// wire ID still goes through the full ownership, duplicate and debit checks.
+func skipUnregisteredChunks(index map[string][]wireRow, credential string, exists func(string, []string) (bool, error)) error {
+	ids := make([]string, 0, len(index))
+	for id := range index {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for start := 0; start < len(ids); start += 64 {
+		chunk := ids[start:min(start+64, len(ids))]
+		present, err := exists(credential, chunk)
+		if err != nil {
+			return err
+		}
+		if !present {
+			for _, id := range chunk {
+				delete(index, id)
+			}
+		}
+	}
+	return nil
 }
 
 func latch(path string) error {

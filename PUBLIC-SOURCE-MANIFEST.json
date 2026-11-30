@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "63df8a7871b247cd21dd3d34cc257df64fdd6225",
+  "release_commit": "79acd5d863df4fdc1ec766e94d021e6850283c78",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-63df8a7871b247cd21dd3d34cc257df64fdd6225",
+  "source_tag": "production-79acd5d863df4fdc1ec766e94d021e6850283c78",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "36bcde7444213f7b1c2e6ca37563c93f122516226186ee7d78ce49aa637a1827",
+      "sha256": "5c455edf823489a621560e0d8464f4851bedd692be37e9ec96117f9e85062f5a",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "b4dfb35d3e423f8ed3512684bce95f4363481304fc7acf2b7def23c3374dcd6b",
+      "sha256": "d094dfef70ccb858c0de8a1ca2c5b9d7fd93bcf57e8d3769430bb6059ebc286b",
       "size": 942
     },
     {
@@ -766,8 +766,8 @@
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/README.md",
-      "sha256": "2ca5c24bb2279fbe33ba8e17d737c87351bf9c1ca239504607d53e3cda4aa699",
-      "size": 6195
+      "sha256": "9e6e8bfa1ea14eb8e32aa6ff5c3d607670af46ceaeb0e5735af494463bae0671",
+      "size": 6289
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/checkpoint.go",
@@ -781,13 +781,13 @@
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/collector.go",
-      "sha256": "0529ca14e942f56f0469a6743a3aecd60bf02bf3f45edc56056fceb904332bdf",
-      "size": 7076
+      "sha256": "e88ff5f6e43f6f7004b0f2c8f453d1d899d2f5146e4ccabb8a4491bfb0a85cfa",
+      "size": 7132
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/collector_test.go",
-      "sha256": "0d9c31dab712f9c4437114d32fef9c62d0efed70435122ba87f7f7622ec0035d",
-      "size": 6564
+      "sha256": "ce6db41c06c386b68677fd46b6e2c68b30be24f344f3927e14712dc95d9ad9dd",
+      "size": 7419
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/lock_unix.go",
@@ -811,8 +811,8 @@
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/poll.go",
-      "sha256": "c6b3ff2241e320c917602f4cb1222ae801af6e76357f595b657e5259b5d824fe",
-      "size": 6061
+      "sha256": "84e7622328645b0dd9eb3cd34c10885b2033504b94705cdfa99b444bf7473739",
+      "size": 7060
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/poll_test.go",
@@ -821,13 +821,13 @@
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/store.go",
-      "sha256": "298ff8b78108c3b937435cbf2890956d4c27c6907e006b9818aed21238968b55",
-      "size": 759
+      "sha256": "590e5133debeb65d6cf2126a2bc20b8b0a65479e7645668fcf12b9e7a5e50da2",
+      "size": 1056
     },
     {
       "path": "server/cmd/ztapi-xcloud-margin-watch/store_test.go",
-      "sha256": "052f591dc80b63b4e78e136cc487a7800066af88f41fb0ce7f90dab947e27d14",
-      "size": 5041
+      "sha256": "e88ceb5620a9138cdc8473f1657de95fd61226ccb889b5a159af5f29a48b506a",
+      "size": 6295
     },
     {
       "path": "server/cmd/ztapi-xcloud-r54-price/README.md",

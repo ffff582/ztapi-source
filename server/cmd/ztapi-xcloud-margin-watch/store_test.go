@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -91,6 +92,33 @@ func TestPollWithRealModelRegistry(t *testing.T) {
 	require.EqualValues(t, 26, ts)
 	require.NoError(t, db.Table("ztapi_xcloud_sample_requests").Select("cash_micro_u").Scan(&cash).Error)
 	require.EqualValues(t, 41, cash)
+}
+
+func TestLargeLookupSkipsOnlyWhollyUnregisteredChunks(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	require.NoError(t, err)
+	conn, err := db.DB()
+	require.NoError(t, err)
+	defer conn.Close()
+	require.NoError(t, db.Exec("CREATE TABLE ztapi_xcloud_sample_requests (settlement_id INTEGER, credential_sha256 TEXT, wire_id TEXT COLLATE NOCASE)").Error)
+	require.NoError(t, db.Exec("INSERT INTO ztapi_xcloud_sample_requests VALUES (7,'monitored','ID-671'),(8,'another','id-100')").Error)
+	index := map[string][]wireRow{}
+	for i := range 672 {
+		index[fmt.Sprintf("id-%03d", i)] = []wireRow{{}, {ambiguous: true}}
+	}
+	lookups := 0
+	probe := monitorOps(context.Background(), db).anyRegistered
+	require.NoError(t, skipUnregisteredChunks(index, "monitored", func(c string, ids []string) (bool, error) {
+		lookups++
+		require.LessOrEqual(t, len(ids), 64)
+		return probe(c, ids)
+	}))
+	require.Equal(t, 11, lookups)
+	require.Contains(t, index, "id-671")
+	require.Len(t, index["id-671"], 2)
+	require.NotContains(t, index, "id-100")
+	require.NoError(t, db.Exec("DROP TABLE ztapi_xcloud_sample_requests").Error)
+	require.Error(t, skipUnregisteredChunks(index, "monitored", probe))
 }
 func TestAllSixOnly(t *testing.T) {
 	for name, group := range map[string]string{"gpt-6.1-terra": "gpt-plus", "gpt-6.2-astra": "gpt-plus", "gpt-6.2-sol": "gpt-plus", "claude-haiku-5-5": "claude-max", "claude-sonnet-5-5": "claude-max", "claude-fable-5-2": "claude-max"} {

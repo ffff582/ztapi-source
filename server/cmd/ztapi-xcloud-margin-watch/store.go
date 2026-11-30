@@ -10,6 +10,12 @@ import (
 func monitorOps(ctx context.Context, db *gorm.DB) pollOps {
 	tx := db.WithContext(ctx)
 	return pollOps{
+		anyRegistered: func(credential string, ids []string) (bool, error) {
+			var marker []uint
+			err := tx.Table("ztapi_xcloud_sample_requests").Where("credential_sha256 = ? AND wire_id IN ?", credential, ids).
+				Limit(1).Pluck("settlement_id", &marker).Error
+			return len(marker) != 0, err
+		},
 		match: func(src string, ch int, cred, id string) (bool, error) {
 			return model.XcloudSampleMatch(tx, src, ch, cred, id)
 		},

@@ -17,8 +17,9 @@ import (
 )
 
 const (
-	origin  = "https://www.xcloudtoken.com"
-	maxBody = 2_000_000
+	origin           = "https://www.xcloudtoken.com"
+	maxBody          = 2_000_000
+	maxStatementRows = 2048
 )
 
 var (
@@ -133,7 +134,7 @@ func visibleRows(ctx context.Context, c *http.Client, key string, b cashBasis) (
 		data, _ := field[object](env, "data")
 		rows, valid = field[[]object](data, "items")
 	}
-	if !valid || len(rows) > 512 {
+	if !valid || len(rows) > maxStatementRows {
 		return nil, errResponse
 	}
 	return rows, nil

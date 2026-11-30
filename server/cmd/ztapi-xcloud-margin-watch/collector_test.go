@@ -83,6 +83,26 @@ func TestMatchedReceiptsButNeverCoverage(t *testing.T) {
 	}
 }
 
+func TestLargeVisibleStatementKeepsTailAndRejectsOversize(t *testing.T) {
+	filler := `{"type":5,"model_name":"unrelated","quota":0}`
+	for _, n := range []int{672, 2048, 2049} {
+		rows := strings.Repeat(filler+",", n-1) + charge
+		got, err := collectFixture(t, basis(), envelope(rows), false)
+		if n > 2048 {
+			if err == nil || len(got) != 0 || errors.Is(err, errCoverage) {
+				t.Fatal("oversize statement must fail as a whole")
+			}
+		} else if !errors.Is(err, errCoverage) || len(got) != 1 || got[0].request != "wire-1" {
+			t.Fatalf("failed to read the last of %d visible rows: %v", n, err)
+		}
+	}
+	rows := charge + "," + strings.Repeat(filler+",", 670) + charge
+	got, err := collectFixture(t, basis(), envelope(rows), false)
+	if len(got) != 0 || !errors.Is(err, errUnresolved) {
+		t.Fatal("duplicate beyond the old row bound was not rejected")
+	}
+}
+
 func TestRejectUnknownAndAmbiguousMoney(t *testing.T) {
 	for name, row := range map[string]string{
 		"missing id":                        strings.Replace(charge, `"request_id":"wire-1",`, "", 1),
