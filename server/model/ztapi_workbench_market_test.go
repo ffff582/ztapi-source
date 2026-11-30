@@ -23,11 +23,20 @@ func TestZTAPIWorkbenchModelSignals(t *testing.T) {
 		{ModelConfigID: 3, Version: 2, PublicName: "zt-inconclusive", Modality: "text", AllowedChannelIDs: []int{5}},
 		{ModelConfigID: 4, Version: 2, PublicName: "zt-stale", Modality: "text", AllowedChannelIDs: []int{5}},
 		{ModelConfigID: 5, Version: 2, PublicName: "zt-invalid", Modality: "image", AllowedChannelIDs: []int{5}},
+		{ModelConfigID: 6, Version: 2, PublicName: "zt-disabled", Modality: "text", AllowedChannelIDs: []int{7, 99}},
+		{ModelConfigID: 7, Version: 2, PublicName: "zt-quiet", Modality: "text", AllowedChannelIDs: []int{5}},
+		{ModelConfigID: 8, Version: 2, PublicName: "zt-disabled-fallback", Modality: "text", AllowedChannelIDs: []int{5, 7}},
 	}
 	_, err = workbenchModelSignals(context.Background(), db, pubs, now)
 	require.Error(t, err, "DB failures must not become a silently all-unknown market")
-	require.NoError(t, db.AutoMigrate(&ZTAPIHealthState{}, &ZTAPIHealthEvent{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &ZTAPIHealthState{}, &ZTAPIHealthEvent{}))
+	require.NoError(t, db.Create(&[]Channel{
+		{Id: 5, Status: 1}, {Id: 6, Status: 1}, {Id: 7, Status: 2},
+	}).Error)
 	for _, pub := range pubs {
+		if pub.ModelConfigID == 7 {
+			continue // Never observed: enabled and eligible, not an outage.
+		}
 		require.NoError(t, db.Create(&ZTAPIHealthState{ModelID: pub.ModelConfigID, Generation: 3,
 			Open: pub.ModelConfigID == 2}).Error)
 	}
@@ -44,19 +53,37 @@ func TestZTAPIWorkbenchModelSignals(t *testing.T) {
 	problem.Result = "suspected"
 	problem.CompletedAt++
 	old := event(pubs[3], "old", 1)
+	old.Result = "failure"
 	old.CompletedAt = now.Add(-time.Hour).Unix()
 	wrong := event(pubs[3], "old-version", 2)
+	wrong.Result = "failure"
 	wrong.ConfigVersion--
 	stale := event(pubs[3], "old-generation", 3)
+	stale.Result = "failure"
 	stale.Generation--
 	other := event(pubs[3], "removed-route", 4)
+	other.Result = "failure"
 	other.ChannelID = 9
 	invalid := event(pubs[4], "invalid", 1)
+	invalid.CompletionSequence = 3
 	future := event(pubs[4], "future", 2)
 	future.CompletedAt = now.Add(time.Minute).Unix()
-	fixture := []ZTAPIHealthEvent{green, otherRouteFailure, red, beforeProblem, problem, old, wrong, stale, other, invalid, future}
+	mediaFailure := event(pubs[4], "media-failure", 1)
+	mediaFailure.Result = "failure"
+	disabledSuccess := event(pubs[7], "disabled-success", 2)
+	disabledSuccess.ChannelID = 7
+	enabledFailure := event(pubs[7], "enabled-failure", 1)
+	enabledFailure.Result = "failure"
+	fixture := []ZTAPIHealthEvent{green, otherRouteFailure, red, beforeProblem, problem, old, wrong, stale, other, invalid, future, mediaFailure, disabledSuccess, enabledFailure}
 	require.NoError(t, db.Create(&fixture).Error)
 	got, err := workbenchModelSignals(context.Background(), db, pubs, now)
 	require.NoError(t, err)
-	require.Equal(t, map[string]string{"zt-healthy": "available", "zt-open": "unavailable"}, got)
+	require.Equal(t, map[string]string{
+		"zt-healthy": "available", "zt-open": "unavailable", "zt-inconclusive": "unavailable",
+		"zt-stale": "available", "zt-invalid": "unavailable", "zt-disabled": "unavailable",
+		"zt-quiet": "available", "zt-disabled-fallback": "unavailable",
+	}, got)
+	require.NoError(t, db.Migrator().DropTable(&Channel{}))
+	_, err = workbenchModelSignals(context.Background(), db, pubs, now)
+	require.Error(t, err, "a channel lookup failure must propagate")
 }
