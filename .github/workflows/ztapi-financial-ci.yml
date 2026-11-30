@@ -315,6 +315,12 @@ jobs:
           -run '^Test(TokenQuotaGuard|ZTAPITokenGuard|R54Candidate|CandidatePriceCommand|GuardNativeClaude|TokenGuard)'
           -count=1 -timeout=5m
 
+      - name: Verify sample-priced Xcloud routes and receipt collector
+        working-directory: server
+        run: |
+          go test ./model ./service -run '^Test(XcloudSample|SampleReferral)' -count=1 -timeout=4m
+          go test ./cmd/ztapi-xcloud-margin-watch -count=1 -timeout=2m
+
       - name: Stop isolated cached MySQL
         if: always()
         run: bash tools/ci-local-service.sh stop mysql

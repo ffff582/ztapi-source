@@ -226,6 +226,18 @@ func BeginZTAPIBillingAttempt(info *relaycommon.RelayInfo, path string) error {
 		return nil
 	}
 	s, ok := info.Billing.(*ztapiDurableBilling)
+	if info.ChannelMeta != nil {
+		src := ""
+		if snap := info.ZTAPIPublicationSnapshot; snap != nil {
+			src = snap.SourceModel
+		}
+		if model.XcloudSampleRouteMatches(src, info.ChannelId) || model.XcloudSampleRouteMatches(info.UpstreamModelName, info.ChannelId) || model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) {
+			public, _, _, identityErr := model.ZTAPIXcloudPublicIdentity20261128(src)
+			if !ok || s == nil || s.row == nil || identityErr != nil || !model.XcloudSampleRouteMatches(src, info.ChannelId) || s.row.PublicModel != public || (info.UpstreamModelName != "" && info.UpstreamModelName != src) {
+				return model.ErrXcloudSampleRouteUnavailable
+			}
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -253,6 +265,13 @@ func ObserveZTAPIBillingResponse(info *relaycommon.RelayInfo, response *http.Res
 	defer s.mu.Unlock()
 	if s.attempt == nil {
 		return model.ErrZTAPISettlementInvalid
+	}
+	if model.XcloudSampleRouteMatches(s.row.PublicModel, s.attempt.ChannelID) {
+		if ids := response.Header.Values(common.RequestIdKey); len(ids) == 1 && ids[0] != "" {
+			if err := model.RecordXcloudSampleWireID(model.DB, s.row.ID, s.attempt.ChannelID, s.attempt.CredentialVersion, ids[0]); err != nil {
+				common.SysError("Xcloud supplier receipt ID could not be linked to monitored settlement")
+			}
+		}
 	}
 	id := ""
 	contract := info.ZTAPIPublicationSnapshot

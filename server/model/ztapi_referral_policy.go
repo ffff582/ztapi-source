@@ -70,6 +70,7 @@ type ZTAPIReferralPriceGateItem struct {
 	Key, CustomerRevenue, SupplierCostUpperBound, UsageUpperBound     string
 	BonusRate, GroupMultiplier, CashMultiplier, PlatformFee, Evidence string
 	ModelMappingKnown, CostKnown, UsageKnown, PlatformFeeKnown        bool
+	SampleAdmission                                                   *ZTAPIXcloudSampleAdmission `json:"xcloud_sample_admission,omitempty"`
 }
 
 type ZTAPIReferralPriceGateInput struct {
@@ -100,6 +101,12 @@ func EvaluateZTAPIReferralPriceGate(in ZTAPIReferralPriceGateInput) (ZTAPIReferr
 			continue
 		}
 		seen[item.Key] = true
+		if item.SampleAdmission != nil {
+			if !validXcloudReferralSample(item) {
+				block(item.Key + ":invalid_sample_pricing_evidence")
+			}
+			continue
+		}
 		if !item.ModelMappingKnown || !item.CostKnown || !item.UsageKnown || !item.PlatformFeeKnown || strings.TrimSpace(item.Evidence) == "" {
 			block(item.Key + ":evidence_unknown")
 			continue

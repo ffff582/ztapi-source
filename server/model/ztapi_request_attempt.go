@@ -53,6 +53,9 @@ func BeginZTAPIRequestAttempt(op string, channelID int, credentialVersion, proto
 				return ErrZTAPISettlementConflict
 			}
 		}
+		if err := trackSampleDispatch(tx, row, channelID, len(prior), credentialVersion); err != nil {
+			return err
+		}
 		attempt = ZTAPIRequestAttempt{SettlementID: row.ID, Attempt: len(prior) + 1, ChannelID: channelID, CredentialVersion: credentialVersion, Protocol: protocol}
 		if err := tx.Create(&attempt).Error; err != nil {
 			return err

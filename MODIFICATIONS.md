@@ -1,7 +1,7 @@
 # ZTAPI Modifications
 
 ZTAPI is a modified version of New API. The production release represented by
-this snapshot is `962ba0930424cb6c18f4f7b2a007f2ba6f283200` and was prepared on `2026-11-29`.
+this snapshot is `72270eb606e4270270fa598fecf2d874bbd28217` and was prepared on `2026-11-30`.
 
 Major modifications include:
 

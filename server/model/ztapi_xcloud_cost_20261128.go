@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"reflect"
 	"slices"
@@ -44,6 +45,10 @@ type ZTAPIXcloudUsageEnvelope20261128 struct {
 // its expiry, even if later checks or transaction commit fail. Finalizing that
 // transition is a separate operator action; this function never promotes it.
 func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator int, req ZTAPIXcloudPublish20261128, usage map[string]ZTAPIXcloudUsageEnvelope20261128, install func(current, transition ZTAPIReferralCostAttestation) error) (*ZTAPIModelPublicationSnapshot, error) {
+	return applyXcloudPublicationWithCost(ctx, operator, req, usage, install, false)
+}
+
+func applyXcloudPublicationWithCost(ctx context.Context, operator int, req ZTAPIXcloudPublish20261128, usage map[string]ZTAPIXcloudUsageEnvelope20261128, install func(current, transition ZTAPIReferralCostAttestation) error, reviewSamples bool) (*ZTAPIModelPublicationSnapshot, error) {
 	if DB == nil || ctx == nil || install == nil {
 		return nil, ErrZTAPIReferralNotReady
 	}
@@ -80,10 +85,8 @@ func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator i
 		return nil, err
 	}
 	// Clone the operator's inputs before entering the candidate transaction.
-	usageCopy := make(map[string]ZTAPIXcloudUsageEnvelope20261128, len(usage))
-	for key, envelope := range usage {
-		usageCopy[key] = envelope
-	}
+	usageCopy := maps.Clone(usage)
+	var sample *ZTAPIXcloudSampleAdmission
 	before := func(tx *gorm.DB) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -100,6 +103,10 @@ func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator i
 		live, err := readZTAPIReferralCostAttestation(path, time.Now().UTC())
 		if os.Getenv("ZTAPI_REFERRAL_COST_ATTESTATION_FILE") != path || err != nil || !reflect.DeepEqual(live, old) {
 			return errors.New("xcloud_cost_baseline_changed: protected live proof differs")
+		}
+		if reviewSamples {
+			sample, err = ReviewZTAPIXcloudSampleAdmission20261130(tx.WithContext(ctx), req)
+			return err
 		}
 		return nil
 	}
@@ -124,9 +131,14 @@ func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator i
 		if err != nil {
 			return err
 		}
-		transition, err := ztapiXcloudCostTransition20261128(old, candidate, required, previous, &snapshot, &source, req.VerificationID, usageCopy, time.Now().UTC())
+		transition, err := ztapiXcloudCostTransition20261128(old, candidate, required, previous, &snapshot, &source, req.VerificationID, usageCopy, sample, time.Now().UTC())
 		if err != nil {
 			return err
+		}
+		if reviewSamples {
+			if err := sample.record(tx, snapshot, operator); err != nil {
+				return err
+			}
 		}
 		live, err := readZTAPIReferralCostAttestation(path, time.Now().UTC())
 		if os.Getenv("ZTAPI_REFERRAL_COST_ATTESTATION_FILE") != path || err != nil || !reflect.DeepEqual(live, old) {
@@ -159,6 +171,11 @@ func ApplyZTAPIXcloudPublicationWithCost20261128(ctx context.Context, operator i
 		verdict, err := EvaluateZTAPIReferralPriceGate(input.PriceGate)
 		if err != nil || !verdict.Allowed {
 			return fmt.Errorf("protected Xcloud transition price gate failed: %s", strings.Join(verdict.BlockedReasons, "; "))
+		}
+		if reviewSamples {
+			if err := XcloudSampleRouteReady(tx, sample.SourceModel, sample.ChannelID); err != nil {
+				return err
+			}
 		}
 		return ctx.Err()
 	})
@@ -219,7 +236,7 @@ func ztapiXcloudCloneCostProof20261128(proof ZTAPIReferralCostAttestation) (ZTAP
 	return copy, err
 }
 
-func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candidate string, required []string, previous, snapshot *ZTAPIModelPublicationSnapshot, source *ZTAPIModelPriceSource, verificationID int64, usage map[string]ZTAPIXcloudUsageEnvelope20261128, at time.Time) (ZTAPIReferralCostAttestation, error) {
+func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candidate string, required []string, previous, snapshot *ZTAPIModelPublicationSnapshot, source *ZTAPIModelPriceSource, verificationID int64, usage map[string]ZTAPIXcloudUsageEnvelope20261128, sample *ZTAPIXcloudSampleAdmission, at time.Time) (ZTAPIReferralCostAttestation, error) {
 	var invalid ZTAPIReferralCostAttestation
 	if old.Version != 1 || !referralHex64(old.CatalogSHA256) || !referralHex64(candidate) || old.CatalogSHA256 == candidate ||
 		old.TransitionCatalogSHA256 != "" || old.TransitionPriceGate != nil || old.TransitionExpiresAt != 0 ||
@@ -250,6 +267,21 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 		return invalid, errors.New("candidate frozen Xcloud retail tiers are missing")
 	}
 	channel := snapshot.ChannelIDs()[0]
+	if sample != nil {
+		if usage != nil || previous != nil {
+			return invalid, errors.New("R54 sample admission is a separate basis for an unpublished route")
+		}
+		// Match the pre-mutation review to the actual prospective price source,
+		// not just a caller-selected verification ID or the model name.
+		expected, err := evaluateXcloudSamplePricing(source, channel)
+		if err != nil {
+			return invalid, err
+		}
+		expected.VerificationID = verificationID
+		if !reflect.DeepEqual(*sample, expected) {
+			return invalid, errors.New("R54 sample review differs from the frozen candidate")
+		}
+	}
 	replacements := map[string]ZTAPIReferralPriceGateItem{}
 	for i, quote := range quotes {
 		for dimension, cash := range quote.CashRates {
@@ -257,6 +289,10 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 			price := rules[i].Sale[dimension]
 			if ztapiSameDecimal(price, "0") && (key != ztapiXcloudGLMFreeCacheKey20261128 || !cash.IsZero()) {
 				return invalid, fmt.Errorf("xcloud_zero_retail_dimension_unsupported: %s (candidate remains unpublished)", key)
+			}
+			if sample != nil {
+				replacements[key] = ZTAPIReferralPriceGateItem{Key: key, CustomerRevenue: price, SampleAdmission: sample}
+				continue
 			}
 			envelope, ok := usage[key]
 			if source.PricePolicy == string(ZTAPIPricePolicyTokenQuotaGuardV1) && (!ztapiSameDecimal(envelope.UsageUpperBound, "1") || !ztapiSameDecimal(envelope.PlatformFee, "0") || strings.TrimSpace(envelope.OrderCostBoundReference) == "") {
@@ -276,7 +312,7 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 				ModelMappingKnown: true, CostKnown: true, UsageKnown: true, PlatformFeeKnown: true}
 		}
 	}
-	if len(usage) != len(replacements) {
+	if sample == nil && len(usage) != len(replacements) {
 		return invalid, errors.New("Xcloud usage evidence must cover exactly the candidate dimensions")
 	}
 	oldTarget := func(key string) bool {

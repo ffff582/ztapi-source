@@ -390,6 +390,9 @@ func migrateDB() error {
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
 		return err
 	}
+	if err := migrateXcloudSampleMargin(DB); err != nil {
+		return err
+	}
 	if err := MigrateZTAPIReferral(DB); err != nil {
 		return err
 	}
@@ -554,6 +557,9 @@ func migrateDBFast() error {
 		return err
 	}
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
+		return err
+	}
+	if err := migrateXcloudSampleMargin(DB); err != nil {
 		return err
 	}
 	if err := MigrateZTAPIReferral(DB); err != nil {

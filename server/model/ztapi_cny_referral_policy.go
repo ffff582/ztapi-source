@@ -68,6 +68,14 @@ func EvaluateZTAPICNYReferralMargin(gate ZTAPIReferralPriceGateInput, policy ZTA
 	fivePercent := decimal.RequireFromString("0.05")
 	minimum := decimal.NewFromInt(1)
 	for _, item := range gate.Items {
+		if item.SampleAdmission != nil {
+			margin, err := xcloudSampleCNYMargin(item, rate, fx, retained)
+			if err != nil {
+				return margin, err
+			}
+			minimum = decimal.Min(minimum, margin)
+			continue
+		}
 		revenue := decimal.RequireFromString(item.CustomerRevenue).Mul(rate)
 		supplier, err := ztapiCNYReferralSupplierCost(item)
 		if err != nil {
