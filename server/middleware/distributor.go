@@ -54,7 +54,13 @@ func loadZTAPIPublicationSnapshot(publicName, sourceModel, group string) (*relay
 }
 
 func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublication, group string) *relaycommon.ZTAPIPublicationSnapshot {
+	var guardID int64
+	if publication.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		guardID = publication.SnapshotID
+	}
 	return (&relaycommon.ZTAPIPublicationSnapshot{
+		GuardSnapshotID:        guardID,
+		PricePolicy:            publication.PricePolicy,
 		PublicationID:          publication.ModelConfigID,
 		Version:                publication.Version,
 		PublicName:             publication.PublicName,
@@ -67,6 +73,7 @@ func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublicati
 		SaleUSD:                publication.SaleUSD,
 		TokenPriceRulesJSON:    publication.TokenPriceRulesJSON,
 		MediaPriceContractJSON: publication.MediaPriceContractJSON,
+		ImageSaleContractJSON:  publication.ImageSaleContractJSON,
 		AllowedGroups:          publication.Groups,
 		AllowedChannelIDs:      append([]int(nil), publication.AllowedChannelIDs...),
 		AuthorizedGroup:        group,

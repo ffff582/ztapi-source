@@ -21,6 +21,16 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func selectXcloudNativeClaudeMessages(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil || info.ApiType != constant.APITypeOpenAI ||
+		!helper.IsXcloudNativeClaudeRoute(info, info.ChannelType, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName) {
+		return false
+	}
+	info.ApiType = constant.APITypeAnthropic
+	info.ChannelBaseUrl = strings.TrimRight(info.ChannelBaseUrl, "/")
+	return true
+}
+
 func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 
 	info.InitChannelMeta(c)
@@ -40,6 +50,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
+	nativeXcloud := selectXcloudNativeClaudeMessages(info)
 	if err = helper.ValidateAndNormalizeZTAPIReasoningEffort(info, request); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -138,8 +149,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	}
 
 	passThrough := info.ZTAPIPublicationSnapshot == nil && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled)
-	if !passThrough &&
-		service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) {
+	if !nativeXcloud && !passThrough &&
+		(service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) ||
+			helper.ZTAPIManagedToolsRequireResponses(info, len(request.GetTools()) > 0)) {
 		openAIRequest, convErr := service.ClaudeToOpenAIRequest(*request, info)
 		if convErr != nil {
 			return types.NewError(convErr, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -147,6 +159,9 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 
 		usage, newApiErr := chatCompletionsViaResponses(c, info, adaptor, openAIRequest)
 		if newApiErr != nil {
+			if usage != nil && info.ZTAPIPublicationSnapshot != nil {
+				service.PostTextConsumeQuota(c, info, usage, nil)
+			}
 			return newApiErr
 		}
 
@@ -194,8 +209,16 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			return types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 		relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, info.GetFinalRequestRelayFormat())
+		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
+			return apiErr
+		}
+		if nativeXcloud {
+			if apiErr := helper.ReserveNativeClaudeGuardDispatch(info, jsonData, service.CountTextToken); apiErr != nil {
+				return apiErr
+			}
+		}
 
-		logger.LogDebug(c, "requestBody: %s", jsonData)
+		logger.LogDebug(c, "request body bytes: %d", len(jsonData))
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())

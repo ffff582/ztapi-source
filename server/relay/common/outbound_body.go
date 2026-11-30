@@ -6,6 +6,17 @@ import (
 	"github.com/QuantumNous/new-api/common"
 )
 
+// Retain the storage identity internally while exposing only Read, not Close, to net/http.
+type outboundStorageReader struct{ storage common.BodyStorage }
+
+func (r outboundStorageReader) Read(p []byte) (int, error) { return r.storage.Read(p) }
+
+// BorrowOutboundBodyStorage recognizes only bodies built below. The caller must not close the loan.
+func BorrowOutboundBodyStorage(body io.Reader) (common.BodyStorage, bool) {
+	view, ok := body.(outboundStorageReader)
+	return view.storage, ok
+}
+
 // NewOutboundJSONBody wraps the already-marshaled upstream request body into a
 // BodyStorage. When disk cache is enabled and the payload exceeds the configured
 // threshold, the data is written to a temp file and the original []byte can be
@@ -18,7 +29,7 @@ import (
 // The caller MUST invoke closer.Close() once the upstream call has finished
 // (typically via defer) to release the disk file / memory accounting.
 //
-// The returned reader is wrapped with common.ReaderOnly to prevent the HTTP
+// The returned reader hides Close to prevent the HTTP
 // transport from prematurely closing the underlying BodyStorage. The returned
 // size is meant to be propagated to http.Request.ContentLength because the
 // type-erased io.Reader prevents net/http from auto-detecting it.
@@ -33,5 +44,5 @@ func NewOutboundBody(data []byte) (body io.Reader, size int64, closer io.Closer,
 	if err != nil {
 		return nil, 0, nil, err
 	}
-	return common.ReaderOnly(storage), storage.Size(), storage, nil
+	return outboundStorageReader{storage}, storage.Size(), storage, nil
 }

@@ -111,6 +111,13 @@ func ChargeViolationFeeIfNeeded(ctx *gin.Context, relayInfo *relaycommon.RelayIn
 	if !shouldChargeViolationFee(apiErr) {
 		return false
 	}
+	// Guarded offers settle only their quoted usage. A refusal is not a separate billable item.
+	if frozen := relayInfo.ZTAPIPublicationSnapshot; frozen != nil && frozen.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 {
+		return false
+	}
+	if frozen := relaycommon.GetZTAPIPublicationSnapshot(ctx); frozen != nil && frozen.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 {
+		return false
+	}
 
 	settings := model_setting.GetGrokSettings()
 	if settings == nil || !settings.ViolationDeductionEnabled {
