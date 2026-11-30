@@ -173,6 +173,37 @@ func TestZTAPIWorkbenchFirstPartyRouter(t *testing.T) {
 	for _, secret := range []string{"zt-gpt-4.1", "channel_id", "snapshot_id", "synthetic"} {
 		require.NotContains(t, body, secret)
 	}
+	t.Run("market-health-is-not-account-permission", func(t *testing.T) {
+		t.Setenv("ZTAPI_WORKBENCH_MARKET_HEALTH", "true")
+		marketEngine := build(path)
+		code, _ := do(marketEngine, "GET", directory, "", access)
+		require.Equal(t, http.StatusServiceUnavailable, code, "do not silently flatten a broken health store")
+		require.NoError(t, db.AutoMigrate(&model.ZTAPIHealthEvent{}))
+		pub, err := model.GetZTAPIRuntimePublication("zt-gpt-4.1")
+		require.NoError(t, err)
+		require.NoError(t, db.Exec("INSERT INTO ztapi_health_states (model_id, generation, completion_sequence, consecutive_failures, open, incident_id, updated_at) VALUES (?, 2, 1, 0, ?, 0, ?)",
+			pub.ModelConfigID, false, time.Now().Unix()).Error)
+		require.NoError(t, db.Create(&model.ZTAPIHealthEvent{ExecutionID: "synthetic-market-success", ModelID: pub.ModelConfigID,
+			ConfigVersion: pub.Version, Generation: 2, PublicModel: pub.PublicName, Source: "real", Result: "success",
+			Modality: "text", ChannelID: 63, CompletionSequence: 1, CompletedAt: time.Now().Unix()}).Error)
+		code, body := do(marketEngine, "GET", directory, "", access)
+		require.Equal(t, http.StatusOK, code)
+		var result struct {
+			Data    []string                         `json:"data"`
+			Catalog []model.ZTAPIPublicCatalogItem   `json:"catalog"`
+			Market  []model.ZTAPIWorkbenchMarketItem `json:"market"`
+		}
+		require.NoError(t, common.Unmarshal([]byte(body), &result))
+		require.ElementsMatch(t, []string{gpt, claude}, result.Data)
+		require.Len(t, result.Catalog, 2)
+		require.Len(t, result.Market, 3)
+		require.Contains(t, result.Market, model.ZTAPIWorkbenchMarketItem{ModelName: pub.PublicName, Modality: pub.Modality, Signal: "available"})
+		for _, private := range []string{"channel_id", "snapshot_id", "synthetic-market-success"} {
+			require.NotContains(t, body, private)
+		}
+		code, _ = do(marketEngine, "GET", directory, "", other)
+		require.Equal(t, http.StatusForbidden, code)
+	})
 	policy := func(id string) string {
 		return fmt.Sprintf(`{"name":%q,"status":1,"expired_time":%d,"remain_quota":2000,"unlimited_quota":false,"model_limits_enabled":true,"model_limits":%q,"group":"","cross_group_retry":false}`,
 			"workbench-r37-"+uuid.NewString(), time.Now().Add(20*time.Minute).Unix(), id)
