@@ -1,13 +1,16 @@
 package relay
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -163,9 +166,23 @@ func TestGuardNativeClaudeRejectsShortfallBeforeTransport(t *testing.T) {
 	price, err = helper.ModelPriceHelper(ctx, info, 500, req.GetTokenCountMeta())
 	require.NoError(t, err)
 	require.Equal(t, 319, price.QuotaToPreConsume)
-	info.Billing = &nativeGuardBalance{held: 319, available: 319}
-	_ = ClaudeHelper(ctx, info)
+	const credential = "offline-sonnet-fixture"
+	db := setupZTAPIImageBillingChain(t, ctx, info, 319, -1)
+	require.NoError(t, model.MigrateZTAPIXcloudSampleMargin(db))
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, 4)
+	common.SetContextKey(ctx, constant.ContextKeyChannelKey, credential)
+	common.SetContextKey(ctx, constant.ContextKeyOriginalModel, info.ZTAPIPublicationSnapshot.SourceModel)
+	require.NoError(t, model.ObserveXcloudSamplePoll(db, info.ZTAPIPublicationSnapshot.SourceModel, 4, fmt.Sprintf("%x", sha256.Sum256([]byte(credential))), time.Now()))
+	require.Nil(t, service.PreConsumeBilling(ctx, 319, info))
+	apiErr = ClaudeHelper(ctx, info)
+	require.NotNil(t, apiErr)
+	require.NotContains(t, apiErr.Error(), "offline transport", "do not leak transport details")
 	require.Equal(t, 1, calls, "a funded short native request must reach the offline transport")
+	var row model.ZTAPIRequestSettlement
+	require.NoError(t, db.Where("request_id = ?", info.RequestId).Take(&row).Error)
+	var registered int64
+	require.NoError(t, db.Table("ztapi_xcloud_sample_requests").Where("settlement_id = ? AND channel_id = ? AND status = ?", row.ID, 4, "pending").Count(&registered).Error)
+	require.EqualValues(t, 1, registered)
 	var wire dto.ClaudeRequest
 	require.NoError(t, json.Unmarshal(sent, &wire))
 	require.Equal(t, uint(1), *wire.MaxTokens)

@@ -42,7 +42,7 @@ func sampledFixture(t *testing.T) (*gorm.DB, ZTAPIRequestSettlement) {
 	t.Helper()
 	db, req := setupZTAPISettlement(t)
 	require.NoError(t, db.AutoMigrate(&ZTAPIRequestAttempt{}))
-	require.NoError(t, migrateXcloudSampleMargin(db))
+	require.NoError(t, MigrateZTAPIXcloudSampleMargin(db))
 	req.PublicModel = "zt-" + sampledTerra
 	req.PriceSnapshotJSON = `{"SourceModel":"gpt-6.1-terra","AllowedChannelIDs":[7],"PublicName":"zt-gpt-6.1-terra"}`
 	return db, req

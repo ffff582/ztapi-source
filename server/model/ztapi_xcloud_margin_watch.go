@@ -74,7 +74,7 @@ type xcloudSampleBill struct {
 }
 
 func (xcloudSampleBill) TableName() string { return "ztapi_xcloud_sample_bills" }
-func migrateXcloudSampleMargin(db *gorm.DB) error {
+func MigrateZTAPIXcloudSampleMargin(db *gorm.DB) error {
 	return db.AutoMigrate(&xcloudSampleRoute{}, &xcloudSampleRequest{}, &xcloudSampleBill{})
 }
 

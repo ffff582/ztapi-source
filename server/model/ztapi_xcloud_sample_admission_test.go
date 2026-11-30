@@ -89,7 +89,7 @@ func setupSampleAdmission(t *testing.T, name string) (xcloudCostFixture20261128,
 	v.ID, v.ModelConfigID, v.ChannelID, v.Protocol, v.VerifiedAt = 0, c.ID, ch, c.Protocol, common.GetTimestamp()
 	require.NoError(t, f.f.db.Create(&v).Error)
 	req := ZTAPIXcloudPublish20261128{ConfigID: c.ID, Version: stage.Config.Version, SourceID: stage.Source.ID, VerificationID: v.ID}
-	require.NoError(t, migrateXcloudSampleMargin(f.f.db))
+	require.NoError(t, MigrateZTAPIXcloudSampleMargin(f.f.db))
 	return f, req
 }
 
