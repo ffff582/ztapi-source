@@ -10,6 +10,43 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestZTAPIWorkbenchMarketUsesActivePublicationIdentitiesWithoutQuotingNewPolicies(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	raw, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	require.NoError(t, db.Exec(`CREATE TABLE ztapi_model_configs (
+		id INTEGER PRIMARY KEY, source_model TEXT, protocol TEXT, provider_family TEXT,
+		publication_snapshot_id INTEGER, version INTEGER, published BOOLEAN)`).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE ztapi_model_publication_snapshots (
+		id INTEGER PRIMARY KEY, model_config_id INTEGER, model_version INTEGER, public_name TEXT,
+		source_model TEXT, protocol TEXT, provider_family TEXT, allowed_channel_ids TEXT, price_policy TEXT)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO ztapi_model_configs VALUES
+		(1,'new-claude','anthropic','claude',10,3,true),
+		(2,'draft','anthropic','claude',11,3,false),
+		(3,'stale','anthropic','claude',12,4,true),
+		(4,'disabled','anthropic','claude',13,3,true),
+		(5,'mismatched','anthropic','claude',14,3,true)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO ztapi_model_publication_snapshots VALUES
+		(10,1,3,'zt-new-claude','new-claude','anthropic','claude','[7]','xcloud_token_quota_guard_v1'),
+		(11,2,3,'zt-draft','draft','anthropic','claude','[7]','future_policy'),
+		(12,3,3,'zt-stale','stale','anthropic','claude','[7]','future_policy'),
+		(13,4,3,'zt-disabled','disabled','anthropic','claude','[]','future_policy'),
+		(14,5,3,'zt-mismatched','mismatched','responses','claude','[7]','future_policy')`).Error)
+	require.NoError(t, db.AutoMigrate(&Channel{}, &ZTAPIHealthState{}, &ZTAPIHealthEvent{}))
+	require.NoError(t, db.Create(&Channel{Id: 7, Status: 1}).Error)
+	market, err := workbenchMarket(context.Background(), db, time.Unix(1796039000, 0))
+	require.NoError(t, err)
+	require.Equal(t, []ZTAPIWorkbenchMarketItem{
+		{ModelName: "zt-disabled", Modality: ZTAPIModalityText, Signal: "unavailable"},
+		{ModelName: "zt-new-claude", Modality: ZTAPIModalityText, Signal: "available"},
+	}, market)
+	require.NoError(t, db.Exec("DROP TABLE ztapi_model_publication_snapshots").Error)
+	_, err = workbenchMarket(context.Background(), db, time.Unix(1796039000, 0))
+	require.Error(t, err)
+}
+
 func TestZTAPIWorkbenchModelSignals(t *testing.T) {
 	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
 	require.NoError(t, err)

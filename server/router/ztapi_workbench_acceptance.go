@@ -305,7 +305,7 @@ func (p workbenchAcceptancePolicy) accountCatalog(empty, projectTools, marketHea
 		}
 		result := gin.H{"success": true, "data": ids, "catalog": rows}
 		if marketHealth {
-			market, err := model.ZTAPIWorkbenchMarket(c.Request.Context(), catalog)
+			market, err := model.ZTAPIWorkbenchMarket(c.Request.Context())
 			if err != nil {
 				c.Status(http.StatusServiceUnavailable)
 				return

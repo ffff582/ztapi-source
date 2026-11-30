@@ -21,29 +21,58 @@ type ZTAPIWorkbenchMarketItem struct {
 
 // ZTAPIWorkbenchMarket projects existing health evidence, without running a
 // probe or enabling health admission on the workbench process.
-func ZTAPIWorkbenchMarket(ctx context.Context, listing []ZTAPIPublicCatalogItem) ([]ZTAPIWorkbenchMarketItem, error) {
+func ZTAPIWorkbenchMarket(ctx context.Context) ([]ZTAPIWorkbenchMarketItem, error) {
 	if DB == nil {
 		return nil, errors.New("workbench market database unavailable")
 	}
-	pubs, err := ListZTAPIActiveRuntimePublications()
-	if err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
-	signals, err := workbenchModelSignals(ctx, DB, pubs, time.Now())
+	return workbenchMarket(ctx, DB, time.Now())
+}
+
+func workbenchMarket(ctx context.Context, db *gorm.DB, now time.Time) ([]ZTAPIWorkbenchMarketItem, error) {
+	pubs, err := workbenchMarketPublications(ctx, db)
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]ZTAPIWorkbenchMarketItem, 0, len(listing))
-	for _, item := range listing {
-		signal := signals[item.ModelName]
-		if signal == "" {
-			signal = "unavailable"
-		}
-		rows = append(rows, ZTAPIWorkbenchMarketItem{ModelName: item.ModelName, Modality: item.Modality, Signal: signal})
+	signals, err := workbenchModelSignals(ctx, db, pubs, now)
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]ZTAPIWorkbenchMarketItem, 0, len(pubs))
+	for _, pub := range pubs {
+		rows = append(rows, ZTAPIWorkbenchMarketItem{ModelName: pub.PublicName, Modality: pub.Modality, Signal: signals[pub.PublicName]})
 	}
 	return rows, nil
+}
+
+func workbenchMarketPublications(ctx context.Context, db *gorm.DB) ([]ZTAPIRuntimePublication, error) {
+	// A newer publisher can have policies this Workbench cannot quote. Only
+	// the read-only market uses these identities; execution still validates pricing.
+	var snapshots []ZTAPIModelPublicationSnapshot
+	err := db.WithContext(ctx).Table("ztapi_model_publication_snapshots AS s").
+		Select("s.model_config_id, s.model_version, s.public_name, s.source_model, s.allowed_channel_ids").
+		Joins(`JOIN ztapi_model_configs AS c ON c.publication_snapshot_id = s.id
+			AND c.id = s.model_config_id AND c.version = s.model_version
+			AND c.source_model = s.source_model AND c.protocol = s.protocol AND c.provider_family = s.provider_family`).
+		Where("c.published = ?", true).Order("s.public_name").Scan(&snapshots).Error
+	if err != nil {
+		return nil, err
+	}
+	pubs := make([]ZTAPIRuntimePublication, 0, len(snapshots))
+	seen := make(map[string]bool, len(snapshots))
+	for _, snapshot := range snapshots {
+		if snapshot.PublicName == "" || seen[snapshot.PublicName] {
+			return nil, errors.New("invalid workbench market publication identity")
+		}
+		seen[snapshot.PublicName] = true
+		pubs = append(pubs, ZTAPIRuntimePublication{
+			ModelConfigID: snapshot.ModelConfigID, Version: snapshot.ModelVersion,
+			PublicName: snapshot.PublicName, Modality: ZTAPIModelModality(snapshot.SourceModel),
+			AllowedChannelIDs: snapshot.ChannelIDs(),
+		})
+	}
+	return pubs, nil
 }
 
 func workbenchModelSignals(ctx context.Context, db *gorm.DB, pubs []ZTAPIRuntimePublication, now time.Time) (map[string]string, error) {
