@@ -1035,6 +1035,13 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
 	}
+	if info.RelayFormat == types.RelayFormatOpenAI && info.ChannelMeta != nil &&
+		helper.IsXcloudNativeClaudeRoute(info, info.ChannelType, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName) {
+		if claudeResponse.Type != "message" || claudeResponse.Role != "assistant" || claudeResponse.Id == "" || claudeResponse.StopReason == "" {
+			return types.NewErrorWithStatusCode(fmt.Errorf("expected a completed Xcloud Messages response"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		relaycommon.CaptureZTAPIUpstreamUsageEvidence(info, data, "nonstream")
+	}
 	maybeMarkClaudeRefusal(c, claudeResponse.StopReason)
 	if claudeInfo.Usage == nil {
 		claudeInfo.Usage = &dto.Usage{}

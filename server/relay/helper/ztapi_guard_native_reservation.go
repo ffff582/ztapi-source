@@ -13,13 +13,18 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	rc "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/types"
 )
 
 // At admission the physical model is pinned by the publication. Dispatch checks
 // the same predicate again with the actual result of ModelMappedHelper.
 func IsXcloudNativeClaudeRoute(info *rc.RelayInfo, channelType, id int, baseURL, physical string) bool {
-	if info == nil || info.RelayFormat != types.RelayFormatClaude || channelType != constant.ChannelTypeOpenAI {
+	if info == nil || channelType != constant.ChannelTypeOpenAI {
+		return false
+	}
+	if info.RelayFormat != types.RelayFormatClaude &&
+		!(info.RelayFormat == types.RelayFormatOpenAI && info.RelayMode == relayconstant.RelayModeChatCompletions) {
 		return false
 	}
 	s := info.ZTAPIPublicationSnapshot
@@ -29,7 +34,7 @@ func IsXcloudNativeClaudeRoute(info *rc.RelayInfo, channelType, id int, baseURL,
 		return false
 	}
 	public, _, _, err := model.ZTAPIXcloudPublicIdentity20261128(physical)
-	return err == nil && s.PublicName == public
+	return err == nil && s.PublicName == public && (info.RelayFormat == types.RelayFormatClaude || info.OriginModelName == public)
 }
 
 type guardCacheModes struct{ short, hour bool }
@@ -139,19 +144,22 @@ func nativeGuardHold(s *rc.ZTAPIPublicationSnapshot, channel, prompt int, body [
 
 // Preserve the original media estimate; recount only text changed after
 // admission. Never fetch a rewritten media reference to price a request.
-func nativeGuardDispatchPrompt(info *rc.RelayInfo, body []byte, countText func(string, string) int) (int, error) {
+func nativeGuardDispatchPrompt(info *rc.RelayInfo, beforeWire *dto.ClaudeRequest, body []byte, countText func(string, string) int) (int, error) {
 	prompt := info.GetEstimatePromptTokens()
-	if prompt <= 0 || (len(info.ParamOverride) == 0 && info.ChannelSetting.SystemPrompt == "") {
+	if prompt <= 0 || (info.RelayFormat == types.RelayFormatClaude && len(info.ParamOverride) == 0 && info.ChannelSetting.SystemPrompt == "") {
 		return prompt, nil
 	}
-	original, ok := info.Request.(*dto.ClaudeRequest)
 	var wire dto.ClaudeRequest
-	if !ok || original == nil || common.Unmarshal(body, &wire) != nil {
+	if beforeWire == nil || info.Request == nil || common.Unmarshal(body, &wire) != nil {
 		return 0, errors.New("invalid native guard request after channel transformation")
 	}
-	before, after := original.GetTokenCountMeta(), wire.GetTokenCountMeta()
+	before, after := beforeWire.GetTokenCountMeta(), wire.GetTokenCountMeta()
 	if !reflect.DeepEqual(before.Files, after.Files) {
 		return 0, errors.New("native guard cannot bound rewritten media before dispatch")
+	}
+	// Chat admission counted the client text, not the converted Messages text.
+	if info.RelayFormat == types.RelayFormatOpenAI {
+		before = info.Request.GetTokenCountMeta()
 	}
 	if before.CombineText != after.CombineText {
 		beforeTokens := countText(before.CombineText, info.OriginModelName)
@@ -168,11 +176,16 @@ func nativeGuardDispatchPrompt(info *rc.RelayInfo, body []byte, countText func(s
 // The handler calls this on the final native body, after defaults and overrides
 // and before opening the paid attempt. Reserve takes a target, not a delta.
 func ReserveNativeClaudeGuardDispatch(info *rc.RelayInfo, body []byte, countText func(string, string) int) *types.NewAPIError {
+	original, _ := info.Request.(*dto.ClaudeRequest)
+	return ReserveConvertedClaudeGuardDispatch(info, original, body, countText)
+}
+
+func ReserveConvertedClaudeGuardDispatch(info *rc.RelayInfo, beforeWire *dto.ClaudeRequest, body []byte, countText func(string, string) int) *types.NewAPIError {
 	s := info.ZTAPIPublicationSnapshot
 	if s == nil || s.PricePolicy != types.ZTAPITokenQuotaGuardPolicyV1 {
 		return nil
 	}
-	prompt, err := nativeGuardDispatchPrompt(info, body, countText)
+	prompt, err := nativeGuardDispatchPrompt(info, beforeWire, body, countText)
 	if err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCodeModelPriceError, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}

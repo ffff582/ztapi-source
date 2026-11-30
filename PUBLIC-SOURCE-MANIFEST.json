@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "79acd5d863df4fdc1ec766e94d021e6850283c78",
+  "release_commit": "b3f98ceec00ca8e1c8a4cbcd1210dc689d0c8ac2",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-79acd5d863df4fdc1ec766e94d021e6850283c78",
+  "source_tag": "production-b3f98ceec00ca8e1c8a4cbcd1210dc689d0c8ac2",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "5c455edf823489a621560e0d8464f4851bedd692be37e9ec96117f9e85062f5a",
+      "sha256": "a548031cfae1f5f90fa97e67d6fc5b8ab1495acb60e7e1baa3ea326de028f0a1",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "d094dfef70ccb858c0de8a1ca2c5b9d7fd93bcf57e8d3769430bb6059ebc286b",
+      "sha256": "d474674ad6cc259f143aa8654d36ecd7ae43c8a3615db6c48e490a5d8b085ff9",
       "size": 942
     },
     {
@@ -4816,8 +4816,8 @@
     },
     {
       "path": "server/relay/channel/claude/relay-claude.go",
-      "sha256": "0c678837464a38c4fea9d8770d401182cbd880e3b9fffa1a1a3ea2a1e86ea047",
-      "size": 40418
+      "sha256": "8e34621c8d7cab6fb8df3e97194c5dc877eb5858079802679953adb684806498",
+      "size": 41025
     },
     {
       "path": "server/relay/channel/claude/relay_claude_test.go",
@@ -5956,8 +5956,8 @@
     },
     {
       "path": "server/relay/compatible_handler.go",
-      "sha256": "516c076a0e2dfdce1f5b214ee5f57a2516238c6e1d67238c1463e8286865415d",
-      "size": 9076
+      "sha256": "27e5854693c64d35831e602eab1248273db08717260d5ad61c2c037b9a797bd6",
+      "size": 9612
     },
     {
       "path": "server/relay/compatible_handler_ztapi_test.go",
@@ -6016,8 +6016,8 @@
     },
     {
       "path": "server/relay/helper/price.go",
-      "sha256": "718b68f63ef15c8843e081b4d6cb7d247b545f511dc8eadc289dba8205049f95",
-      "size": 17441
+      "sha256": "70d1796df53604580b3ddf4d26708a81c9e4b3eda1e7a14c79577cff8849f379",
+      "size": 17488
     },
     {
       "path": "server/relay/helper/price_test.go",
@@ -6071,8 +6071,8 @@
     },
     {
       "path": "server/relay/helper/ztapi_guard_native_reservation.go",
-      "sha256": "7d9f2e6c47b9c71dff9a21a9167b090d9c5bcefa066b5db1bd3680bdf3f6c025",
-      "size": 7089
+      "sha256": "1414890693502c80a14d13971ab68eda02e4420c1b2aaebddac36bfb3d69975b",
+      "size": 7893
     },
     {
       "path": "server/relay/helper/ztapi_hosted_tool_pricing.go",
@@ -6253,6 +6253,11 @@
       "path": "server/relay/ztapi_video_contract_test.go",
       "sha256": "8bf444245514f526e9a8ab8a005c0ca002bd2b0760bc287af978720fdd9ffaab",
       "size": 4840
+    },
+    {
+      "path": "server/relay/ztapi_xcloud_chat_messages_test.go",
+      "sha256": "8e29fd9b8f99b4f02567a9a2e0ce7364f65243183f9274a4506d5b0b61159890",
+      "size": 13481
     },
     {
       "path": "server/relay/ztapi_xcloud_native_claude_test.go",

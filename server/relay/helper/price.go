@@ -228,7 +228,7 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		if common.QuotaPerUnit != 500000 || info.UsingGroup != "default" || len(publicationSnapshot.AllowedChannelIDs) != 1 || info.IsChannelTest {
 			return types.PriceData{}, fmt.Errorf("invalid token guard reservation scope")
 		}
-		if nativeGuard {
+		if nativeGuard && info.RelayFormat == types.RelayFormatClaude {
 			req, ok := info.Request.(*dto.ClaudeRequest)
 			if !ok || req == nil {
 				return types.PriceData{}, fmt.Errorf("native guard requires a Messages request")
