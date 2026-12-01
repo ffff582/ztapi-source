@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "c06a3083142a3f106e40fd77af6155d5ace2203f",
+  "release_commit": "89645e083686876283f1c8e42dc982ce165cce41",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-c06a3083142a3f106e40fd77af6155d5ace2203f",
+  "source_tag": "production-89645e083686876283f1c8e42dc982ce165cce41",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "326a174f4dfd39682e052106590db869926c8614bc20ba6d1acc5dbacc79f45b",
+      "sha256": "9d0fcfcaa13ab431f1defdd42309a81b88e3857ce007fe6882cb9fb8637d42b6",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "bc9842cdb108becf90834a18f1bd72ebabe472f7b1f078598624100d6572688d",
+      "sha256": "61cdf57c269f1367da1928ecf907741465a3722868f925c5521a8ce9444a3756",
       "size": 942
     },
     {
@@ -13116,13 +13116,13 @@
     },
     {
       "path": "web/console/src/components/layout/ConsoleShell.test.tsx",
-      "sha256": "80e523161bf811d147177f5638e63a4ec5be824cfacce920986ec28fa238e87a",
-      "size": 2674
+      "sha256": "a3a707baa78e38bc2fe0c9d3731c2602ca7f92e85bda620b23a8a0f8eed390d2",
+      "size": 3750
     },
     {
       "path": "web/console/src/components/layout/ConsoleShell.tsx",
-      "sha256": "8acbf8c8e7d688e1689d1232dc45a02d5a5e0a45c852d1237efc977a8ab3eca2",
-      "size": 3101
+      "sha256": "e7eff3977d4581c55f2ec87d3acfbb7804c90d777079ecb021cb0487225c5c9a",
+      "size": 3279
     },
     {
       "path": "web/console/src/components/layout/PublicHeader.test.tsx",
@@ -13886,8 +13886,8 @@
     },
     {
       "path": "web/console/src/i18n/locale.tsx",
-      "sha256": "20e248e8b7ef3923d414aea8be72cf753a927df9933675ebb7a741577ac0332b",
-      "size": 84805
+      "sha256": "5507724c5a1f9b913e2ba03b5d7b61d8e75dcf82bf13853925555dd56f28a020",
+      "size": 84847
     },
     {
       "path": "web/console/src/main.tsx",

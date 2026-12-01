@@ -1,6 +1,7 @@
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LocaleProvider } from '../../i18n/locale';
 import { ConsoleShell } from './ConsoleShell';
 
 vi.mock('../../auth/session', () => ({
@@ -37,5 +38,24 @@ describe('ConsoleShell navigation', () => {
     expect(within(productMode).getByRole('link', { name: '工作台' })).toHaveAttribute('href', '/console/workbench/text');
     expect(screen.getByRole('group', { name: '语言' })).toBeInTheDocument();
     expect(screen.getByRole('group', { name: '主题' })).toBeInTheDocument();
+  });
+
+  it('opens the separate desktop download page through document navigation', () => {
+    render(<MemoryRouter initialEntries={['/console']}><LocaleProvider><ConsoleShell /></LocaleProvider></MemoryRouter>);
+    const workspaceGroup = screen.getByRole('group', { name: '控制台' });
+    const download = within(workspaceGroup).getByRole('link', { name: '客户端下载' });
+    expect(download).toHaveAttribute('href', '/client');
+
+    const observeNavigation = vi.fn((event: MouseEvent) => {
+      expect(event.defaultPrevented).toBe(false);
+      event.preventDefault();
+    });
+    document.addEventListener('click', observeNavigation, { once: true });
+    fireEvent.click(download);
+    expect(observeNavigation).toHaveBeenCalledOnce();
+
+    fireEvent.click(screen.getByRole('button', { name: '切换到英文' }));
+    expect(screen.getByRole('link', { name: 'Desktop downloads' })).toHaveAttribute('href', '/client');
+    fireEvent.click(screen.getByRole('button', { name: 'Switch to Chinese' }));
   });
 });

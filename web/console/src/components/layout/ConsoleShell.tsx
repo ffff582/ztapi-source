@@ -2,6 +2,7 @@ import {
   BookOpenText,
   BellRing,
   Boxes,
+  Download,
   KeyRound,
   LayoutDashboard,
   LifeBuoy,
@@ -23,6 +24,7 @@ const consoleNavigation = [
       { to: '/console', label: '看板', icon: LayoutDashboard, end: true },
       { to: '/console/models', label: '模型市场', icon: Boxes, end: false },
       { to: '/console/guide', label: 'API 文档', icon: BookOpenText, end: false },
+      { to: '/client', label: '客户端下载', icon: Download, end: true, reloadDocument: true },
     ],
   },
   {
@@ -55,12 +57,13 @@ export function ConsoleShell() {
           {consoleNavigation.map(({ label, items }) => (
             <div className="console-nav-group" key={label} role="group" aria-label={t(label)}>
               <p className="console-nav-group__label">{t(label)}</p>
-              {items.map(({ to, label: itemLabel, icon: Icon, end }) => (
+              {items.map(({ to, label: itemLabel, icon: Icon, end, reloadDocument }) => (
                 <NavLink
                   className={({ isActive }) =>
                     `console-nav__link${isActive ? ' console-nav__link--active' : ''}`
                   }
                   end={end}
+                  reloadDocument={reloadDocument}
                   key={to}
                   to={to}
                 >

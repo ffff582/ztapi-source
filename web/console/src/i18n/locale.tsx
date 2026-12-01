@@ -301,6 +301,7 @@ const english: Record<string, string> = {
   '公共导航': 'Public navigation',
   '模型市场': 'Model market',
   'API 文档': 'API docs',
+  '客户端下载': 'Desktop downloads',
   '支持': 'Support',
   'API Key': 'API key',
   '看板': 'Dashboard',
