@@ -15,6 +15,7 @@ import (
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 )
 
 var commonGroupCol string
@@ -115,6 +116,21 @@ func CheckSetup() {
 	}
 }
 
+func openDatabaseWithSecretSQLLogger(dialector gorm.Dialector) (*gorm.DB, error) {
+	databaseLogger := common.NewSecretSQLLogger(gormlogger.Default)
+	db, err := gorm.Open(dialector, &gorm.Config{
+		PrepareStmt: true,
+		Logger:      databaseLogger,
+	})
+	if err != nil {
+		return db, err
+	}
+	if err := db.Use(databaseLogger); err != nil {
+		return nil, err
+	}
+	return db, nil
+}
+
 func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 	defer func() {
 		initCol()
@@ -129,12 +145,10 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 			} else {
 				common.LogSqlType = common.DatabaseTypePostgreSQL
 			}
-			return gorm.Open(postgres.New(postgres.Config{
+			return openDatabaseWithSecretSQLLogger(postgres.New(postgres.Config{
 				DSN:                  dsn,
 				PreferSimpleProtocol: true, // disables implicit prepared statement usage
-			}), &gorm.Config{
-				PrepareStmt: true, // precompile SQL
-			})
+			}))
 		}
 		if strings.HasPrefix(dsn, "local") {
 			common.SysLog("SQL_DSN not set, using SQLite as database")
@@ -143,9 +157,7 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 			} else {
 				common.LogSqlType = common.DatabaseTypeSQLite
 			}
-			return gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
-				PrepareStmt: true, // precompile SQL
-			})
+			return openDatabaseWithSecretSQLLogger(sqlite.Open(common.SQLitePath))
 		}
 		// Use MySQL
 		common.SysLog("using MySQL as database")
@@ -162,16 +174,12 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 		} else {
 			common.LogSqlType = common.DatabaseTypeMySQL
 		}
-		return gorm.Open(mysql.Open(dsn), &gorm.Config{
-			PrepareStmt: true, // precompile SQL
-		})
+		return openDatabaseWithSecretSQLLogger(mysql.Open(dsn))
 	}
 	// Use SQLite
 	common.SysLog("SQL_DSN not set, using SQLite as database")
 	common.UsingSQLite = true
-	return gorm.Open(sqlite.Open(common.SQLitePath), &gorm.Config{
-		PrepareStmt: true, // precompile SQL
-	})
+	return openDatabaseWithSecretSQLLogger(sqlite.Open(common.SQLitePath))
 }
 
 func InitDB() (err error) {
@@ -184,6 +192,10 @@ func InitDB() (err error) {
 		if err := registerBalanceLedgerImmutability(DB); err != nil {
 			return err
 		}
+		if err := RegisterZTAPIReferralImmutability(DB); err != nil {
+			return err
+		}
+		RegisterZTAPIReferralProductionAdmissionGuard()
 		if err := registerZTAPIMediaTaskMutationGuard(DB); err != nil {
 			return err
 		}
@@ -284,13 +296,15 @@ func migrateDB() error {
 		return err
 	}
 
-	err := DB.AutoMigrate(
+	err := ztapiGatewayMigrationDB(DB).AutoMigrate(
 		&Channel{},
 		&Token{},
 		&User{},
 		&BalanceLedger{},
 		&BillingRefundPending{},
 		&ZTAPIRequestSettlement{},
+		&ZTAPIWorkbenchTask{},
+		&ZTAPIWorkbenchPilotSpend{},
 		&ZTAPIMediaTask{},
 		&ZTAPISettlementFinalizationIntent{},
 		&ZTAPIRequestAttempt{},
@@ -316,6 +330,7 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&CNYTopUpOrder{},
 		&USDTTopUpOrder{},
 		&USDTTopUpAmountLock{},
 		&USDTWatcherLease{},
@@ -377,6 +392,12 @@ func migrateDB() error {
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
 		return err
 	}
+	if err := MigrateZTAPIXcloudSampleMargin(DB); err != nil {
+		return err
+	}
+	if err := MigrateZTAPIReferral(DB); err != nil {
+		return err
+	}
 	if err := ensureZTAPICatalogLockRow(); err != nil {
 		return err
 	}
@@ -433,6 +454,8 @@ func migrateDBFast() error {
 		{&BalanceLedger{}, "BalanceLedger"},
 		{&BillingRefundPending{}, "BillingRefundPending"},
 		{&ZTAPIRequestSettlement{}, "ZTAPIRequestSettlement"},
+		{&ZTAPIWorkbenchTask{}, "ZTAPIWorkbenchTask"},
+		{&ZTAPIWorkbenchPilotSpend{}, "ZTAPIWorkbenchPilotSpend"},
 		{&ZTAPIMediaTask{}, "ZTAPIMediaTask"},
 		{&ZTAPISettlementFinalizationIntent{}, "ZTAPISettlementFinalizationIntent"},
 		{&ZTAPIRequestAttempt{}, "ZTAPIRequestAttempt"},
@@ -458,6 +481,7 @@ func migrateDBFast() error {
 		{&Log{}, "Log"},
 		{&Midjourney{}, "Midjourney"},
 		{&TopUp{}, "TopUp"},
+		{&CNYTopUpOrder{}, "CNYTopUpOrder"},
 		{&USDTTopUpOrder{}, "USDTTopUpOrder"},
 		{&USDTTopUpAmountLock{}, "USDTTopUpAmountLock"},
 		{&USDTWatcherLease{}, "USDTWatcherLease"},
@@ -503,12 +527,13 @@ func migrateDBFast() error {
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))
+	migrationDB := ztapiGatewayMigrationDB(DB)
 
 	for _, m := range migrations {
 		wg.Add(1)
 		go func(model interface{}, name string) {
 			defer wg.Done()
-			if err := DB.AutoMigrate(model); err != nil {
+			if err := migrationDB.AutoMigrate(model); err != nil {
 				errChan <- fmt.Errorf("failed to migrate %s: %v", name, err)
 			}
 		}(m.model, m.name)
@@ -537,6 +562,12 @@ func migrateDBFast() error {
 		return err
 	}
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
+		return err
+	}
+	if err := MigrateZTAPIXcloudSampleMargin(DB); err != nil {
+		return err
+	}
+	if err := MigrateZTAPIReferral(DB); err != nil {
 		return err
 	}
 	if err := ensureZTAPICatalogLockRow(); err != nil {

@@ -32,6 +32,7 @@ type Token struct {
 	UsedQuota          int            `json:"used_quota" gorm:"default:0"` // used quota
 	Group              string         `json:"group" gorm:"default:''"`
 	CrossGroupRetry    bool           `json:"cross_group_retry"` // 跨分组重试，仅auto分组有效
+	WorkbenchOnly      bool           `json:"-" gorm:"not null;default:false"`
 	DeletedAt          gorm.DeletedAt `gorm:"index"`
 }
 
@@ -186,11 +187,19 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 }
 
 func ValidateUserToken(key string) (token *Token, err error) {
+	return validateUserToken(key, false)
+}
+
+func ValidateWorkbenchUserToken(key string) (token *Token, err error) {
+	return validateUserToken(key, true)
+}
+
+func validateUserToken(key string, fromDB bool) (token *Token, err error) {
 	if key == "" {
 		return nil, ErrTokenNotProvided
 	}
 	lookupHash := common.HashZTAPIKey(key)
-	token, err = GetTokenByHash(lookupHash, false)
+	token, err = GetTokenByHash(lookupHash, fromDB)
 	if err == nil {
 		if token.Status == common.TokenStatusExhausted ||
 			token.Status == common.TokenStatusExpired ||

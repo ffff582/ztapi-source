@@ -39,6 +39,30 @@ func ztapiSnapshotGroupAllowed(groups []string, group string) bool {
 }
 
 func loadZTAPIPublicationSnapshot(publicName, sourceModel, group string) (*relaycommon.ZTAPIPublicationSnapshot, error) {
+	return loadZTAPIPublicationSnapshotForPin(publicName, sourceModel, group, workbenchPublicationPin{})
+}
+
+type workbenchPublicationPin struct {
+	model      string
+	version    uint64
+	snapshotID int64
+	channel    int
+}
+
+const workbenchPublicationPinKey = "ztapi_workbench_publication_pin"
+
+func PinZTAPIWorkbenchPublication(c *gin.Context, model string, version uint64, snapshotID int64, channel int) {
+	c.Set(workbenchPublicationPinKey, workbenchPublicationPin{model, version, snapshotID, channel})
+	common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, strconv.Itoa(channel))
+}
+
+func workbenchPin(c *gin.Context) workbenchPublicationPin {
+	raw, _ := c.Get(workbenchPublicationPinKey)
+	pin, _ := raw.(workbenchPublicationPin)
+	return pin
+}
+
+func loadZTAPIPublicationSnapshotForPin(publicName, sourceModel, group string, pin workbenchPublicationPin) (*relaycommon.ZTAPIPublicationSnapshot, error) {
 	publication, err := model.GetZTAPIRuntimePublication(publicName)
 	if err != nil {
 		return nil, err
@@ -46,15 +70,49 @@ func loadZTAPIPublicationSnapshot(publicName, sourceModel, group string) (*relay
 	if publication.SourceModel != sourceModel {
 		return nil, errors.New("ZTAPI publication changed during authorization")
 	}
-	groups := publication.Groups
-	if !ztapiSnapshotGroupAllowed(groups, group) {
+	return snapshotZTAPIPublicationForPin(publication, publicName, group, pin)
+}
+
+func snapshotZTAPIPublicationForPin(publication *model.ZTAPIRuntimePublication, publicName, group string, pin workbenchPublicationPin) (*relaycommon.ZTAPIPublicationSnapshot, error) {
+	if !ztapiSnapshotGroupAllowed(publication.Groups, group) {
 		return nil, model.ErrZTAPIModelGroupForbidden
+	}
+	if pin.model != "" {
+		if pin.model != publicName || publication.Version != pin.version || publication.SnapshotID != pin.snapshotID ||
+			!slices.Contains(publication.AllowedChannelIDs, pin.channel) {
+			return nil, errors.New("workbench publication pin changed")
+		}
+		publication.AllowedChannelIDs = []int{pin.channel}
 	}
 	return ztapiPublicationSnapshotFromRuntime(*publication, group), nil
 }
 
+func LoadZTAPIWorkbenchPublication(c *gin.Context, public string) (*relaycommon.ZTAPIPublicationSnapshot, error) {
+	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	if group == "" || group == "auto" {
+		return nil, model.ErrZTAPIModelGroupForbidden
+	}
+	if err := model.CheckZTAPIHealthModelAvailable(public); err != nil {
+		return nil, err
+	}
+	publication, err := model.GetZTAPIRuntimePublication(public)
+	if err != nil {
+		return nil, err
+	}
+	if publication.PublicName != public {
+		return nil, model.ErrZTAPIModelNotPublic
+	}
+	return snapshotZTAPIPublicationForPin(publication, public, group, workbenchPin(c))
+}
+
 func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublication, group string) *relaycommon.ZTAPIPublicationSnapshot {
+	var guardID int64
+	if publication.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		guardID = publication.SnapshotID
+	}
 	return (&relaycommon.ZTAPIPublicationSnapshot{
+		GuardSnapshotID:        guardID,
+		PricePolicy:            publication.PricePolicy,
 		PublicationID:          publication.ModelConfigID,
 		Version:                publication.Version,
 		PublicName:             publication.PublicName,
@@ -67,6 +125,7 @@ func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublicati
 		SaleUSD:                publication.SaleUSD,
 		TokenPriceRulesJSON:    publication.TokenPriceRulesJSON,
 		MediaPriceContractJSON: publication.MediaPriceContractJSON,
+		ImageSaleContractJSON:  publication.ImageSaleContractJSON,
 		AllowedGroups:          publication.Groups,
 		AllowedChannelIDs:      append([]int(nil), publication.AllowedChannelIDs...),
 		AuthorizedGroup:        group,
@@ -179,7 +238,7 @@ func Distribute() func(c *gin.Context) {
 			selectionRequestedModel = identity.SourceModel
 			// Every admitted ZTAPI model needs a pinned publication; a failed
 			// second lookup must not turn into an ungoverned channel selection.
-			publicationSnapshot, resolveErr = loadZTAPIPublicationSnapshot(canonicalRequestedModel, identity.SourceModel, usingGroup)
+			publicationSnapshot, resolveErr = loadZTAPIPublicationSnapshotForPin(canonicalRequestedModel, identity.SourceModel, usingGroup, workbenchPin(c))
 			if errors.Is(resolveErr, model.ErrZTAPIModelGroupForbidden) {
 				abortWithOpenAiMessage(c, http.StatusForbidden, "model is not available to the current user group")
 				return

@@ -12,6 +12,55 @@ import (
 )
 
 func calculateZTAPIChargeDimensions(result relaycommon.ZTAPIUsageDimensionResult) (int, []model.ZTAPISupplierRefundDimension, error) {
+	return calculateZTAPIChargeDimensionsAtScale(result, decimal.NewFromFloat(common.QuotaPerUnit))
+}
+
+func calculateZTAPIFrozenCharge(s *relaycommon.ZTAPIPublicationSnapshot, channel int, result relaycommon.ZTAPIUsageDimensionResult) (int, []model.ZTAPISupplierRefundDimension, error) {
+	if s == nil || s.PricePolicy != string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		return calculateZTAPIChargeDimensions(result)
+	}
+	units := make(map[string]int64, len(s.BillingDimensions))
+	for _, dim := range s.BillingDimensions {
+		units[dim] = 0
+	}
+	for _, d := range result.Dimensions {
+		old, ok := units[d.Dimension]
+		price, e := decimal.NewFromString(s.SaleUSD[d.Dimension])
+		rate, re := decimal.NewFromString(d.UnitPriceUSD)
+		if !ok || old != 0 || d.Quantity <= 0 || d.Unit != "token" || e != nil || re != nil || !rate.Equal(price.Shift(-6)) {
+			return 0, nil, model.ErrZTAPISettlementPending
+		}
+		units[d.Dimension] = d.Quantity
+	}
+	base, final, err := model.ZTAPIFrozenGuardQuote(s, channel, units)
+	if err != nil {
+		return 0, nil, err
+	}
+	q, dims, err := calculateZTAPIChargeDimensionsAtScale(result, decimal.NewFromInt(500000))
+	if err != nil {
+		return 0, nil, err
+	}
+	if int64(q) != base {
+		return 0, nil, model.ErrZTAPISettlementPending
+	}
+	if final > base {
+		// Assign the one order-level residual to a real, deterministically selected bucket for refunds.
+		idx := -1
+		for i, d := range dims {
+			if d.UnitQuota != "0" && (idx < 0 || d.Dimension < dims[idx].Dimension) {
+				idx = i
+			}
+		}
+		if idx < 0 {
+			return 0, nil, model.ErrZTAPISettlementPending
+		}
+		dims[idx].ChargedQuota++
+		dims[idx].OrderRoundingQuota = 1
+	}
+	return int(final), dims, nil
+}
+
+func calculateZTAPIChargeDimensionsAtScale(result relaycommon.ZTAPIUsageDimensionResult, scale decimal.Decimal) (int, []model.ZTAPISupplierRefundDimension, error) {
 	if !result.Managed || result.Pending {
 		return 0, nil, model.ErrZTAPISettlementPending
 	}
@@ -24,7 +73,7 @@ func calculateZTAPIChargeDimensions(result relaycommon.ZTAPIUsageDimensionResult
 		if err != nil || rate.IsNegative() || d.Quantity <= 0 || d.QuoteState == relaycommon.ZTAPIQuoteStateMissing {
 			return 0, nil, model.ErrZTAPISettlementPending
 		}
-		unitQuota := rate.Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+		unitQuota := rate.Mul(scale)
 		amount := unitQuota.Mul(decimal.NewFromInt(d.Quantity))
 		if amount.GreaterThan(decimal.NewFromInt(math.MaxInt32)) {
 			return 0, nil, model.ErrBalanceLedgerOverflow

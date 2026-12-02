@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	appconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -77,10 +79,14 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if info.ZTAPIPublicationSnapshot != nil && info.RelayMode == relayconstant.RelayModeResponses &&
 		info.ApiType == appconstant.APITypeOpenAI && openaicompat.ShouldResponsesUseChatCompletions(info.UpstreamModelName) {
 		usage, apiErr := responsesViaChatCompletions(c, info, adaptor, request)
+		if usage != nil {
+			// A failed client stream can still have a confirmed supplier usage
+			// receipt. Settle it once rather than leaving the reservation pending.
+			service.PostTextConsumeQuota(c, info, usage, nil)
+		}
 		if apiErr != nil {
 			return apiErr
 		}
-		service.PostTextConsumeQuota(c, info, usage, nil)
 		return nil
 	}
 	var requestBody io.Reader
@@ -123,8 +129,11 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 			return types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 		relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, info.GetFinalRequestRelayFormat())
+		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
+			return apiErr
+		}
 
-		logger.LogDebug(c, "requestBody: %s", jsonData)
+		logger.LogDebug(c, "request body bytes: %d", len(jsonData))
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -138,6 +147,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	var httpResp *http.Response
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
+		if service.IsZTAPIWorkbenchRelay(c) && errors.Is(err, model.ErrZTAPIWorkbenchBudget) {
+			return types.NewErrorWithStatusCode(model.ErrZTAPIWorkbenchBudget, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusPaymentRequired, types.ErrOptionWithSkipRetry())
+		}
 		return types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
 	}
 
@@ -156,6 +168,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 
 	usage, newAPIError := adaptor.DoResponse(c, httpResp, info)
 	if newAPIError != nil {
+		if usageDto, ok := usage.(*dto.Usage); ok && usageDto != nil && info.ZTAPIPublicationSnapshot != nil {
+			service.PostTextConsumeQuota(c, info, usageDto, nil)
+		}
 		// reset status code 重置状态码
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return newAPIError

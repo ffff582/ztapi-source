@@ -354,6 +354,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 		keyHash := common.HashZTAPIKey(key)
+		if common.IsValidZTAPIWorkbenchKey(key) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 
 		token, err := model.GetTokenByHash(keyHash, false)
 		if err != nil {
@@ -370,6 +374,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 				})
 			}
 			c.Abort()
+			return
+		}
+		if token.WorkbenchOnly {
+			c.AbortWithStatus(http.StatusForbidden)
 			return
 		}
 
@@ -486,7 +494,7 @@ func extractZTAPICredential(c *gin.Context) (string, bool) {
 			return "", false
 		}
 	}
-	if !common.IsValidZTAPIKey(credential) {
+	if !common.IsValidZTAPIKey(credential) && !common.IsValidZTAPIWorkbenchKey(credential) {
 		return "", false
 	}
 	common.SetContextKey(c, constant.ContextKeyAuthenticatedProtocol, protocol)
@@ -588,6 +596,15 @@ func scrubZTAPICredentialSources(request *http.Request) {
 }
 
 func TokenAuth() func(c *gin.Context) {
+	return tokenAuth(false)
+}
+
+// WorkbenchTokenAuth also authenticates an exhausted Key to access its existing hold.
+func WorkbenchTokenAuth() func(c *gin.Context) {
+	return tokenAuth(true)
+}
+
+func tokenAuth(workbench bool) func(c *gin.Context) {
 	return func(c *gin.Context) {
 		strictCredential, ok := extractZTAPICredential(c)
 		if !ok {
@@ -595,8 +612,21 @@ func TokenAuth() func(c *gin.Context) {
 				common.TranslateMessage(c, i18n.MsgTokenInvalid))
 			return
 		}
+		if common.IsValidZTAPIWorkbenchKey(strictCredential) != workbench {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 
-		token, err := model.ValidateUserToken(strictCredential)
+		validate := model.ValidateUserToken
+		if workbench {
+			validate = model.ValidateWorkbenchUserToken
+		}
+		token, err := validate(strictCredential)
+		if workbench && errors.Is(err, model.ErrTokenInvalid) && token != nil && token.WorkbenchOnly &&
+			token.Status == common.TokenStatusExhausted && token.RemainQuota == 0 && !token.UnlimitedQuota &&
+			token.ExpiredTime > time.Now().Unix() && token.ExpiredTime <= time.Now().Add(30*time.Minute).Unix() && token.ModelLimitsEnabled {
+			err = nil
+		}
 		if token != nil {
 			id := c.GetInt("id")
 			if id == 0 {
@@ -615,6 +645,10 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		if token.WorkbenchOnly != workbench {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 		allowIps := token.GetIpLimits()
 		if len(allowIps) > 0 {
 			clientIp := c.ClientIP()

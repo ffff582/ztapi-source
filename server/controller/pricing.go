@@ -80,7 +80,7 @@ func GetPricing(c *gin.Context) {
 
 	c.JSON(200, gin.H{
 		"success":            true,
-		"data":               pricing,
+		"data":               model.ProjectZTAPIConnectivityPricing(c.Request.Context(), pricing),
 		"vendors":            publicVendors,
 		"group_ratio":        groupRatio,
 		"usable_group":       usableGroup,

@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -89,6 +90,21 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	var ztapiOutputPrice float64
 	publicationSnapshot := info.ZTAPIPublicationSnapshot
 	useZTAPIPricing := publicationSnapshot != nil
+	nativeGuard := useZTAPIPricing && publicationSnapshot.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 &&
+		IsXcloudNativeClaudeRoute(info, common.GetContextKeyInt(c, constant.ContextKeyChannelType),
+			common.GetContextKeyInt(c, constant.ContextKeyChannelId), common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl), publicationSnapshot.SourceModel)
+	reasoningBudgetRaised := useZTAPIPricing && !nativeGuard && meta != nil && meta.MaxTokens > 0 &&
+		meta.MaxTokens < ZTAPIReasoningOutputFloor &&
+		(ztapiModelReasonsByDefault(publicationSnapshot.SourceModel) ||
+			ztapiClaudeChatReasonsByDefault(publicationSnapshot.SourceModel) &&
+				common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeOpenAI)
+	if reasoningBudgetRaised {
+		// Pricing sees the bridge's effective budget without changing the
+		// original request, which a native fallback must still receive intact.
+		copy := *meta
+		copy.MaxTokens = ZTAPIReasoningOutputFloor
+		meta = &copy
+	}
 	if useZTAPIPricing {
 		if publicationSnapshot.PublicName != info.OriginModelName {
 			return types.PriceData{}, fmt.Errorf("ZTAPI pricing snapshot model mismatch: got %s, want %s", publicationSnapshot.PublicName, info.OriginModelName)
@@ -191,6 +207,15 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 		}
 		ratio := modelRatio * groupRatioInfo.GroupRatio
 		preConsumedQuota = int(float64(preConsumedTokens) * ratio)
+		if reasoningBudgetRaised {
+			// Reserve the raised budget at the frozen output rate, not the
+			// ordinary-input approximation. Final charges still use actual usage.
+			var err error
+			preConsumedQuota, err = relaycommon.ZTAPIReasoningOutputReservationQuota(publicationSnapshot, promptTokens, meta.MaxTokens)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+		}
 	} else {
 		if meta.ImagePriceRatio != 0 {
 			modelPrice = modelPrice * meta.ImagePriceRatio
@@ -199,6 +224,37 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	}
 
 	// check if free model pre-consume is disabled
+	if useZTAPIPricing && publicationSnapshot.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 {
+		if common.QuotaPerUnit != 500000 || info.UsingGroup != "default" || len(publicationSnapshot.AllowedChannelIDs) != 1 || info.IsChannelTest {
+			return types.PriceData{}, fmt.Errorf("invalid token guard reservation scope")
+		}
+		if nativeGuard && info.RelayFormat == types.RelayFormatClaude {
+			req, ok := info.Request.(*dto.ClaudeRequest)
+			if !ok || req == nil {
+				return types.PriceData{}, fmt.Errorf("native guard requires a Messages request")
+			}
+			body, err := common.Marshal(req)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+			preConsumedQuota, err = nativeGuardHold(publicationSnapshot, publicationSnapshot.AllowedChannelIDs[0], promptTokens, body, false)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+		} else {
+			units := make(map[string]int64, len(publicationSnapshot.BillingDimensions))
+			for _, dim := range publicationSnapshot.BillingDimensions {
+				units[dim] = 0
+			}
+			units["input_tokens"] = int64(max(0, promptTokens, common.PreConsumedQuota))
+			units["output_tokens"] = int64(max(0, meta.MaxTokens))
+			_, hold, err := model.ZTAPIFrozenGuardQuote(publicationSnapshot, publicationSnapshot.AllowedChannelIDs[0], units)
+			if err != nil {
+				return types.PriceData{}, err
+			}
+			preConsumedQuota = int(hold)
+		}
+	}
 	if !operation_setting.GetQuotaSetting().EnableFreeModelPreConsume {
 		// if model price or ratio is 0, do not pre-consume quota
 		if groupRatioInfo.GroupRatio == 0 {

@@ -14,6 +14,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestXcloudSampleCannotBypassDurableBilling(t *testing.T) {
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 4, UpstreamModelName: "claude-sonnet-5-5"}, OriginModelName: "zt-claude-sonnet-5.5"}
+	require.Error(t, BeginZTAPIBillingAttempt(info, "/v1/messages"))
+	info.ChannelId = 2
+	require.NoError(t, BeginZTAPIBillingAttempt(info, "/v1/messages"))
+}
+
 func TestObserveZTAPIBillingResponseDefersBodyFieldRequestID(t *testing.T) {
 	db, user, token := setupServiceTokenQuotaTest(t)
 	require.NoError(t, db.AutoMigrate(&model.ZTAPIRequestSettlement{}, &model.ZTAPIRequestAttempt{}))

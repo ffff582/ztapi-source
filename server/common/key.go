@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	ztAPIKeyPrefix  = "sk-zt-"
-	ztAPIKeyRawSize = 32
+	ztAPIKeyPrefix          = "sk-zt-"
+	ztAPIWorkbenchKeyPrefix = "sk-zt-wb_"
+	ztAPIKeyRawSize         = 32
 )
 
 func HashZTAPIKey(plaintext string) string {
@@ -19,10 +20,18 @@ func HashZTAPIKey(plaintext string) string {
 }
 
 func IsValidZTAPIKey(plaintext string) bool {
-	if !strings.HasPrefix(plaintext, ztAPIKeyPrefix) {
+	return isValidZTAPIKeyWithPrefix(plaintext, ztAPIKeyPrefix)
+}
+
+func IsValidZTAPIWorkbenchKey(plaintext string) bool {
+	return isValidZTAPIKeyWithPrefix(plaintext, ztAPIWorkbenchKeyPrefix)
+}
+
+func isValidZTAPIKeyWithPrefix(plaintext, prefix string) bool {
+	if !strings.HasPrefix(plaintext, prefix) {
 		return false
 	}
-	encoded := strings.TrimPrefix(plaintext, ztAPIKeyPrefix)
+	encoded := strings.TrimPrefix(plaintext, prefix)
 	if len(encoded) != base64.RawURLEncoding.EncodedLen(ztAPIKeyRawSize) {
 		return false
 	}
@@ -31,11 +40,19 @@ func IsValidZTAPIKey(plaintext string) bool {
 }
 
 func GenerateZTAPIKey() (plaintext string, hash string, prefix string, err error) {
+	return generateZTAPIKey(ztAPIKeyPrefix)
+}
+
+func GenerateZTAPIWorkbenchKey() (plaintext string, hash string, prefix string, err error) {
+	return generateZTAPIKey(ztAPIWorkbenchKeyPrefix)
+}
+
+func generateZTAPIKey(kind string) (plaintext string, hash string, prefix string, err error) {
 	raw := make([]byte, ztAPIKeyRawSize)
 	if _, err = rand.Read(raw); err != nil {
 		return "", "", "", err
 	}
 
-	plaintext = ztAPIKeyPrefix + base64.RawURLEncoding.EncodeToString(raw)
+	plaintext = kind + base64.RawURLEncoding.EncodeToString(raw)
 	return plaintext, HashZTAPIKey(plaintext), plaintext[:12], nil
 }

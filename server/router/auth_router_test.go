@@ -276,7 +276,12 @@ func TestAuthRouterPublicEndpointsApplyExplicitRateLimits(t *testing.T) {
 
 func setupZTAPIAuthRouterTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	return setupZTAPIAuthRouterTestDBWithDSN(t, fmt.Sprintf(
+		"file:%s?mode=memory&cache=shared&_pragma=busy_timeout(5000)", strings.ReplaceAll(t.Name(), "/", "_")))
+}
 
+func setupZTAPIAuthRouterTestDBWithDSN(t *testing.T, dsn string) *gorm.DB {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	originalDB := model.DB
 	originalLogDB := model.LOG_DB
@@ -290,10 +295,6 @@ func setupZTAPIAuthRouterTestDB(t *testing.T) *gorm.DB {
 	common.UsingPostgreSQL = false
 	common.RedisEnabled = false
 	common.MemoryCacheEnabled = false
-	dsn := fmt.Sprintf(
-		"file:%s?mode=memory&cache=shared&_pragma=busy_timeout(5000)",
-		strings.ReplaceAll(t.Name(), "/", "_"),
-	)
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)

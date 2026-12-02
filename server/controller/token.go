@@ -260,6 +260,15 @@ func GetTokenUsage(c *gin.Context) {
 }
 
 func AddToken(c *gin.Context) {
+	addToken(c, false)
+}
+
+// AddWorkbenchToken is called only after the workbench issuance policy accepts the request.
+func AddWorkbenchToken(c *gin.Context) {
+	addToken(c, true)
+}
+
+func addToken(c *gin.Context, workbenchOnly bool) {
 	token := model.Token{}
 	err := c.ShouldBindJSON(&token)
 	if err != nil {
@@ -301,7 +310,11 @@ func AddToken(c *gin.Context) {
 		})
 		return
 	}
-	plaintext, keyHash, keyPrefix, err := common.GenerateZTAPIKey()
+	generate := common.GenerateZTAPIKey
+	if workbenchOnly {
+		generate = common.GenerateZTAPIWorkbenchKey
+	}
+	plaintext, keyHash, keyPrefix, err := generate()
 	if err != nil {
 		common.ApiErrorI18n(c, i18n.MsgTokenGenerateFailed)
 		common.SysLog("failed to generate token key: " + err.Error())
@@ -312,7 +325,6 @@ func AddToken(c *gin.Context) {
 		Name:               token.Name,
 		KeyHash:            keyHash,
 		KeyPrefix:          keyPrefix,
-		KeyCiphertext:      sealTokenKeyForLaterCopy(plaintext),
 		Status:             token.Status,
 		CreatedTime:        common.GetTimestamp(),
 		AccessedTime:       common.GetTimestamp(),
@@ -324,6 +336,12 @@ func AddToken(c *gin.Context) {
 		AllowIps:           token.AllowIps,
 		Group:              token.Group,
 		CrossGroupRetry:    token.CrossGroupRetry,
+		WorkbenchOnly:      workbenchOnly,
+	}
+	if workbenchOnly {
+		c.Header("Cache-Control", "no-store")
+	} else {
+		cleanToken.KeyCiphertext = sealTokenKeyForLaterCopy(plaintext)
 	}
 	err = cleanToken.Insert()
 	if err != nil {
@@ -365,6 +383,10 @@ func RevealTokenKey(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if token.WorkbenchOnly {
+		c.Status(http.StatusForbidden)
+		return
+	}
 	plaintext, err := model.DecryptZTAPITokenKey(token.KeyCiphertext)
 	if errors.Is(err, model.ErrTokenKeyNotRecoverable) {
 		c.JSON(http.StatusConflict, gin.H{
@@ -391,8 +413,13 @@ func RegenerateTokenKey(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
-	if _, err := model.GetTokenByIds(id, userId); err != nil {
+	token, err := model.GetTokenByIds(id, userId)
+	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if token.WorkbenchOnly {
+		c.Status(http.StatusForbidden)
 		return
 	}
 	plaintext, keyHash, keyPrefix, err := common.GenerateZTAPIKey()
@@ -466,6 +493,10 @@ func UpdateToken(c *gin.Context) {
 	cleanToken, err := model.GetTokenByIds(token.Id, userId)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if cleanToken.WorkbenchOnly {
+		c.Status(http.StatusForbidden)
 		return
 	}
 	if token.Status == common.TokenStatusEnabled {

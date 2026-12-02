@@ -13,6 +13,7 @@ import (
 
 	common2 "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -321,6 +322,16 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
 	applyUpstreamContentLength(req, info)
+	if usesTokenGuardTransport(info) {
+		if storage, ok := common.BorrowOutboundBodyStorage(requestBody); ok {
+			req.Body = tokenGuardBorrowedBody{storage}
+		}
+	}
+	bodySize := req.ContentLength
+	if bodySize == 0 && req.Body != nil && req.Body != http.NoBody {
+		bodySize = -1
+	}
+	common.CaptureZTAPIOutboundRequestMetering(info, bodySize)
 	headers := req.Header
 	err = a.SetupRequestHeader(c, &headers, info)
 	if err != nil {
@@ -373,6 +384,9 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 }
 
 func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*websocket.Conn, error) {
+	if usesTokenGuardTransport(info) {
+		return nil, guardWireError("the frozen token price does not cover realtime frames", http.StatusBadRequest)
+	}
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
@@ -501,6 +515,27 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
 	req = req.WithContext(c.Request.Context())
+	workbench := service.IsZTAPIWorkbenchRelay(c)
+	guarded := usesTokenGuardTransport(info)
+	transportOwnsBody := false
+	if guarded {
+		defer func() {
+			if !transportOwnsBody && req.Body != nil {
+				_ = req.Body.Close()
+			}
+		}()
+		if err := validateTokenGuardWire(req); err != nil {
+			return nil, err
+		}
+	}
+	if workbench {
+		if err := service.CheckZTAPIWorkbenchOutbound(info, req); err != nil {
+			if errors.Is(err, model.ErrZTAPIWorkbenchPilotLimit) {
+				c.Header("X-ZTAPI-Workbench-Error", "pilot-limit")
+			}
+			return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
+		}
+	}
 
 	var client *http.Client
 	var err error
@@ -512,8 +547,8 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 	} else {
 		client = service.GetHttpClient()
 	}
-	if info != nil && info.ZTAPIPublicationSnapshot != nil && info.ZTAPIPublicationSnapshot.Modality == "image" {
-		// Managed image contracts freeze the exact upstream path. Clone the
+	if workbench || guarded || (info != nil && info.ZTAPIPublicationSnapshot != nil && info.ZTAPIPublicationSnapshot.Modality == "image") {
+		// These contracts freeze the exact upstream path. Clone the
 		// selected client so shared and proxy clients retain legacy behavior.
 		managedClient := *client
 		managedClient.CheckRedirect = func(*http.Request, []*http.Request) error {
@@ -522,6 +557,32 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		client = &managedClient
 	}
 
+	if err := service.ReserveZTAPIReasoningOutputBudget(info); err != nil {
+		return nil, err
+	}
+	if info != nil {
+		info.ZTAPIResponsesReceiptDrain = nil
+		if info.IsStream && info.RelayMode == constant.RelayModeResponses &&
+			info.ChannelMeta != nil && info.ChannelId == 2 &&
+			info.ZTAPIPublicationSnapshot != nil && info.ZTAPIPublicationSnapshot.SourceModel == "gpt-6.1-sol" &&
+			strings.HasSuffix(req.URL.Path, "/responses") &&
+			common2.GetEnvOrDefaultBool("ZTAPI_YUNXIN_RESPONSES_RECEIPT_DRAIN", true) {
+			info.ZTAPIResponsesReceiptDrain = &common.ZTAPIResponsesReceiptDrain{}
+		}
+	}
+	lease, admissionErr := acquireZTAPIUpstreamLease(c.Request.Context(), req, info)
+	if admissionErr != nil {
+		return nil, admissionErr
+	}
+	bodyOwnsLease := false
+	defer func() {
+		if !bodyOwnsLease {
+			lease.release()
+		}
+	}()
+	if lease != nil {
+		req = req.WithContext(lease.ctx)
+	}
 	healthAttempt, healthErr := common.BeginZTAPIHealthUpstream(c, c.GetInt("channel_id"), req.URL.Path, ztapiHealthCredentialMaterial(info, req.Header))
 	if healthErr != nil {
 		return nil, healthErr
@@ -545,16 +606,47 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
+	if lease != nil && lease.ctx.Err() != nil {
+		return nil, ztapiAdmissionError("upstream admission lease lost before dispatch", http.StatusServiceUnavailable)
+	}
+	if err := c.Request.Context().Err(); err != nil {
+		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+	}
 	if err := service.BeginZTAPIBillingAttempt(info, req.URL.Path); err != nil {
+		if errors.Is(err, model.ErrXcloudSampleRouteUnavailable) {
+			return nil, ztapiAdmissionError("model route temporarily unavailable", http.StatusServiceUnavailable)
+		}
+		if workbench && errors.Is(err, model.ErrZTAPIWorkbenchPilotLimit) {
+			c.Header("X-ZTAPI-Workbench-Error", "pilot-limit")
+		}
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
+	// Recording the attempt may block while the client disconnects. Here the
+	// request has still never entered the HTTP client.
+	beforeSendErr := c.Request.Context().Err()
+	if beforeSendErr == nil {
+		beforeSendErr = req.Context().Err()
+	}
+	if beforeSendErr != nil {
+		if err := service.ReleaseZTAPIBillingBeforeHTTPSend(info); err != nil {
+			common2.SysError("failed to release cancelled request before HTTP dispatch")
+		}
+		return nil, types.NewError(beforeSendErr, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
+	}
 	healthAttempt.Dispatched()
+	if lease != nil {
+		c.Set("ztapi_upstream_admission_dispatched", true)
+	}
+	transportOwnsBody = true // RoundTripper owns the request body, including on errors and early response headers.
 	resp, err := client.Do(req)
 	if err != nil {
 		healthAttempt.TransportError(err)
 		logger.LogError(c, "do request failed: "+err.Error())
 		options := []types.NewAPIErrorOptions{
 			types.ErrOptionWithHideErrMsg("upstream error: do request failed"),
+		}
+		if lease != nil {
+			options = append(options, types.ErrOptionWithSkipRetry())
 		}
 		if c.Request.Context().Err() != nil {
 			options = append(options, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
@@ -570,12 +662,16 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		_ = resp.Body.Close()
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
+	if lease != nil {
+		resp.Body = &ztapiAdmittedResponseBody{ReadCloser: resp.Body, lease: lease}
+		bodyOwnsLease = true
+	}
 
 	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
 
-	if req.Body != nil {
+	if !guarded && req.Body != nil {
 		_ = req.Body.Close()
 	}
 	if c.Request.Body != nil {

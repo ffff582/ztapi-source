@@ -1,12 +1,14 @@
 package relay
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	openaichannel "github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -67,6 +69,9 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 		return nil, types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
 	relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, types.RelayFormatOpenAI)
+	if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
+		return nil, apiErr
+	}
 
 	body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)
 	if err != nil {
@@ -79,6 +84,9 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 
 	resp, err := adaptor.DoRequest(c, info, requestBody)
 	if err != nil {
+		if service.IsZTAPIWorkbenchRelay(c) && errors.Is(err, model.ErrZTAPIWorkbenchBudget) {
+			return nil, types.NewErrorWithStatusCode(model.ErrZTAPIWorkbenchBudget, types.ErrorCodePreConsumeTokenQuotaFailed, http.StatusPaymentRequired, types.ErrOptionWithSkipRetry())
+		}
 		return nil, types.NewOpenAIError(err, types.ErrorCodeDoRequestFailed, http.StatusInternalServerError)
 	}
 	if resp == nil {
@@ -96,13 +104,13 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	var usage *dto.Usage
 	var newAPIError *types.NewAPIError
 	if info.IsStream {
-		usage, newAPIError = openaichannel.OaiChatToResponsesStreamHandler(c, info, httpResp, conversion.CustomTools)
+		usage, newAPIError = openaichannel.OaiChatToResponsesStreamHandler(c, info, httpResp, conversion.CustomTools, conversion.ToolNames)
 	} else {
-		usage, newAPIError = openaichannel.OaiChatToResponsesHandler(c, info, httpResp, conversion.CustomTools)
+		usage, newAPIError = openaichannel.OaiChatToResponsesHandler(c, info, httpResp, conversion.CustomTools, conversion.ToolNames)
 	}
 	if newAPIError != nil {
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
-		return nil, newAPIError
+		return usage, newAPIError
 	}
 	return usage, nil
 }

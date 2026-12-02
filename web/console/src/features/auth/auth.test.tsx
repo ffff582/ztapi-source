@@ -46,11 +46,26 @@ function requestUrl(input: RequestInfo | URL) {
 }
 
 function renderRoute(path: string) {
-  return render(
+  const router = createZTAPIRouter([path]);
+  const view = render(
     <AppProviders>
-      <RouterProvider router={createZTAPIRouter([path])} />
+      <RouterProvider router={router} />
     </AppProviders>,
   );
+  return { ...view, router };
+}
+
+function mockGuestConsoleFetch(
+  refresh: () => Response | Promise<Response> = () =>
+    jsonResponse({ success: false, message: 'unauthorized' }, 401),
+) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    switch (requestUrl(input)) {
+      case '/api/auth/refresh': return refresh();
+      case '/api/status': return jsonResponse({ success: true, data: {} });
+      default: throw new Error(`Unexpected guest route request: ${requestUrl(input)}`);
+    }
+  }));
 }
 
 async function waitForLoginForm() {
@@ -133,18 +148,11 @@ afterAll(() => {
 
 describe('protected authentication routes', () => {
   it('redirects an unauthenticated console visit to login', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue(
-        jsonResponse({ success: false, message: 'unauthorized' }, 401),
-      ),
-    );
-
-    renderRoute('/console');
-
-    expect(
-      await screen.findByRole('heading', { name: '登录 ZTAPI' }),
-    ).toBeInTheDocument();
+    mockGuestConsoleFetch();
+    // Commit the 401 and the resulting Navigate effect before inspecting the destination.
+    const { router } = await act(async () => renderRoute('/console'));
+    expect(router.state.location).toMatchObject({ pathname: '/login', search: '?redirect=%2Fconsole' });
+    expect(screen.getByRole('heading', { name: '登录 ZTAPI' })).toBeVisible();
   });
 
   it('does not flash console content while session recovery is loading', async () => {
@@ -152,10 +160,11 @@ describe('protected authentication routes', () => {
     const refreshResponse = new Promise<Response>((resolve) => {
       resolveRefresh = resolve;
     });
-    vi.stubGlobal('fetch', vi.fn(() => refreshResponse));
+    mockGuestConsoleFetch(() => refreshResponse);
 
     renderRoute('/console');
 
+    expect(screen.getByRole('main')).toHaveAttribute('aria-busy', 'true');
     expect(
       screen.queryByRole('heading', { name: '看板' }),
     ).not.toBeInTheDocument();
@@ -780,6 +789,56 @@ describe('protected authentication routes', () => {
       captcha_id: 'captcha-1',
       captcha_code: 'k7fn',
     });
+  });
+
+  it('recovers from a rejected captcha without losing values or reusing the old challenge', async () => {
+    let challenges = 0;
+    const submitted: unknown[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/refresh')) return jsonResponse({ success: false, message: 'unauthorized' }, 401);
+      if (url.endsWith('/auth/captcha')) return jsonResponse(captchaResponse(`captcha-${++challenges}`));
+      if (url.endsWith('/auth/register')) {
+        submitted.push(JSON.parse(String(init?.body)));
+        return submitted.length === 1
+          ? jsonResponse({ success: false, message: 'invalid captcha' }, 400)
+          : jsonResponse(authResponse());
+      }
+      return jsonResponse(authResponse());
+    }));
+    renderRoute('/register');
+    await waitForRegisterForm();
+    await submitRegistration('alice', 'correct-horse', 'wrong', 'owner@example.com');
+    expect(await screen.findByRole('alert')).toHaveTextContent('验证码错误或已过期，请输入新的验证码');
+    await waitFor(() => expect(challenges).toBe(2));
+    expect(screen.getByLabelText('账号')).toHaveValue('alice');
+    expect(screen.getByLabelText('密码')).toHaveValue('correct-horse');
+    expect(screen.getByLabelText('邮箱（选填）')).toHaveValue('owner@example.com');
+    expect(screen.getByLabelText('验证码')).toHaveValue('');
+    await submitRegistration('alice', 'correct-horse', 'GOOD', 'owner@example.com');
+    expect(await screen.findByRole('heading', { name: '看板' })).toBeInTheDocument();
+    expect(submitted).toEqual([
+      { username: 'alice', password: 'correct-horse', email: 'owner@example.com', captcha_id: 'captcha-1', captcha_code: 'wrong' },
+      { username: 'alice', password: 'correct-horse', email: 'owner@example.com', captcha_id: 'captcha-2', captcha_code: 'GOOD' },
+    ]);
+  });
+
+  it('translates a captcha rejection on the English registration page', async () => {
+    localStorage.setItem('ztapi.locale', 'en');
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/refresh')) return jsonResponse({ success: false, message: 'unauthorized' }, 401);
+      if (url.endsWith('/auth/captcha')) return jsonResponse(captchaResponse());
+      return jsonResponse({ success: false, message: 'invalid captcha' }, 400);
+    }));
+    renderRoute('/register');
+    await screen.findByRole('heading', { name: 'Create a ZTAPI account' });
+    await screen.findByAltText('Verification code image');
+    for (const [id, value] of [['register-username', 'alice'], ['register-password', 'correct-horse'], ['register-captcha', 'wrong']]) {
+      fireEvent.change(document.getElementById(id)!, { target: { value } });
+    }
+    fireEvent.submit(document.querySelector('form')!);
+    expect(await screen.findByRole('alert')).toHaveTextContent('The verification code is incorrect or expired. Enter the new code.');
   });
 
   it('submits an optional email without requiring an email code', async () => {

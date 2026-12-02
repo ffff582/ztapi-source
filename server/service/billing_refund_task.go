@@ -87,6 +87,15 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI rejected hold release failed: %v", err))
 	}
+	if common.GetEnvOrDefaultBool("ZTAPI_WORKBENCH_RECOVER_UNUSED_HOLDS", false) {
+		released, err := model.ReleaseZTAPIExpiredWorkbenchHolds(time.Now(), billingRefundRetryBatch)
+		if err != nil {
+			logger.LogWarn(ctx, "ZTAPI expired workbench hold recovery failed")
+		}
+		if released > 0 {
+			logger.LogInfo(ctx, fmt.Sprintf("ZTAPI returned %d expired unused workbench reservations", released))
+		}
+	}
 	if err := model.RetryZTAPISettlementCaches(billingRefundRetryBatch); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI balance cache retry failed: %v", err))
 	}
