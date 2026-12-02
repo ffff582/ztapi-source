@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -19,17 +20,18 @@ import (
 )
 
 type ztapiDurableBilling struct {
-	mu                    sync.Mutex
-	row                   *model.ZTAPIRequestSettlement
-	info                  *relaycommon.RelayInfo
-	usageJSON             string
-	dimensionsJSON        string
-	attempt               *model.ZTAPIRequestAttempt
-	safetyOutcome         bool
-	pilot                 model.ZTAPIWorkbenchPilotPolicy
-	opusBeta              bool
-	workbenchNativeSonnet bool
-	workbenchImage        *workbenchImageDispatch
+	mu                      sync.Mutex
+	row                     *model.ZTAPIRequestSettlement
+	info                    *relaycommon.RelayInfo
+	usageJSON               string
+	dimensionsJSON          string
+	attempt                 *model.ZTAPIRequestAttempt
+	safetyOutcome           bool
+	pilot                   model.ZTAPIWorkbenchPilotPolicy
+	opusBeta                bool
+	workbenchNativeSonnet   bool
+	workbenchNativeDeepSeek bool
+	workbenchImage          *workbenchImageDispatch
 }
 
 func newZTAPIDurableBilling(info *relaycommon.RelayInfo, amount int) (*ztapiDurableBilling, *types.NewAPIError) {
@@ -288,7 +290,16 @@ func BeginZTAPIBillingAttempt(info *relaycommon.RelayInfo, path string) error {
 			if s.pilot.BatchID != "" {
 				policy = []model.ZTAPIWorkbenchPilotPolicy{s.pilot}
 			}
-			attempt, err = model.ClaimZTAPIWorkbenchNativeAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+			if s.workbenchNativeDeepSeek {
+				if info.ChannelMeta == nil || info.ChannelType != constant.ChannelTypeOpenAI ||
+					strings.TrimSuffix(info.ChannelBaseUrl, "/") != model.ZTAPIWorkbenchDeepSeekOrigin ||
+					info.UpstreamModelName != model.ZTAPIWorkbenchDeepSeekSource {
+					return model.ErrZTAPISettlementConflict
+				}
+				attempt, err = model.ClaimZTAPIWorkbenchDeepSeekAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+			} else {
+				attempt, err = model.ClaimZTAPIWorkbenchNativeAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+			}
 		}
 	} else {
 		attempt, err = model.BeginZTAPIRequestAttempt(s.row.OperationID, info.ChannelId, credential, path)

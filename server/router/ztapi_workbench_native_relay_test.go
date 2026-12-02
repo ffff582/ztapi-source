@@ -101,6 +101,15 @@ func TestZTAPIWorkbenchKimiResponsesWalletLoopback(t *testing.T) {
 	testZTAPIWorkbenchRelayLoopback(t, "kimi-k2.7-code", "/hub/v1/chat/completions", "joint-kimi-text")
 }
 
+func TestZTAPIWorkbenchRC35DeepSeekProjectLoopback(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	for _, mode := range []string{"joint-deepseek-text", "joint-deepseek-wallet"} {
+		t.Run(mode, func(t *testing.T) {
+			testZTAPIWorkbenchRelayLoopback(t, model.ZTAPIWorkbenchDeepSeekSource, model.ZTAPIWorkbenchHubResponsesPath, mode)
+		})
+	}
+}
+
 func TestZTAPIWorkbenchOpusBetaLoopback(t *testing.T) {
 	for _, mode := range []string{"opus-beta", "opus-beta-all-active-users"} {
 		t.Run(mode, func(t *testing.T) {
@@ -185,6 +194,9 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	jointProbe := guardedSonnet || jointGPT
 	jointVision := jointSonnet || jointGPT
 	jointKimi := mode == "joint-kimi-text"
+	deepSeekPilot := mode == "joint-deepseek-text"
+	jointDeepSeek := deepSeekPilot || mode == "joint-deepseek-wallet"
+	jointExecution := jointVision || jointKimi || jointDeepSeek
 	const kimiHistory = `{"role":"user","content":"r36-tool-fixture"},{"type":"function_call","call_id":"call_r36_fixture","name":"read_fixture","arguments":"{}"},{"type":"function_call_output","call_id":"call_r36_fixture","output":"r36 local fixture contents"}`
 	kimiWire := func(public string) string {
 		return fmt.Sprintf(`{"model":%q,"input":[%s],"tools":[{"type":"function","name":"read_fixture","parameters":{"type":"object"}}],"stream":true,"store":false,"max_output_tokens":1024}`, public, kimiHistory)
@@ -223,7 +235,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	if strings.HasPrefix(mode, "pilot-") {
 		pilotMode = mode
 	}
-	if firstPartyProof || pilotMode != "" || firstPartyReceipt || opusBeta || jointVision || jointKimi {
+	if firstPartyProof || pilotMode != "" || firstPartyReceipt || opusBeta || jointExecution {
 		mode = "first-party"
 	} else if rc10Proof {
 		mode = "acceptance"
@@ -284,6 +296,9 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	if upstreamPath == "/hub/v1/responses" {
 		supplierModel, upstreamPrefix, channelID = "gpt-6.1-sol-hc", "/hub", 2
 	}
+	if jointDeepSeek {
+		supplierModel = source
+	}
 	if jointKimi {
 		upstreamPrefix, channelID = "/hub", 2
 	} else if upstreamPath == "/hub/v1/chat/completions" {
@@ -324,6 +339,12 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			id = fmt.Sprintf("chatcmpl_fixture_%d", hit)
 		}
 		wire := string(b)
+		if jointDeepSeek && (!strings.Contains(wire, `"name":"stage_edit"`) ||
+			!strings.Contains(wire, `"name":"run_test"`) || hit == 2 && !strings.Contains(wire, `"type":"function_call_output"`)) {
+			t.Error("DeepSeek supplier payload lost project tools or their results")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		if jointProbe && (!strings.Contains(wire, fixtureImage) || guardedSonnet && r.Header.Get("x-api-key") != "synthetic-not-a-provider-key") {
 			t.Error("image missing or unexpected native authorization")
 			w.WriteHeader(http.StatusBadRequest)
@@ -535,11 +556,11 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	transport := &http.Transport{Proxy: nil}
 	guard := partialImageLoopbackTransport{url: upstream.URL, base: transport, blocked: &blocked}
 	httpClient.Transport = guard
-	if source == "glm-5.3" || xcloudReceipt || opusBeta || guardedSonnet || jointKimi {
+	if source == "glm-5.3" || xcloudReceipt || opusBeta || guardedSonnet || jointKimi || jointDeepSeek {
 		target, err := url.Parse(upstream.URL)
 		require.NoError(t, err)
 		origin := "https://www.xcloudtoken.com"
-		if opusBeta || jointKimi {
+		if opusBeta || jointKimi || jointDeepSeek {
 			origin = strings.TrimSuffix(model.ZTAPIWorkbenchOpusBetaOrigin, "/hub")
 		}
 		httpClient.Transport = workbenchPinnedLoopback{target: target, local: guard, origin: origin, path: upstreamPath}
@@ -566,7 +587,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	if source == "glm-5.3" || xcloudReceipt || guardedSonnet {
 		baseURL = "https://www.xcloudtoken.com"
 	}
-	if opusBeta || jointKimi {
+	if opusBeta || jointKimi || jointDeepSeek {
 		baseURL = model.ZTAPIWorkbenchOpusBetaOrigin
 	}
 	channel := model.Channel{Id: channelID, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Name: "r36-loopback-only", Key: "synthetic-not-a-provider-key", BaseURL: &baseURL, Models: source, Group: "default"}
@@ -686,6 +707,18 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 					BudgetBasis: "ztapi_wallet", MaxRequests: 1, BudgetNanoU: 50_000_000,
 					MeteringBodies: map[string]string{public: common.HashZTAPIKey(kimiWire(public))}}
 			}
+			if jointDeepSeek {
+				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
+				pilot.Models[0].Execution = &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+					SourceModel: source, UpstreamModel: supplierModel, PriceSourceID: pub.PriceSourceID, PriceSourceVersion: pub.PriceSourceVersion,
+					ReceiptSHA256: common.HashZTAPIKey("synthetic DeepSeek text accounting")}
+				pilot.JointExecution = true
+				if deepSeekPilot {
+					pilot.TaskLimitQuota = 250000
+					pilot.WalletCap = &workbenchFablePilotCap{BatchID: uuid.NewString(), ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
+						BudgetBasis: "ztapi_wallet", MaxRequests: 12, BudgetNanoU: 500_000_000}
+				}
+			}
 			if jointVision {
 				protocol := workbenchMessagesProtocol
 				if jointGPT {
@@ -736,7 +769,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				}
 				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
 			}
-			pilot.OpusBeta = opusBeta || jointVision || jointKimi
+			pilot.OpusBeta = opusBeta || jointExecution
 			if platformBeta {
 				pilot.AllActiveUsers = true
 				pilot.UserIDs = nil
@@ -745,7 +778,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			require.NoError(t, err)
 			configPath := filepath.Join(t.TempDir(), "pilot.json")
 			require.NoError(t, os.WriteFile(configPath, encoded, 0600))
-			if !jointVision && !jointKimi {
+			if !jointExecution {
 				t.Setenv(workbenchPilotConfigEnv, configPath)
 			}
 			master := common.IsMasterNode
@@ -753,7 +786,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			t.Cleanup(func() { common.IsMasterNode = master })
 			t.Setenv("FRONTEND_BASE_URL", "https://frontend.invalid")
 			SetRouter(engine, ThemeAssets{})
-			if jointVision || jointKimi {
+			if jointExecution {
 				require.NoError(t, MountZTAPIWorkbenchOpusBeta(engine, configPath))
 			}
 			if opusBeta {
@@ -824,10 +857,10 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	} else if mode == "first-party" {
 		wantCapabilities["account_routes"] = "workbench-v1"
 	}
-	if messages || jointVision || jointKimi {
+	if messages || jointExecution {
 		wantCapabilities["messages"] = "wire-bound-v1"
 	}
-	if jointVision || jointKimi {
+	if jointExecution {
 		wantCapabilities["responses"] = "wire-bound-v1"
 	}
 	require.Equal(t, wantCapabilities, advertised)
@@ -904,12 +937,61 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		req.Header.Set("Authorization", "Bearer "+secret)
 		req.Header.Set("X-ZTAPI-Task", task)
 		req.Header.Set("X-ZTAPI-Hold", hold)
+		if jointDeepSeek && path == "/__workbench_budget/responses" {
+			req.Header.Set("X-ZTAPI-Workbench-Stream", "provisional-v1")
+		}
 		r, e := api.Client().Do(req)
 		require.NoError(t, e)
 		defer r.Body.Close()
 		data, e := io.ReadAll(r.Body)
 		require.NoError(t, e)
 		return r.StatusCode, r.Header, string(data)
+	}
+	if jointDeepSeek {
+		task := uuid.NewString()
+		for i, fixture := range []string{"initial.json", "tool-history.json"} {
+			data, err := os.ReadFile(filepath.Join("testdata", "rc35-deepseek-project", fixture))
+			require.NoError(t, err)
+			wire := string(data)
+			if i == 0 {
+				require.Equal(t, "0e45748d5af6d0b41ee7fb0e39e74e69f6696bae3f0c9fb1be19352fb89aa175", common.HashZTAPIKey(wire))
+			}
+			payload, err := json.Marshal(map[string]any{"task": task, "request": uuid.NewString(), "model": public,
+				"legs": []map[string]string{{"stage": "main", "wire": wire}}})
+			require.NoError(t, err)
+			status, _, raw := post("/__workbench_budget/reserve", task, "", string(payload))
+			require.Equal(t, http.StatusOK, status, raw)
+			var proof struct{ Holds []struct{ ID string } }
+			require.NoError(t, json.Unmarshal([]byte(raw), &proof))
+			require.Len(t, proof.Holds, 1)
+			hold := proof.Holds[0].ID
+			status, headers, stream := post("/__workbench_budget/responses", task, hold, wire)
+			require.Equal(t, http.StatusOK, status, "after %d loopback upstream sends: %s", hits.Load(), stream)
+			require.Equal(t, hold, headers.Get("X-ZTAPI-Budget-Hold"))
+			require.Contains(t, stream, "event: response.output_text.delta")
+			require.Equal(t, 1, strings.Count(stream, "event: response.completed\n"))
+			var row model.ZTAPIRequestSettlement
+			require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+			require.Equal(t, common.HashZTAPIKey(wire), row.WorkbenchBodySHA256)
+			require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+			require.True(t, row.Dispatched)
+			require.Positive(t, row.ChargedQuota)
+			require.Equal(t, 1, row.FinalAttempt)
+			var attempts []model.ZTAPIRequestAttempt
+			require.NoError(t, db.Where("settlement_id = ?", row.ID).Find(&attempts).Error)
+			require.Len(t, attempts, 1)
+			require.Equal(t, channel.Id, attempts[0].ChannelID)
+			require.Equal(t, upstreamPath, attempts[0].Protocol)
+			var entries []model.BalanceLedger
+			require.NoError(t, db.Where("request_id = ? AND user_id = ?", hold, user.Id).Order("id").Find(&entries).Error)
+			require.Len(t, entries, 2)
+			require.Equal(t, -row.ChargedQuota, entries[0].Delta+entries[1].Delta)
+			status, _, _ = post("/__workbench_budget/responses", task, hold, wire)
+			require.Equal(t, http.StatusConflict, status)
+		}
+		require.EqualValues(t, 2, hits.Load())
+		require.Zero(t, blocked.Load())
+		return
 	}
 	if streamMode {
 		path, reservePath, terminal := "/__workbench_budget/responses", "/__workbench_budget/reserve", "response.completed"

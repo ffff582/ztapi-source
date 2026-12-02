@@ -96,11 +96,8 @@ func validJointPlatformModels(models []WorkbenchAcceptanceModel) bool {
 
 func workbenchDeepSeekReleasePin(pin WorkbenchAcceptanceModel) bool {
 	e := pin.Execution
-	return pin.Model == model.ZTAPIWorkbenchDeepSeekModel && pin.ChannelID == 2 &&
-		pin.UpstreamOrigin == model.ZTAPIWorkbenchOpusBetaOrigin && e != nil &&
-		e.SourceModel == model.ZTAPIWorkbenchDeepSeekSource && e.UpstreamModel == model.ZTAPIWorkbenchDeepSeekSource &&
-		e.ClientProtocol == workbenchResponsesProtocol && e.UpstreamProtocol == workbenchResponsesProtocol &&
-		e.ImageInputs == "" && e.MaxInputTokensPerImage == 0 && e.ImageReceiptSHA256 == "" && e.ImageProbeBodySHA256 == ""
+	return pin.Model == model.ZTAPIWorkbenchDeepSeekModel && pin.ChannelID == model.ZTAPIWorkbenchDeepSeekChannel &&
+		pin.UpstreamOrigin == model.ZTAPIWorkbenchDeepSeekOrigin && e != nil && e.UsesNativeDeepSeekResponses()
 }
 
 func jointWorkbenchProvider(pin WorkbenchAcceptanceModel, cap model.ZTAPIWorkbenchPilotPolicy, now time.Time) string {

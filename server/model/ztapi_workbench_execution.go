@@ -16,6 +16,8 @@ const (
 	ZTAPIWorkbenchNativeSonnetChannel    = 4
 	ZTAPIWorkbenchDeepSeekModel          = "zt-deepseek-v4-pro"
 	ZTAPIWorkbenchDeepSeekSource         = "deepseek-v4-pro"
+	ZTAPIWorkbenchDeepSeekChannel        = 2
+	ZTAPIWorkbenchDeepSeekOrigin         = ZTAPIWorkbenchOpusBetaOrigin
 	ZTAPIWorkbenchKimiResponsesModel     = "zt-kimi-k2.7-code"
 	ZTAPIWorkbenchKimiResponsesSource    = "kimi-k2.7-code"
 	ZTAPIWorkbenchKimiResponsesChannel   = 2
@@ -48,6 +50,12 @@ func (e ZTAPIWorkbenchExecution) UsesInlineImages() bool {
 func (e ZTAPIWorkbenchExecution) UsesNativeSonnetMessages() bool {
 	return e.Role == "project" && e.ClientProtocol == "messages" && e.UpstreamProtocol == "messages" &&
 		e.SourceModel == ZTAPIWorkbenchNativeSonnetSource && e.UpstreamModel == ZTAPIWorkbenchNativeSonnetSource
+}
+
+func (e ZTAPIWorkbenchExecution) UsesNativeDeepSeekResponses() bool {
+	return e.Role == "project" && e.ClientProtocol == "responses" && e.UpstreamProtocol == "responses" &&
+		e.SourceModel == ZTAPIWorkbenchDeepSeekSource && e.UpstreamModel == ZTAPIWorkbenchDeepSeekSource &&
+		e.ImageInputs == "" && e.MaxInputTokensPerImage == 0 && e.ImageReceiptSHA256 == "" && e.ImageProbeBodySHA256 == ""
 }
 
 type workbenchExecutionContextKey struct{}

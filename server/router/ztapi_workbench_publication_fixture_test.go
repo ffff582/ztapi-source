@@ -37,6 +37,9 @@ func seedWorkbenchRouterPublicTariff(t *testing.T, db *gorm.DB, channelID int, s
 	if sourceModel == "kimi-k2.7-code" {
 		config.ProviderFamily = model.ZTAPIProviderMoonshot
 	}
+	if sourceModel == "deepseek-v4-pro" {
+		config.ProviderFamily = model.ZTAPIProviderDeepSeek
+	}
 	if guardedSonnet {
 		config.ID, config.Published = 128, false
 	}

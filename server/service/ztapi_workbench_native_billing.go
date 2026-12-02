@@ -284,11 +284,17 @@ func adoptZTAPIWorkbenchHold(c *gin.Context, amount int, info *relaycommon.Relay
 	if digest != row.WorkbenchBodySHA256 {
 		return workbenchRelayError(http.StatusConflict)
 	}
+	execution, pinned := model.ZTAPIWorkbenchExecutionFromContext(c.Request.Context())
+	nativeDeepSeek := pinned && !bound.messages && image == nil && !pilot.MeteringSample &&
+		execution.UsesNativeDeepSeekResponses() && price.PublicName == model.ZTAPIWorkbenchDeepSeekModel &&
+		price.SourceModel == execution.SourceModel && price.PriceSourceID == execution.PriceSourceID &&
+		price.PriceSourceVersion == execution.PriceSourceVersion &&
+		slices.Equal(price.AllowedChannelIDs, []int{model.ZTAPIWorkbenchDeepSeekChannel})
 	info.RequestId = row.RequestID
 	info.FinalPreConsumedQuota = int(row.ReservedQuota)
 	info.BillingSource = BillingSourceWallet
 	info.Billing = &ztapiDurableBilling{row: &row, info: info, pilot: pilot, opusBeta: opusBeta,
-		workbenchNativeSonnet: nativeSonnet, workbenchImage: image}
+		workbenchNativeSonnet: nativeSonnet, workbenchNativeDeepSeek: nativeDeepSeek, workbenchImage: image}
 	return nil
 }
 

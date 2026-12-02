@@ -236,11 +236,12 @@ func ClaimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operat
 }
 
 const (
-	ZTAPIWorkbenchOpusBetaModel   = "zt-claude-opus-5.5"
-	ZTAPIWorkbenchOpusBetaChannel = 2
-	ZTAPIWorkbenchOpusBetaSource  = "claude-opus-5-5"
-	ZTAPIWorkbenchOpusBetaMapping = "claude-opus-5-5-hc"
-	ZTAPIWorkbenchOpusBetaOrigin  = "https://ai.yunxinapi.com/hub"
+	ZTAPIWorkbenchOpusBetaModel    = "zt-claude-opus-5.5"
+	ZTAPIWorkbenchOpusBetaChannel  = 2
+	ZTAPIWorkbenchOpusBetaSource   = "claude-opus-5-5"
+	ZTAPIWorkbenchOpusBetaMapping  = "claude-opus-5-5-hc"
+	ZTAPIWorkbenchOpusBetaOrigin   = "https://ai.yunxinapi.com/hub"
+	ZTAPIWorkbenchHubResponsesPath = "/hub/v1/responses"
 )
 
 // ClaimZTAPIWorkbenchOpusBetaAttempt is only for the dedicated beta admission route.
@@ -259,11 +260,20 @@ func ClaimZTAPIWorkbenchNativeSonnetAttempt(taskID string, userID, tokenID int, 
 	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, ZTAPIWorkbenchNativeSonnetModel, nil)
 }
 
+// ClaimZTAPIWorkbenchDeepSeekAttempt is for the pinned first-party Responses route.
+func ClaimZTAPIWorkbenchDeepSeekAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path string, pilot ...ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
+	if channelID != ZTAPIWorkbenchDeepSeekChannel || path != ZTAPIWorkbenchHubResponsesPath ||
+		len(pilot) > 1 || len(pilot) == 1 && (!pilot[0].Native || pilot[0].MeteringSample ||
+		pilot[0].PublicModel != ZTAPIWorkbenchDeepSeekModel || pilot[0].UpstreamModel != ZTAPIWorkbenchDeepSeekSource) {
+		return nil, ErrZTAPISettlementConflict
+	}
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, ZTAPIWorkbenchDeepSeekModel, pilot)
+}
+
 func claimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path, dedicatedModel string, pilot []ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
-	const yunxinSolPath = "/hub/v1/responses"
 	const messagesPath = ZTAPIWorkbenchMessagesPath
 	if len(pilot) > 1 || channelID <= 0 || !workbenchHashPattern.MatchString(credential) ||
-		(path != "/v1/responses" && path != ZTAPIWorkbenchChatPath && path != yunxinSolPath &&
+		(path != "/v1/responses" && path != ZTAPIWorkbenchChatPath && path != ZTAPIWorkbenchHubResponsesPath &&
 			path != messagesPath && path != ZTAPIWorkbenchHubChatPath) {
 		return nil, ErrZTAPISettlementInvalid
 	}
@@ -278,7 +288,8 @@ func claimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operat
 	}
 	var attempt ZTAPIRequestAttempt
 	err := claimZTAPIWorkbenchDispatch(taskID, userID, tokenID, operationID, pilot, func(tx *gorm.DB, row *ZTAPIRequestSettlement, user *User, token *Token) error {
-		if path == yunxinSolPath && row.PublicModel != "zt-gpt-6.1-sol" && (len(pilot) != 1 || !pilot[0].MeteringSample) {
+		if path == ZTAPIWorkbenchHubResponsesPath && row.PublicModel != "zt-gpt-6.1-sol" &&
+			dedicatedModel != ZTAPIWorkbenchDeepSeekModel && (len(pilot) != 1 || !pilot[0].MeteringSample) {
 			return ErrZTAPISettlementInvalid
 		}
 		if dedicatedModel != "" && (row.PublicModel != dedicatedModel || user.Role != common.RoleCommonUser ||
