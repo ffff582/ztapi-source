@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
@@ -53,9 +54,18 @@ func relayZTAPIWorkbench(c *gin.Context, path string, format types.RelayFormat, 
 		buffer.stream = newWorkbenchProvisionalStream(outer, c.Request.Context(), hold, terminal)
 	}
 	c.Writer = buffer
+	c.Request = c.Request.WithContext(service.WithZTAPIWorkbenchUpstreamError(c.Request.Context()))
 	defer func() { c.Writer = outer }()
 	Relay(c, format)
 	c.Writer = outer
+	if status, metadata := service.ZTAPIWorkbenchUpstreamError(c.Request.Context()); status != 0 {
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.Request.Context()), 2*time.Second)
+		err := model.RecordZTAPIWorkbenchUpstreamError(ctx, task, hold, c.GetInt("id"), c.GetInt("token_id"), status, metadata)
+		cancel()
+		if err != nil {
+			logger.LogError(c, "workbench upstream diagnostic write failed")
+		}
+	}
 	settled := func() bool {
 		var row model.ZTAPIRequestSettlement
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)

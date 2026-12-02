@@ -98,7 +98,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	defer func() {
 		if newAPIError != nil {
 			requestId := c.GetString(common.RequestIdKey)
-			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			if status, _ := service.ZTAPIWorkbenchUpstreamError(c.Request.Context()); status != 0 {
+				logger.LogError(c, fmt.Sprintf("workbench upstream rejected request: HTTP %d", status))
+			} else {
+				logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			}
 			publicError := relayClientError(newAPIError, relayFormat)
 			publicOpenAI := publicError.ToOpenAIError()
 			publicOpenAI.Message = common.MessageWithRequestId(publicOpenAI.Message, requestId)

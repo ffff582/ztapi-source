@@ -64,7 +64,7 @@ func validJointWorkbenchPin(pin WorkbenchAcceptanceModel) bool {
 }
 
 func validJointPlatformModels(models []WorkbenchAcceptanceModel) bool {
-	if len(models) != 3 {
+	if len(models) != 2 {
 		return false
 	}
 	seen := make(map[string]bool, len(models))
@@ -76,10 +76,6 @@ func validJointPlatformModels(models []WorkbenchAcceptanceModel) bool {
 		switch pin.Model {
 		case model.ZTAPIWorkbenchOpusBetaModel:
 			if pin.Execution.UpstreamProtocol != "chat-completions" || pin.Execution.UsesInlineImages() {
-				return false
-			}
-		case model.ZTAPIWorkbenchDeepSeekModel:
-			if !workbenchDeepSeekReleasePin(pin) {
 				return false
 			}
 		case "zt-gpt-6.1-sol":

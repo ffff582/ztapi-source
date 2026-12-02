@@ -245,10 +245,12 @@ func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
 	gpt := makePin("zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", model.ZTAPIWorkbenchOpusBetaOrigin, 2)
 	gpt.Execution.ImageInputs, gpt.Execution.MaxInputTokensPerImage = model.ZTAPIWorkbenchInlineImageInputs, 4784
 	gpt.Execution.ImageReceiptSHA256 = common.HashZTAPIKey("synthetic image usage")
-	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, deepseek, gpt}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, deepseek, gpt}))
 	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, sonnet, gpt}))
-	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt}))
-	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt, gpt}))
+	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt}))
+	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{gpt, opus}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{deepseek, gpt}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{gpt, gpt}))
 	require.Equal(t, model.ZTAPIProviderDeepSeek, jointWorkbenchProvider(deepseek, model.ZTAPIWorkbenchPilotPolicy{}, time.Now()))
 	for _, alter := range []func(*WorkbenchAcceptanceModel){
 		func(p *WorkbenchAcceptanceModel) { p.ChannelID = 8 },
@@ -262,7 +264,7 @@ func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
 		changed, execution := deepseek, *deepseek.Execution
 		changed.Execution = &execution
 		alter(&changed)
-		require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, changed, gpt}))
+		require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{changed, gpt}))
 		require.Empty(t, jointWorkbenchProvider(changed, model.ZTAPIWorkbenchPilotPolicy{}, time.Now()))
 	}
 	config := workbenchPilotConfig{JointExecution: true, WorkbenchAcceptanceConfig: WorkbenchAcceptanceConfig{
@@ -277,7 +279,7 @@ func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
 	require.Equal(t, "/hub/v1/responses", policies[deepseek.Model].WirePath)
 	gpt.Execution.ImageReceiptSHA256 = ""
 	gpt.Execution.ImageProbeBodySHA256 = common.HashZTAPIKey("synthetic exact probe-only body")
-	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, deepseek, gpt}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt}))
 }
 
 func TestWorkbenchJointSingleGPTImageProbe(t *testing.T) {
@@ -316,6 +318,28 @@ func TestWorkbenchJointSingleGPTImageProbe(t *testing.T) {
 	config.Models = []WorkbenchAcceptanceModel{sonnet}
 	_, err = config.jointWalletPolicies()
 	require.Error(t, err)
+}
+
+func TestWorkbenchJointSingleGPTCloseoutWallet(t *testing.T) {
+	gpt := WorkbenchAcceptanceModel{Model: "zt-gpt-6.1-sol", ChannelID: 2, UpstreamOrigin: model.ZTAPIWorkbenchOpusBetaOrigin,
+		SnapshotID: 1621, Version: 6, CredentialSHA256: common.HashZTAPIKey("synthetic credential"),
+		Execution: &model.ZTAPIWorkbenchExecution{Role: "project", SourceModel: "gpt-6.1-sol", UpstreamModel: "gpt-6.1-sol-hc",
+			ClientProtocol: "responses", UpstreamProtocol: "responses", PriceSourceID: 1, PriceSourceVersion: 1,
+			ReceiptSHA256: common.HashZTAPIKey("synthetic provider receipt"), ImageInputs: model.ZTAPIWorkbenchInlineImageInputs,
+			MaxInputTokensPerImage: 4784, ImageReceiptSHA256: common.HashZTAPIKey("synthetic verified image receipt")}}
+	config := workbenchPilotConfig{JointExecution: true, WorkbenchAcceptanceConfig: WorkbenchAcceptanceConfig{
+		UserIDs: []int{10}, Models: []WorkbenchAcceptanceModel{gpt}, TaskLimitQuota: 100000,
+	}, WalletCap: &workbenchFablePilotCap{BatchID: "20a28cef-971e-4874-a663-2e895cdf8085",
+		ExpiresAt: time.Now().Add(time.Minute).Unix(), BudgetBasis: "ztapi_wallet", MaxRequests: 12, BudgetNanoU: 200_000_000}}
+	policies, err := config.jointWalletPolicies()
+	require.NoError(t, err)
+	require.Len(t, policies, 1)
+	policy := policies[gpt.Model]
+	require.Equal(t, 12, policy.MaxRequests)
+	require.EqualValues(t, 100000, policy.BudgetQuota)
+	require.Equal(t, "/hub/v1/responses", policy.WirePath)
+	require.Empty(t, policy.ProbeBodySHA256)
+	require.False(t, validJointPlatformModels(config.Models))
 }
 
 func TestWorkbenchManifestNegotiatesProvisionalOnlyWithDispatch(t *testing.T) {

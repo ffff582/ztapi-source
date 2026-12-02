@@ -110,6 +110,11 @@ func TestZTAPIWorkbenchRC35DeepSeekProjectLoopback(t *testing.T) {
 	}
 }
 
+func TestZTAPIWorkbenchRC35DeepSeekUpstream4xx(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	testZTAPIWorkbenchRelayLoopback(t, model.ZTAPIWorkbenchDeepSeekSource, model.ZTAPIWorkbenchHubResponsesPath, "joint-deepseek-4xx")
+}
+
 func TestZTAPIWorkbenchOpusBetaLoopback(t *testing.T) {
 	for _, mode := range []string{"opus-beta", "opus-beta-all-active-users"} {
 		t.Run(mode, func(t *testing.T) {
@@ -195,7 +200,8 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	jointVision := jointSonnet || jointGPT
 	jointKimi := mode == "joint-kimi-text"
 	deepSeekPilot := mode == "joint-deepseek-text"
-	jointDeepSeek := deepSeekPilot || mode == "joint-deepseek-wallet"
+	deepSeek4xx := mode == "joint-deepseek-4xx"
+	jointDeepSeek := deepSeekPilot || mode == "joint-deepseek-wallet" || deepSeek4xx
 	jointExecution := jointVision || jointKimi || jointDeepSeek
 	const kimiHistory = `{"role":"user","content":"r36-tool-fixture"},{"type":"function_call","call_id":"call_r36_fixture","name":"read_fixture","arguments":"{}"},{"type":"function_call_output","call_id":"call_r36_fixture","output":"r36 local fixture contents"}`
 	kimiWire := func(public string) string {
@@ -343,6 +349,12 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			!strings.Contains(wire, `"name":"run_test"`) || hit == 2 && !strings.Contains(wire, `"type":"function_call_output"`)) {
 			t.Error("DeepSeek supplier payload lost project tools or their results")
 			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if deepSeek4xx && hit == 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"invalid_value","param":"input[3].call_id","message":"private fixture prompt and key","request_body":"private fixture payload"}}`)
 			return
 		}
 		if jointProbe && (!strings.Contains(wire, fixtureImage) || guardedSonnet && r.Header.Get("x-api-key") != "synthetic-not-a-provider-key") {
@@ -955,6 +967,16 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			wire := string(data)
 			if i == 0 {
 				require.Equal(t, "0e45748d5af6d0b41ee7fb0e39e74e69f6696bae3f0c9fb1be19352fb89aa175", common.HashZTAPIKey(wire))
+			} else if deepSeek4xx {
+				// Keep the original input bytes through the first tool result.
+				var req struct{ Input json.RawMessage }
+				require.NoError(t, json.Unmarshal(data, &req))
+				var items []json.RawMessage
+				require.NoError(t, json.Unmarshal(req.Input, &items))
+				require.Greater(t, len(items), 4)
+				first := []string{string(items[0]), string(items[1]), string(items[2]), string(items[3])}
+				wire = strings.Replace(wire, string(req.Input), "["+strings.Join(first, ",")+"]", 1)
+				require.Equal(t, "840ae987b47e04c569fe0175de64979973115a7f2a73ef788267ca773a359bf1", common.HashZTAPIKey(wire))
 			}
 			payload, err := json.Marshal(map[string]any{"task": task, "request": uuid.NewString(), "model": public,
 				"legs": []map[string]string{{"stage": "main", "wire": wire}}})
@@ -966,6 +988,34 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			require.Len(t, proof.Holds, 1)
 			hold := proof.Holds[0].ID
 			status, headers, stream := post("/__workbench_budget/responses", task, hold, wire)
+			if deepSeek4xx && i == 1 {
+				require.Equal(t, http.StatusBadRequest, status)
+				require.Empty(t, stream)
+				require.Empty(t, headers.Get("X-ZTAPI-Budget-Hold"))
+				require.Empty(t, headers.Get("Content-Type"))
+				var row model.ZTAPIRequestSettlement
+				require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+				require.True(t, row.Dispatched)
+				require.Equal(t, model.ZTAPISettlementPending, row.Status)
+				require.Zero(t, row.ChargedQuota)
+				var attempts []model.ZTAPIRequestAttempt
+				require.NoError(t, db.Where("settlement_id = ?", row.ID).Find(&attempts).Error)
+				require.Len(t, attempts, 1)
+				require.Equal(t, http.StatusBadRequest, attempts[0].HTTPStatus)
+				var metadata string
+				require.NoError(t, db.Model(&model.ZTAPIRequestAttempt{}).Where("id = ?", attempts[0].ID).Pluck("workbench_upstream_error", &metadata).Error)
+				require.JSONEq(t, `{"type":"invalid_request_error","code":"invalid_value","param":"input[3].call_id"}`, metadata)
+				require.Equal(t, &model.ZTAPIWorkbenchUpstreamError{Type: "invalid_request_error", Code: "invalid_value", Param: "input[3].call_id"}, attempts[0].WorkbenchUpstreamError)
+				_, err = model.ReleaseZTAPIDispatchedRejectedSettlement(hold)
+				require.NoError(t, err)
+				var entries []model.BalanceLedger
+				require.NoError(t, db.Where("request_id = ? AND user_id = ?", hold, user.Id).Order("id").Find(&entries).Error)
+				require.Len(t, entries, 2)
+				require.Zero(t, entries[0].Delta+entries[1].Delta)
+				status, _, _ = post("/__workbench_budget/responses", task, hold, wire)
+				require.Equal(t, http.StatusConflict, status)
+				continue
+			}
 			require.Equal(t, http.StatusOK, status, "after %d loopback upstream sends: %s", hits.Load(), stream)
 			require.Equal(t, hold, headers.Get("X-ZTAPI-Budget-Hold"))
 			require.Contains(t, stream, "event: response.output_text.delta")
