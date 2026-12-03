@@ -119,7 +119,7 @@ func reserveZTAPIWorkbench(limit int64, messages bool) gin.HandlerFunc {
 				if messages {
 					output, err = service.ZTAPIWorkbenchMessagesOutput([]byte(leg.Wire), req.Model)
 				} else {
-					output, err = service.ZTAPIWorkbenchWireOutput([]byte(leg.Wire), req.Model)
+					output, err = service.ZTAPIWorkbenchPinnedResponsesWireOutput(c, []byte(leg.Wire), snapshot)
 				}
 				if err != nil && imagesEnabled && len(req.Legs) == 1 && (leg.Stage == "main" || leg.Stage == "child") {
 					var authorized service.ZTAPIWorkbenchImageAuthorization

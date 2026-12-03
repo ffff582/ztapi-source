@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+
+	"github.com/QuantumNous/new-api/common"
 )
 
 var workbenchFunctionName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -61,11 +63,11 @@ func workbenchToolDeclarations(raw json.RawMessage, responses bool) bool {
 	return true
 }
 
-func workbenchTextInput(raw json.RawMessage, responses bool) bool {
-	return workbenchTextInputForBridge(raw, responses, false)
+func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge bool) bool {
+	return workbenchToolHistory(raw, responses, messagesBridge, false)
 }
 
-func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge bool) bool {
+func workbenchToolHistory(raw json.RawMessage, responses, messagesBridge, deepSeek bool) bool {
 	if responses && workbenchText(raw, false) {
 		return true
 	}
@@ -73,6 +75,7 @@ func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge 
 		Type       string          `json:"type"`
 		Role       string          `json:"role"`
 		Content    json.RawMessage `json:"content"`
+		Summary    json.RawMessage `json:"summary"`
 		ID         string          `json:"id"`
 		Status     string          `json:"status"`
 		CallID     string          `json:"call_id"`
@@ -106,6 +109,9 @@ func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge 
 		return true
 	}
 	for _, msg := range messages {
+		if msg.Summary != nil && (!responses || msg.Type != "reasoning") {
+			return false
+		}
 		if msg.Status != "" && msg.Status != "completed" || msg.ID != "" && !workbenchCallID.MatchString(msg.ID) {
 			return false
 		}
@@ -114,6 +120,13 @@ func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge 
 				return false
 			}
 			switch msg.Type {
+			case "reasoning":
+				if !deepSeek {
+					return false
+				}
+				// Its shape was validated on the raw wire. It can occur between
+				// calls, but never completes or otherwise changes a pending call.
+				continue
 			case "function_call":
 				if msg.Role != "" || msg.Content != nil || msg.Output != nil || msg.Name == nil || !add(msg.CallID, *msg.Name, msg.Arguments) {
 					return false
@@ -163,4 +176,30 @@ func workbenchTextInputForBridge(raw json.RawMessage, responses, messagesBridge 
 		}
 	}
 	return len(pending) == 0
+}
+
+func workbenchDeepSeekReasoningItem(item map[string]json.RawMessage) bool {
+	if !workbenchImageObjectFields(item, "type", "id", "status", "summary", "content") ||
+		item["id"] != nil && !workbenchCallID.MatchString(workbenchImageString(item["id"])) ||
+		item["status"] != nil && workbenchImageString(item["status"]) != "completed" {
+		return false
+	}
+	return workbenchDeepSeekReasoningParts(item["content"], "reasoning_text", true) &&
+		(item["summary"] == nil || workbenchDeepSeekReasoningParts(item["summary"], "summary_text", false))
+}
+
+func workbenchDeepSeekReasoningParts(raw json.RawMessage, kind string, requireText bool) bool {
+	var parts []json.RawMessage
+	if common.GetJsonType(raw) != "array" || common.Unmarshal(raw, &parts) != nil {
+		return false
+	}
+	var hasText bool
+	for _, raw := range parts {
+		part := workbenchImageObject(raw, "type", "text")
+		if part == nil || workbenchImageString(part["type"]) != kind || common.GetJsonType(part["text"]) != "string" {
+			return false
+		}
+		hasText = hasText || workbenchImageString(part["text"]) != ""
+	}
+	return !requireText || hasText
 }

@@ -132,6 +132,10 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
 			return apiErr
 		}
+		jsonData, err = service.PreserveZTAPIWorkbenchDeepSeekInput(info, jsonData)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+		}
 
 		logger.LogDebug(c, "request body bytes: %d", len(jsonData))
 		body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

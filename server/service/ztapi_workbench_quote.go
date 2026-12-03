@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -64,20 +65,38 @@ func workbenchTextWithCache(raw json.RawMessage, parts, cache bool) bool {
 }
 
 func ZTAPIWorkbenchWireOutput(data []byte, expectedModel string) (int, error) {
-	if len(data) > ZTAPIWorkbenchMaxWire || !workbenchExactTextWireKeys(data, false) {
-		return 0, model.ErrZTAPISettlementInvalid
-	}
-	return workbenchResponsesOutput(data, expectedModel)
+	output, _, err := workbenchResponsesWire(data, expectedModel, false)
+	return output, err
 }
 
-func workbenchResponsesOutput(data []byte, expectedModel string) (int, error) {
+func workbenchResponsesWire(data []byte, expectedModel string, deepSeek bool) (int, json.RawMessage, error) {
+	if len(data) > ZTAPIWorkbenchMaxWire {
+		return 0, nil, model.ErrZTAPISettlementInvalid
+	}
+	var hasReasoning bool
+	var replay *bool
+	if deepSeek {
+		replay = &hasReasoning
+	}
+	if _, ok := (*workbenchImageTotals)(nil).project(data, false, replay); !ok || hasReasoning && !utf8.Valid(data) {
+		return 0, nil, model.ErrZTAPISettlementInvalid
+	}
+	body, err := workbenchResponsesOutput(data, expectedModel, hasReasoning)
+	if err != nil || !hasReasoning {
+		return body.Output, nil, err
+	}
+	return body.Output, body.Input, nil
+}
+
+func workbenchResponsesOutput(data []byte, expectedModel string, deepSeek bool) (workbenchResponsesBody, error) {
 	var body workbenchResponsesBody
 	if !decodeWorkbenchWire(data, &body) || body.Model != expectedModel ||
 		!body.Stream || body.Store == nil || *body.Store || body.Output < 1 || body.Output > 4096 || len(body.CacheKey) > 128 ||
-		!workbenchToolChoice(body.ToolChoice) || !workbenchToolDeclarations(body.Tools, true) || !workbenchTextInput(body.Input, true) {
-		return 0, model.ErrZTAPISettlementInvalid
+		!workbenchToolChoice(body.ToolChoice) || !workbenchToolDeclarations(body.Tools, true) ||
+		!workbenchToolHistory(body.Input, true, false, deepSeek) {
+		return workbenchResponsesBody{}, model.ErrZTAPISettlementInvalid
 	}
-	return body.Output, nil
+	return body, nil
 }
 
 // ZTAPIWorkbenchQuote covers the bounded text wire, at the highest applicable

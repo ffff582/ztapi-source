@@ -130,17 +130,21 @@ func inspectWorkbenchImageWire(data []byte, expectedModel string, protocol types
 		return images, 0, invalid
 	}
 	messages := protocol == types.RelayFormatClaude
-	projected, ok := images.project(data, messages)
-	maxNonImage, validate := ZTAPIWorkbenchMaxWire, workbenchResponsesOutput
+	projected, ok := images.project(data, messages, nil)
+	maxNonImage := ZTAPIWorkbenchMaxWire
 	if messages {
-		maxNonImage, validate = ztapiWorkbenchMessagesWireLimit, workbenchMessagesOutput
+		maxNonImage = ztapiWorkbenchMessagesWireLimit
 	}
 	nonImage := len(data) - images.encodedBytes
 	if !ok || images.count == 0 || nonImage > maxNonImage {
 		return images, 0, invalid
 	}
-	output, err := validate(projected, expectedModel)
-	return images, output, err
+	if messages {
+		output, err := workbenchMessagesOutput(projected, expectedModel)
+		return images, output, err
+	}
+	body, err := workbenchResponsesOutput(projected, expectedModel, false)
+	return images, body.Output, err
 }
 
 type workbenchImagePart struct {
@@ -183,7 +187,7 @@ func (total *workbenchImageTotals) add(mime, encoded string, part workbenchImage
 
 // Project recognized image blocks to empty text only for the existing
 // validators. No projected bytes are hashed, priced as wire, or dispatched.
-func (total *workbenchImageTotals) project(data []byte, messages bool) ([]byte, bool) {
+func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekReplay *bool) ([]byte, bool) {
 	inputKey, textType := "input", "input_text"
 	fields := []string{"model", "input", "instructions", "stream", "store", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "prompt_cache_key"}
 	toolFields := []string{"type", "name", "description", "parameters", "strict", "arguments", "function"}
@@ -207,8 +211,18 @@ func (total *workbenchImageTotals) project(data []byte, messages bool) ([]byte, 
 		return nil, false
 	}
 	for i, raw := range items {
-		item := workbenchImageObject(raw, messageFields...)
-		if item == nil || !messages && !workbenchImageTextKeys(item["output"], false) {
+		var item map[string]json.RawMessage
+		if common.Unmarshal(raw, &item) != nil {
+			return nil, false
+		}
+		if deepSeekReplay != nil && workbenchImageString(item["type"]) == "reasoning" {
+			if !workbenchDeepSeekReasoningItem(item) {
+				return nil, false
+			}
+			*deepSeekReplay = true
+			continue
+		}
+		if !workbenchImageObjectFields(item, messageFields...) || !messages && !workbenchImageTextKeys(item["output"], false) {
 			return nil, false
 		}
 		if common.GetJsonType(item["content"]) != "array" {
@@ -267,7 +281,7 @@ func (total *workbenchImageTotals) project(data []byte, messages bool) ([]byte, 
 func workbenchExactTextWireKeys(data []byte, messages bool) bool {
 	// The caller still checks duplicates, content and request controls. Exact
 	// names here prevent an alias from hiding media behind harmless text.
-	_, ok := (*workbenchImageTotals)(nil).project(data, messages)
+	_, ok := (*workbenchImageTotals)(nil).project(data, messages, nil)
 	return ok
 }
 

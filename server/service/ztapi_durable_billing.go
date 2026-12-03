@@ -2,6 +2,7 @@ package service
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -31,6 +32,7 @@ type ztapiDurableBilling struct {
 	opusBeta                bool
 	workbenchNativeSonnet   bool
 	workbenchNativeDeepSeek bool
+	workbenchDeepSeekInput  json.RawMessage
 	workbenchImage          *workbenchImageDispatch
 }
 

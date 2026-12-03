@@ -19,6 +19,8 @@ import (
 	"github.com/QuantumNous/new-api/service/openaicompat"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 	"gorm.io/gorm"
 )
 
@@ -95,6 +97,27 @@ func workbenchRelayError(status int) *types.NewAPIError {
 	return types.NewErrorWithStatusCode(errors.New("workbench reservation unavailable"), types.ErrorCodeInvalidRequest, status, types.ErrOptionWithSkipRetry())
 }
 
+func workbenchPinnedDeepSeek(c *gin.Context, price *relaycommon.ZTAPIPublicationSnapshot) bool {
+	execution, ok := model.ZTAPIWorkbenchExecutionFromContext(c.Request.Context())
+	policies := ZTAPIWorkbenchPilotPolicies(c)
+	return ok && !IsZTAPIWorkbenchOpusBeta(c) &&
+		(len(policies) == 0 || policies[0].Native && !policies[0].MeteringSample) &&
+		execution.UsesNativeDeepSeekResponses() && price != nil && price.PublicName == model.ZTAPIWorkbenchDeepSeekModel &&
+		price.SourceModel == execution.SourceModel && price.PriceSourceID > 0 && price.PriceSourceID == execution.PriceSourceID &&
+		price.PriceSourceVersion > 0 && price.PriceSourceVersion == execution.PriceSourceVersion &&
+		slices.Equal(price.AllowedChannelIDs, []int{model.ZTAPIWorkbenchDeepSeekChannel})
+}
+
+// ZTAPIWorkbenchPinnedResponsesWireOutput is for the authenticated Workbench
+// routes. The public model alias alone is not permission to replay reasoning.
+func ZTAPIWorkbenchPinnedResponsesWireOutput(c *gin.Context, data []byte, price *relaycommon.ZTAPIPublicationSnapshot) (int, error) {
+	if price == nil {
+		return 0, model.ErrZTAPISettlementInvalid
+	}
+	output, _, err := workbenchResponsesWire(data, price.PublicName, workbenchPinnedDeepSeek(c, price))
+	return output, err
+}
+
 // PreflightZTAPIWorkbenchRelay runs after the hold is bound but before Relay
 // parses token/media metadata. It does not claim or debit a hold.
 func PreflightZTAPIWorkbenchRelay(c *gin.Context, format types.RelayFormat) *types.NewAPIError {
@@ -138,11 +161,13 @@ func PreflightZTAPIWorkbenchRelay(c *gin.Context, format types.RelayFormat) *typ
 	if err != nil {
 		return workbenchRelayError(http.StatusBadRequest)
 	}
-	validateText := ZTAPIWorkbenchWireOutput
+	var validationErr error
 	if bound.messages {
-		validateText = ZTAPIWorkbenchMessagesOutput
+		_, validationErr = ZTAPIWorkbenchMessagesOutput(body, price.PublicName)
+	} else {
+		_, validationErr = ZTAPIWorkbenchPinnedResponsesWireOutput(c, body, price)
 	}
-	if _, err := validateText(body, price.PublicName); err == nil {
+	if validationErr == nil {
 		return nil
 	}
 	if !json.Valid(body) {
@@ -263,6 +288,8 @@ func adoptZTAPIWorkbenchHold(c *gin.Context, amount int, info *relaycommon.Relay
 		return workbenchRelayError(http.StatusConflict)
 	}
 	digest := common.HashZTAPIKey(string(body))
+	nativeDeepSeek := !bound.messages && image == nil && workbenchPinnedDeepSeek(c, price)
+	var deepSeekInput json.RawMessage
 	if bound.messages && image == nil {
 		output, parseErr := ZTAPIWorkbenchMessagesOutput(body, price.PublicName)
 		if parseErr != nil || output != row.WorkbenchOutputMax || row.WorkbenchBodySHA256 == "" ||
@@ -270,10 +297,14 @@ func adoptZTAPIWorkbenchHold(c *gin.Context, amount int, info *relaycommon.Relay
 			return workbenchRelayError(http.StatusConflict)
 		}
 	} else if image == nil {
-		output, parseErr := ZTAPIWorkbenchWireOutput(body, price.PublicName)
+		output, input, parseErr := workbenchResponsesWire(body, price.PublicName, nativeDeepSeek)
 		if parseErr != nil || output > row.WorkbenchOutputMax {
 			return workbenchRelayError(http.StatusConflict)
 		}
+		if len(input) != 0 && (row.WorkbenchBodySHA256 == "" || row.WorkbenchStage != "main" && row.WorkbenchStage != "child") {
+			return workbenchRelayError(http.StatusConflict)
+		}
+		deepSeekInput = input
 		if row.WorkbenchBodySHA256 == "" && row.WorkbenchStage == "continuation" {
 			if err := model.BindZTAPIWorkbenchContinuation(bound.task, bound.hold, info.UserId, info.TokenId, digest, string(frozen), int64(len(body))); err != nil {
 				return workbenchRelayError(http.StatusConflict)
@@ -284,18 +315,26 @@ func adoptZTAPIWorkbenchHold(c *gin.Context, amount int, info *relaycommon.Relay
 	if digest != row.WorkbenchBodySHA256 {
 		return workbenchRelayError(http.StatusConflict)
 	}
-	execution, pinned := model.ZTAPIWorkbenchExecutionFromContext(c.Request.Context())
-	nativeDeepSeek := pinned && !bound.messages && image == nil && !pilot.MeteringSample &&
-		execution.UsesNativeDeepSeekResponses() && price.PublicName == model.ZTAPIWorkbenchDeepSeekModel &&
-		price.SourceModel == execution.SourceModel && price.PriceSourceID == execution.PriceSourceID &&
-		price.PriceSourceVersion == execution.PriceSourceVersion &&
-		slices.Equal(price.AllowedChannelIDs, []int{model.ZTAPIWorkbenchDeepSeekChannel})
 	info.RequestId = row.RequestID
 	info.FinalPreConsumedQuota = int(row.ReservedQuota)
 	info.BillingSource = BillingSourceWallet
 	info.Billing = &ztapiDurableBilling{row: &row, info: info, pilot: pilot, opusBeta: opusBeta,
-		workbenchNativeSonnet: nativeSonnet, workbenchNativeDeepSeek: nativeDeepSeek, workbenchImage: image}
+		workbenchNativeSonnet: nativeSonnet, workbenchNativeDeepSeek: nativeDeepSeek, workbenchDeepSeekInput: deepSeekInput, workbenchImage: image}
 	return nil
+}
+
+// PreserveZTAPIWorkbenchDeepSeekInput restores only the hash-bound input. The
+// Responses DTO's JSON encoding can compact it and escape literal characters.
+func PreserveZTAPIWorkbenchDeepSeekInput(info *relaycommon.RelayInfo, data []byte) ([]byte, error) {
+	s, ok := info.Billing.(*ztapiDurableBilling)
+	if !ok || len(s.workbenchDeepSeekInput) == 0 {
+		return data, nil
+	}
+	encoded, err := common.Marshal(s.workbenchDeepSeekInput)
+	if err != nil || gjson.GetBytes(data, "input").Raw != string(encoded) {
+		return nil, model.ErrZTAPISettlementConflict
+	}
+	return sjson.SetRawBytes(data, "input", s.workbenchDeepSeekInput)
 }
 
 // CheckZTAPIWorkbenchOutbound runs against the final, rewritten HTTP request
@@ -365,6 +404,15 @@ func CheckZTAPIWorkbenchOutbound(info *relaycommon.RelayInfo, req *http.Request)
 	if req.URL.String() != relaycommon.GetFullRequestURL(info.ChannelBaseUrl, path, info.ChannelType) {
 		return fmt.Errorf("workbench outbound route differs from selected channel: %w", model.ErrZTAPISettlementInvalid)
 	}
+	deepSeekReplay := len(s.workbenchDeepSeekInput) != 0
+	if deepSeekReplay && (!s.workbenchNativeDeepSeek || messages || chatMode || info.RelayFormat != types.RelayFormatOpenAIResponses ||
+		info.ChannelType != constant.ChannelTypeOpenAI || info.ChannelId != model.ZTAPIWorkbenchDeepSeekChannel ||
+		s.row.PublicModel != model.ZTAPIWorkbenchDeepSeekModel || info.ZTAPIPublicationSnapshot.PublicName != s.row.PublicModel ||
+		!slices.Equal(info.ZTAPIPublicationSnapshot.AllowedChannelIDs, []int{model.ZTAPIWorkbenchDeepSeekChannel}) ||
+		source != model.ZTAPIWorkbenchDeepSeekSource || upstream != source ||
+		req.URL.String() != model.ZTAPIWorkbenchDeepSeekOrigin+path || req.URL.Path != model.ZTAPIWorkbenchHubResponsesPath) {
+		return model.ErrZTAPISettlementConflict
+	}
 	limit := int64(s.row.WorkbenchOutboundMax)
 	if req.ContentLength > limit {
 		return model.ErrZTAPIWorkbenchBudget
@@ -433,9 +481,13 @@ func CheckZTAPIWorkbenchOutbound(info *relaycommon.RelayInfo, req *http.Request)
 		if openaicompat.ShouldResponsesUseChatCompletions(source) {
 			return model.ErrZTAPISettlementInvalid
 		}
-		output, err = ZTAPIWorkbenchWireOutput(data, upstream)
+		var input json.RawMessage
+		output, input, err = workbenchResponsesWire(data, upstream, deepSeekReplay)
 		if err != nil {
 			return err
+		}
+		if deepSeekReplay && !bytes.Equal(input, s.workbenchDeepSeekInput) {
+			return model.ErrZTAPISettlementConflict
 		}
 	}
 	if output > s.row.WorkbenchOutputMax {
