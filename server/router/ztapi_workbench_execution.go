@@ -64,7 +64,7 @@ func validJointWorkbenchPin(pin WorkbenchAcceptanceModel) bool {
 }
 
 func validJointPlatformModels(models []WorkbenchAcceptanceModel) bool {
-	if len(models) != 2 {
+	if len(models) != 2 && len(models) != 3 {
 		return false
 	}
 	seen := make(map[string]bool, len(models))
@@ -83,11 +83,16 @@ func validJointPlatformModels(models []WorkbenchAcceptanceModel) bool {
 				pin.Execution.SourceModel != "gpt-6.1-sol" || pin.Execution.UpstreamModel != "gpt-6.1-sol-hc" {
 				return false
 			}
+		case model.ZTAPIWorkbenchDeepSeekModel:
+			if !workbenchDeepSeekReleasePin(pin) || pin.Execution.UsesInlineImages() {
+				return false
+			}
 		default:
 			return false
 		}
 	}
-	return true
+	return seen[model.ZTAPIWorkbenchOpusBetaModel] && seen["zt-gpt-6.1-sol"] &&
+		(len(models) == 2 || seen[model.ZTAPIWorkbenchDeepSeekModel])
 }
 
 func workbenchDeepSeekReleasePin(pin WorkbenchAcceptanceModel) bool {

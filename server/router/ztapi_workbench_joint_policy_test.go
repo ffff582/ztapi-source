@@ -228,7 +228,7 @@ func TestWorkbenchJointAdmitsOnlyPinnedNativeSonnetMessages(t *testing.T) {
 	}
 }
 
-func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
+func TestWorkbenchJointPlatformWhitelist(t *testing.T) {
 	makePin := func(id, source, upstream, client, supplier, origin string, channel int) WorkbenchAcceptanceModel {
 		return WorkbenchAcceptanceModel{Model: id, ChannelID: channel, UpstreamOrigin: origin,
 			SnapshotID: 1, Version: 1, CredentialSHA256: common.HashZTAPIKey("synthetic credential"),
@@ -245,11 +245,15 @@ func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
 	gpt := makePin("zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", model.ZTAPIWorkbenchOpusBetaOrigin, 2)
 	gpt.Execution.ImageInputs, gpt.Execution.MaxInputTokensPerImage = model.ZTAPIWorkbenchInlineImageInputs, 4784
 	gpt.Execution.ImageReceiptSHA256 = common.HashZTAPIKey("synthetic image usage")
-	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, deepseek, gpt}))
+	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt, deepseek}))
+	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{deepseek, opus, gpt}))
 	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, sonnet, gpt}))
 	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt}))
 	require.True(t, validJointPlatformModels([]WorkbenchAcceptanceModel{gpt, opus}))
 	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{deepseek, gpt}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{deepseek, opus}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt, deepseek, sonnet}))
+	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt, gpt}))
 	require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{gpt, gpt}))
 	require.Equal(t, model.ZTAPIProviderDeepSeek, jointWorkbenchProvider(deepseek, model.ZTAPIWorkbenchPilotPolicy{}, time.Now()))
 	for _, alter := range []func(*WorkbenchAcceptanceModel){
@@ -264,7 +268,7 @@ func TestWorkbenchJointPlatformWhitelistRC35(t *testing.T) {
 		changed, execution := deepseek, *deepseek.Execution
 		changed.Execution = &execution
 		alter(&changed)
-		require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{changed, gpt}))
+		require.False(t, validJointPlatformModels([]WorkbenchAcceptanceModel{opus, gpt, changed}))
 		require.Empty(t, jointWorkbenchProvider(changed, model.ZTAPIWorkbenchPilotPolicy{}, time.Now()))
 	}
 	config := workbenchPilotConfig{JointExecution: true, WorkbenchAcceptanceConfig: WorkbenchAcceptanceConfig{
