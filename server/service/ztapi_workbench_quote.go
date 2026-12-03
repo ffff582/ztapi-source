@@ -29,6 +29,23 @@ type workbenchResponsesBody struct {
 	CacheKey     string          `json:"prompt_cache_key"`
 }
 
+// ZTAPIWorkbenchWireRejection only carries fixed diagnostic labels.
+// Never populate it with decoder messages, arbitrary keys, or input values.
+type ZTAPIWorkbenchWireRejection struct {
+	field string
+	code  string
+}
+
+func (e *ZTAPIWorkbenchWireRejection) Error() string { return model.ErrZTAPISettlementInvalid.Error() }
+func (e *ZTAPIWorkbenchWireRejection) Unwrap() error { return model.ErrZTAPISettlementInvalid }
+func (e *ZTAPIWorkbenchWireRejection) Details() (field, code string) {
+	return e.field, e.code
+}
+
+func rejectWorkbenchWire(field, code string) *ZTAPIWorkbenchWireRejection {
+	return &ZTAPIWorkbenchWireRejection{field: field, code: code}
+}
+
 func decodeWorkbenchWire(data []byte, dst any) bool {
 	return common.RejectDuplicateJsonObjectMembers(bytes.NewReader(data)) == nil && common.DecodeJsonStrict(bytes.NewReader(data), dst) == nil
 }
@@ -71,15 +88,18 @@ func ZTAPIWorkbenchWireOutput(data []byte, expectedModel string) (int, error) {
 
 func workbenchResponsesWire(data []byte, expectedModel string, deepSeek bool) (int, json.RawMessage, error) {
 	if len(data) > ZTAPIWorkbenchMaxWire {
-		return 0, nil, model.ErrZTAPISettlementInvalid
+		return 0, nil, rejectWorkbenchWire("wire", "too_large")
 	}
 	var hasReasoning bool
 	var replay *bool
 	if deepSeek {
 		replay = &hasReasoning
 	}
-	if _, ok := (*workbenchImageTotals)(nil).project(data, false, replay); !ok || hasReasoning && !utf8.Valid(data) {
-		return 0, nil, model.ErrZTAPISettlementInvalid
+	if _, err := (*workbenchImageTotals)(nil).project(data, false, replay); err != nil {
+		return 0, nil, err
+	}
+	if hasReasoning && !utf8.Valid(data) {
+		return 0, nil, rejectWorkbenchWire("wire", "invalid_json")
 	}
 	body, err := workbenchResponsesOutput(data, expectedModel, hasReasoning)
 	if err != nil || !hasReasoning {
@@ -90,11 +110,25 @@ func workbenchResponsesWire(data []byte, expectedModel string, deepSeek bool) (i
 
 func workbenchResponsesOutput(data []byte, expectedModel string, deepSeek bool) (workbenchResponsesBody, error) {
 	var body workbenchResponsesBody
-	if !decodeWorkbenchWire(data, &body) || body.Model != expectedModel ||
-		!body.Stream || body.Store == nil || *body.Store || body.Output < 1 || body.Output > 4096 || len(body.CacheKey) > 128 ||
-		!workbenchToolChoice(body.ToolChoice) || !workbenchToolDeclarations(body.Tools, true) ||
-		!workbenchToolHistory(body.Input, true, false, deepSeek) {
-		return workbenchResponsesBody{}, model.ErrZTAPISettlementInvalid
+	switch {
+	case !decodeWorkbenchWire(data, &body):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("wire", "invalid_json")
+	case body.Model != expectedModel:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("model", "model_mismatch")
+	case !body.Stream:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("stream", "invalid_value")
+	case body.Store == nil || *body.Store:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("store", "invalid_value")
+	case body.Output < 1 || body.Output > 4096:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("max_output_tokens", "out_of_range")
+	case len(body.CacheKey) > 128:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("prompt_cache_key", "too_large")
+	case !workbenchToolChoice(body.ToolChoice):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("tool_choice", "invalid_value")
+	case !workbenchToolDeclarations(body.Tools, true):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("tools", "invalid_declaration")
+	case !workbenchToolHistory(body.Input, true, false, deepSeek):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("input", "invalid_history")
 	}
 	return body, nil
 }

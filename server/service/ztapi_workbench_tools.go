@@ -76,6 +76,7 @@ func workbenchToolHistory(raw json.RawMessage, responses, messagesBridge, deepSe
 		Role       string          `json:"role"`
 		Content    json.RawMessage `json:"content"`
 		Summary    json.RawMessage `json:"summary"`
+		Encrypted  json.RawMessage `json:"encrypted_content"`
 		ID         string          `json:"id"`
 		Status     string          `json:"status"`
 		CallID     string          `json:"call_id"`
@@ -109,7 +110,7 @@ func workbenchToolHistory(raw json.RawMessage, responses, messagesBridge, deepSe
 		return true
 	}
 	for _, msg := range messages {
-		if msg.Summary != nil && (!responses || msg.Type != "reasoning") {
+		if (msg.Summary != nil || msg.Encrypted != nil) && (!responses || msg.Type != "reasoning") {
 			return false
 		}
 		if msg.Status != "" && msg.Status != "completed" || msg.ID != "" && !workbenchCallID.MatchString(msg.ID) {
@@ -178,14 +179,29 @@ func workbenchToolHistory(raw json.RawMessage, responses, messagesBridge, deepSe
 	return len(pending) == 0
 }
 
-func workbenchDeepSeekReasoningItem(item map[string]json.RawMessage) bool {
-	if !workbenchImageObjectFields(item, "type", "id", "status", "summary", "content") ||
-		item["id"] != nil && !workbenchCallID.MatchString(workbenchImageString(item["id"])) ||
-		item["status"] != nil && workbenchImageString(item["status"]) != "completed" {
-		return false
+func workbenchDeepSeekReasoningItem(item map[string]json.RawMessage) *ZTAPIWorkbenchWireRejection {
+	if !workbenchImageObjectFields(item, "type", "id", "status", "summary", "content", "encrypted_content") {
+		return rejectWorkbenchWire("input.reasoning", "unknown_field")
 	}
-	return workbenchDeepSeekReasoningParts(item["content"], "reasoning_text", true) &&
-		(item["summary"] == nil || workbenchDeepSeekReasoningParts(item["summary"], "summary_text", false))
+	if item["id"] != nil && !workbenchCallID.MatchString(workbenchImageString(item["id"])) {
+		return rejectWorkbenchWire("input.reasoning.id", "invalid_value")
+	}
+	if item["status"] != nil && workbenchImageString(item["status"]) != "completed" {
+		return rejectWorkbenchWire("input.reasoning.status", "invalid_value")
+	}
+	if raw := item["encrypted_content"]; raw != nil {
+		kind := common.GetJsonType(raw)
+		if kind != "string" && kind != "null" {
+			return rejectWorkbenchWire("input.reasoning.encrypted_content", "invalid_type")
+		}
+	}
+	if !workbenchDeepSeekReasoningParts(item["content"], "reasoning_text", true) {
+		return rejectWorkbenchWire("input.reasoning.content", "invalid_parts")
+	}
+	if item["summary"] != nil && !workbenchDeepSeekReasoningParts(item["summary"], "summary_text", false) {
+		return rejectWorkbenchWire("input.reasoning.summary", "invalid_parts")
+	}
+	return nil
 }
 
 func workbenchDeepSeekReasoningParts(raw json.RawMessage, kind string, requireText bool) bool {

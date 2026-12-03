@@ -210,9 +210,9 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	deepSeekReasoning := mode == "joint-deepseek-reasoning"
 	jointDeepSeek := deepSeekPilot || mode == "joint-deepseek-wallet" || deepSeek4xx || deepSeekReasoning
 	jointExecution := jointVision || jointKimi || jointDeepSeek
-	const deepSeekItems = `{"type":"reasoning", "id":"rs_first", "status":"completed", "summary":[], "content":[{"type":"reasoning_text","text":"  first <&>\nline  "},{"type":"reasoning_text","text":"second"}]},
+	const deepSeekItems = `{"type":"reasoning", "id":"rs_first", "status":"completed", "summary":[], "encrypted_content":"opaque-fixture", "content":[{"type":"reasoning_text","text":"  first <&>\nline  "},{"type":"reasoning_text","text":"second"}]},
 {"type":"function_call","id":"fc_a","call_id":"call_a","name":"stage_edit","arguments":"{}","status":"completed"},
-{"type":"reasoning","id":"rs_next","summary":[{"type":"summary_text","text":"separate summary"}],"content":[{"type":"reasoning_text","text":"\u4e2d after pending call"}]},
+{"type":"reasoning","id":"rs_next","summary":[{"type":"summary_text","text":"separate summary"}],"encrypted_content":null,"content":[{"type":"reasoning_text","text":"\u4e2d after pending call"}]},
 {"type":"function_call","id":"fc_b","call_id":"call_b","name":"run_test","arguments":"{}","status":"completed"}`
 	const deepSeekInput = `[{"role":"user","content":"synthetic native tool continuation"},` + deepSeekItems +
 		`,{"type":"function_call_output","call_id":"call_a","output":"first result"},{"type":"function_call_output","call_id":"call_b","output":"second result"}]`
@@ -1033,20 +1033,23 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				quote, err := service.ZTAPIWorkbenchQuote(&price, 2*len(wire)+512, 1024)
 				require.NoError(t, err)
 				require.Equal(t, quote, frozen.ReservedQuota)
-				for _, tc := range []struct{ name, old, replacement string }{
-					{"summary is not reasoning", `"type":"reasoning_text"`, `"type":"summary_text"`},
-					{"unknown item key", `"summary":[]`, `"summary":[],"encrypted_content":"fixture"`},
-					{"unexpected role beside valid reasoning", `"id":"rs_first", "status":"completed", "summary":[]`, `"id":"rs_first","role":"assistant"`},
-					{"unknown content key", `"type":"reasoning_text"`, `"type":"reasoning_text","source":"fixture"`},
-					{"duplicate item key", `"summary":[]`, `"summary":[],"summary":[]`},
-					{"wrong case key", `"summary":[]`, `"Summary":[]`},
-					{"summary only", `[{"type":"reasoning_text","text":"\u4e2d after pending call"}]`, `[]`},
-					{"non-string content", `"text":"second"`, `"text":null`},
-					{"null summary", `"summary":[]`, `"summary":null`},
-					{"null status", `"status":"completed"`, `"status":null`},
-					{"invalid item state", `"status":"completed"`, `"status":"in_progress"`},
-					{"unmatched result", `"call_id":"call_b","output"`, `"call_id":"call_foreign","output"`},
-					{"over wire cap", "first <&>", strings.Repeat("x", service.ZTAPIWorkbenchMaxWire)},
+				for _, tc := range []struct{ name, old, replacement, field, code string }{
+					{"summary is not reasoning", `"type":"reasoning_text"`, `"type":"summary_text"`, "input.reasoning.content", "invalid_parts"},
+					{"unknown item key", `"summary":[]`, `"summary":[],"unexpected-credential=SECRET_DO_NOT_ECHO":"fixture"`, "input.reasoning", "unknown_field"},
+					{"unexpected role beside valid reasoning", `"id":"rs_first", "status":"completed", "summary":[]`, `"id":"rs_first","role":"assistant"`, "input.reasoning", "unknown_field"},
+					{"unknown content key", `"type":"reasoning_text"`, `"type":"reasoning_text","source":"fixture"`, "input.reasoning.content", "invalid_parts"},
+					{"duplicate item key", `"summary":[]`, `"summary":[],"summary":[]`, "wire", "invalid_json"},
+					{"wrong case key", `"summary":[]`, `"Summary":[]`, "input.reasoning", "unknown_field"},
+					{"summary only", `[{"type":"reasoning_text","text":"\u4e2d after pending call"}]`, `[]`, "input.reasoning.content", "invalid_parts"},
+					{"non-string content", `"text":"second"`, `"text":null`, "input.reasoning.content", "invalid_parts"},
+					{"null summary", `"summary":[]`, `"summary":null`, "input.reasoning.summary", "invalid_parts"},
+					{"null status", `"status":"completed"`, `"status":null`, "input.reasoning.status", "invalid_value"},
+					{"invalid item state", `"status":"completed"`, `"status":"in_progress"`, "input.reasoning.status", "invalid_value"},
+					{"malformed id", `"id":"rs_first"`, `"id":"BAD ID / SECRET_DO_NOT_ECHO"`, "input.reasoning.id", "invalid_value"},
+					{"encrypted content object", `"encrypted_content":"opaque-fixture"`, `"encrypted_content":{"key":"SECRET_DO_NOT_ECHO"}`, "input.reasoning.encrypted_content", "invalid_type"},
+					{"encrypted content outside reasoning", `"type":"function_call","id":"fc_a"`, `"type":"function_call","id":"fc_a","encrypted_content":null`, "input", "unknown_field"},
+					{"unmatched result", `"call_id":"call_b","output"`, `"call_id":"call_foreign","output"`, "input", "invalid_history"},
+					{"over wire cap", "first <&>", strings.Repeat("x", service.ZTAPIWorkbenchMaxWire), "wire", "too_large"},
 				} {
 					t.Run(tc.name, func(t *testing.T) {
 						bad := strings.Replace(wire, tc.old, tc.replacement, 1)
@@ -1056,6 +1059,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 						require.NoError(t, err)
 						status, _, raw := post("/__workbench_budget/reserve", task, "", string(payload))
 						require.Equal(t, http.StatusBadRequest, status, raw)
+						require.JSONEq(t, fmt.Sprintf(`{"error":{"field":%q,"code":%q}}`, tc.field, tc.code), raw)
 						require.EqualValues(t, 1, hits.Load())
 					})
 				}
@@ -1063,6 +1067,11 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				status, _, _ := post("/__workbench_budget/responses", task, hold, changed)
 				require.Equal(t, http.StatusConflict, status)
 				require.EqualValues(t, 1, hits.Load(), "different same-length reasoning must not dispatch")
+				changed = strings.Replace(wire, "opaque-fixture", "tamper-fixture", 1)
+				require.Len(t, changed, len(wire))
+				status, _, _ = post("/__workbench_budget/responses", task, hold, changed)
+				require.Equal(t, http.StatusConflict, status)
+				require.EqualValues(t, 1, hits.Load(), "changed reasoning metadata must not dispatch")
 			}
 			status, headers, stream := post("/__workbench_budget/responses", task, hold, wire)
 			if deepSeek4xx && i == 1 {

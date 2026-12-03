@@ -130,13 +130,13 @@ func inspectWorkbenchImageWire(data []byte, expectedModel string, protocol types
 		return images, 0, invalid
 	}
 	messages := protocol == types.RelayFormatClaude
-	projected, ok := images.project(data, messages, nil)
+	projected, projectionErr := images.project(data, messages, nil)
 	maxNonImage := ZTAPIWorkbenchMaxWire
 	if messages {
 		maxNonImage = ztapiWorkbenchMessagesWireLimit
 	}
 	nonImage := len(data) - images.encodedBytes
-	if !ok || images.count == 0 || nonImage > maxNonImage {
+	if projectionErr != nil || images.count == 0 || nonImage > maxNonImage {
 		return images, 0, invalid
 	}
 	if messages {
@@ -187,7 +187,7 @@ func (total *workbenchImageTotals) add(mime, encoded string, part workbenchImage
 
 // Project recognized image blocks to empty text only for the existing
 // validators. No projected bytes are hashed, priced as wire, or dispatched.
-func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekReplay *bool) ([]byte, bool) {
+func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekReplay *bool) ([]byte, *ZTAPIWorkbenchWireRejection) {
 	inputKey, textType := "input", "input_text"
 	fields := []string{"model", "input", "instructions", "stream", "store", "max_output_tokens", "tools", "tool_choice", "parallel_tool_calls", "prompt_cache_key"}
 	toolFields := []string{"type", "name", "description", "parameters", "strict", "arguments", "function"}
@@ -199,38 +199,49 @@ func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekR
 		messageFields = []string{"role", "content"}
 	}
 	body := workbenchImageObject(data, fields...)
-	if body == nil || !workbenchImageObjectArray(body["tools"], toolFields...) ||
-		messages && !workbenchImageTextKeys(body["system"], true) {
-		return nil, false
+	if body == nil {
+		return nil, rejectWorkbenchWire("wire", "invalid_object")
+	}
+	if !workbenchImageObjectArray(body["tools"], toolFields...) {
+		return nil, rejectWorkbenchWire("tools", "unknown_field")
+	}
+	if messages && !workbenchImageTextKeys(body["system"], true) {
+		return nil, rejectWorkbenchWire("system", "invalid_parts")
 	}
 	if total == nil && !messages && common.GetJsonType(body[inputKey]) == "string" {
-		return data, true
+		return data, nil
 	}
 	var items []json.RawMessage
 	if common.Unmarshal(body[inputKey], &items) != nil || len(items) == 0 || !messages && len(items) > 128 {
-		return nil, false
+		return nil, rejectWorkbenchWire(inputKey, "invalid_items")
 	}
 	for i, raw := range items {
 		var item map[string]json.RawMessage
 		if common.Unmarshal(raw, &item) != nil {
-			return nil, false
+			return nil, rejectWorkbenchWire(inputKey, "invalid_item")
 		}
-		if deepSeekReplay != nil && workbenchImageString(item["type"]) == "reasoning" {
-			if !workbenchDeepSeekReasoningItem(item) {
-				return nil, false
+		if !messages && workbenchImageString(item["type"]) == "reasoning" {
+			if deepSeekReplay == nil {
+				return nil, rejectWorkbenchWire("input.reasoning", "not_allowed")
+			}
+			if err := workbenchDeepSeekReasoningItem(item); err != nil {
+				return nil, err
 			}
 			*deepSeekReplay = true
 			continue
 		}
-		if !workbenchImageObjectFields(item, messageFields...) || !messages && !workbenchImageTextKeys(item["output"], false) {
-			return nil, false
+		if !workbenchImageObjectFields(item, messageFields...) {
+			return nil, rejectWorkbenchWire(inputKey, "unknown_field")
+		}
+		if !messages && !workbenchImageTextKeys(item["output"], false) {
+			return nil, rejectWorkbenchWire("input.output", "invalid_parts")
 		}
 		if common.GetJsonType(item["content"]) != "array" {
 			continue
 		}
 		var parts []json.RawMessage
 		if common.Unmarshal(item["content"], &parts) != nil {
-			return nil, false
+			return nil, rejectWorkbenchWire(inputKey+".content", "invalid_parts")
 		}
 		found := false
 		for j, partRaw := range parts {
@@ -240,49 +251,52 @@ func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekR
 			}
 			part := workbenchImageObject(partRaw, fields...)
 			if part == nil {
-				return nil, false
+				return nil, rejectWorkbenchWire(inputKey+".content", "unknown_field")
 			}
 			kind := workbenchImageString(part["type"])
 			if messages && kind == "image" || !messages && kind == "input_image" {
 				if total == nil || workbenchImageString(item["role"]) != "user" || !total.addPart(part, messages, workbenchImagePart{item: i, part: j}) {
-					return nil, false
+					return nil, rejectWorkbenchWire(inputKey+".content", "image_not_allowed")
 				}
 				parts[j] = json.RawMessage(`{"type":"` + textType + `","text":""}`)
 				found = true
 			} else if messages && (part["source"] != nil || !workbenchImageTextKeys(part["content"], true) ||
 				!workbenchImageCacheKeys(part["cache_control"])) {
-				return nil, false
+				return nil, rejectWorkbenchWire(inputKey+".content", "invalid_parts")
 			}
 		}
 		if found {
 			var err error
 			item["content"], err = common.Marshal(parts)
 			if err != nil {
-				return nil, false
+				return nil, rejectWorkbenchWire(inputKey+".content", "invalid_parts")
 			}
 			items[i], err = common.Marshal(item)
 			if err != nil {
-				return nil, false
+				return nil, rejectWorkbenchWire(inputKey, "invalid_item")
 			}
 		}
 	}
 	if total == nil {
-		return data, true
+		return data, nil
 	}
 	input, err := common.Marshal(items)
 	if err != nil {
-		return nil, false
+		return nil, rejectWorkbenchWire(inputKey, "invalid_items")
 	}
 	body[inputKey] = input
 	projected, err := common.Marshal(body)
-	return projected, err == nil
+	if err != nil {
+		return nil, rejectWorkbenchWire("wire", "invalid_object")
+	}
+	return projected, nil
 }
 
 func workbenchExactTextWireKeys(data []byte, messages bool) bool {
 	// The caller still checks duplicates, content and request controls. Exact
 	// names here prevent an alias from hiding media behind harmless text.
-	_, ok := (*workbenchImageTotals)(nil).project(data, messages, nil)
-	return ok
+	_, err := (*workbenchImageTotals)(nil).project(data, messages, nil)
+	return err == nil
 }
 
 func (total *workbenchImageTotals) addPart(part map[string]json.RawMessage, messages bool, position workbenchImagePart) bool {

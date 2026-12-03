@@ -50,6 +50,27 @@ func ReserveZTAPIWorkbenchMessages(limit int64) gin.HandlerFunc {
 	return reserveZTAPIWorkbench(limit, true)
 }
 
+func rejectWorkbenchReserve(c *gin.Context, messages bool, field, code string) {
+	if messages {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"field": field, "code": code}})
+}
+
+func writeWorkbenchReserveError(c *gin.Context, messages bool, err error, field, code string) {
+	if !messages && errors.Is(err, model.ErrZTAPISettlementInvalid) {
+		var rejected *service.ZTAPIWorkbenchWireRejection
+		if errors.As(err, &rejected) {
+			field, code = rejected.Details()
+		}
+		rejectWorkbenchReserve(c, false, field, code)
+		return
+	}
+	writeWorkbenchReplayError(c, err)
+}
+
 func reserveZTAPIWorkbench(limit int64, messages bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		key := workbenchNativeKey(c)
@@ -68,10 +89,20 @@ func reserveZTAPIWorkbench(limit int64, messages bool) gin.HandlerFunc {
 		}
 		raw, ok := readWorkbenchStreamReplay(c, &req, bodyLimit)
 		if !ok {
+			if !messages && c.Writer.Status() == http.StatusBadRequest && !c.Writer.Written() {
+				rejectWorkbenchReserve(c, false, "reserve", "invalid_json")
+			}
 			return
 		}
-		if !workbenchReplayUUID.MatchString(req.Task) || !workbenchReplayUUID.MatchString(req.Request) || len(req.Legs) < 1 || len(req.Legs) > 2 {
-			c.Status(http.StatusBadRequest)
+		switch {
+		case !workbenchReplayUUID.MatchString(req.Task):
+			rejectWorkbenchReserve(c, messages, "task", "invalid_identifier")
+			return
+		case !workbenchReplayUUID.MatchString(req.Request):
+			rejectWorkbenchReserve(c, messages, "request", "invalid_identifier")
+			return
+		case len(req.Legs) < 1 || len(req.Legs) > 2:
+			rejectWorkbenchReserve(c, messages, "legs", "invalid_count")
 			return
 		}
 		if req.Model != key.ModelLimits {
@@ -132,25 +163,25 @@ func reserveZTAPIWorkbench(limit int64, messages bool) gin.HandlerFunc {
 					}
 				}
 				if err != nil {
-					writeWorkbenchReplayError(c, err)
+					writeWorkbenchReserveError(c, messages, err, "wire", "invalid_request")
 					return
 				}
 				if !imageLeg {
 					bytes, hash = len(leg.Wire), common.HashZTAPIKey(leg.Wire)
 				}
 			} else if messages || leg.Wire != "" || leg.Stage != "continuation" {
-				c.Status(http.StatusBadRequest)
+				rejectWorkbenchReserve(c, messages, "legs", "invalid_shape")
 				return
 			}
 			if native.ImageInputTokens == 0 {
 				if bytes < 1 || bytes > service.ZTAPIWorkbenchMaxWire {
-					c.Status(http.StatusBadRequest)
+					rejectWorkbenchReserve(c, messages, "wire", "out_of_range")
 					return
 				}
 				outbound := min(service.ZTAPIWorkbenchMaxWire, 2*bytes+512)
 				quota, err = service.ZTAPIWorkbenchQuote(snapshot, outbound, output)
 				if err != nil {
-					writeWorkbenchReplayError(c, err)
+					writeWorkbenchReserveError(c, messages, err, "quote", "invalid_request")
 					return
 				}
 				native = model.ZTAPIWorkbenchNativeBounds{BodySHA256: hash, OutboundBytes: outbound, MaxOutput: output}
@@ -178,7 +209,7 @@ func reserveZTAPIWorkbench(limit int64, messages bool) gin.HandlerFunc {
 			} else if !messages && key.Status == common.TokenStatusExhausted {
 				c.Status(http.StatusPaymentRequired)
 			} else {
-				writeWorkbenchReplayError(c, err)
+				writeWorkbenchReserveError(c, messages, err, "legs", "invalid_reservation")
 			}
 			return
 		}
