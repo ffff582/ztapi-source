@@ -138,6 +138,8 @@ func TestEmbeddedClaudeUsageMatchesVerifiedXcloudReceiptShape(t *testing.T) {
 func TestZeroOutputAliasDoesNotGeneralizeToUntestedRoute(t *testing.T) {
 	for _, channel := range []*ChannelMeta{
 		{ChannelId: 5, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-sonnet-5"},
+		{ChannelId: 5, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-haiku-5-5"},
+		{ChannelId: 4, ChannelBaseUrl: "https://example.invalid", UpstreamModelName: "claude-haiku-5-5"},
 		{ChannelId: 4, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-unverified"},
 	} {
 		info := quotedUsageInfo()
@@ -145,6 +147,35 @@ func TestZeroOutputAliasDoesNotGeneralizeToUntestedRoute(t *testing.T) {
 		raw := []byte(`{"usage":{"billing_usage":{"source":"claude_messages","semantic":"anthropic","claude_usage":{"input_tokens":16,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"output_tokens":4}},"input_tokens":16,"output_tokens":0,"completion_tokens":4,"total_tokens":20}}`)
 		require.Nil(t, ObserveZTAPIOpenAIUsage(nil, info, raw))
 		require.NotEmpty(t, info.ZTAPIMetering.UsageIntegrityReasons)
+	}
+}
+
+func TestHaiku55XcloudStreamingZeroOutputAliasRequiresMatchingReceipt(t *testing.T) {
+	const input = `"input_tokens":13,"prompt_tokens":13,"output_tokens":0,`
+	const receipt = `,"billing_usage":{"source":"claude_messages","semantic":"anthropic","claude_usage":{"input_tokens":13,"output_tokens":4,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}`
+	for _, tc := range []struct {
+		name, counts, receipt, reason string
+	}{
+		{"matching", `"completion_tokens":4,"total_tokens":17`, receipt, ""},
+		{"missing_receipt", `"completion_tokens":4,"total_tokens":17`, "", "usage_alias_conflict"},
+		{"conflicting_output", `"completion_tokens":3,"total_tokens":17`, receipt, "usage_alias_conflict"},
+		{"conflicting_total", `"completion_tokens":4,"total_tokens":16`, receipt, "usage_total_mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := quotedUsageInfo()
+			info.IsStream = true
+			info.ChannelMeta = &ChannelMeta{ChannelId: 4, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-haiku-5-5"}
+			usage := ObserveZTAPIOpenAIUsage(nil, info, []byte(`{"usage":{`+input+tc.counts+tc.receipt+`}}`))
+			result := ValidateZTAPIUsageDimensions(nil, info, usage)
+			require.Equal(t, tc.reason != "", result.Pending, "%+v", result)
+			if tc.reason == "" {
+				require.Equal(t, int64(13), usageDimension(t, result, "input_tokens").Quantity)
+				require.Equal(t, int64(4), usageDimension(t, result, "output_tokens").Quantity)
+			} else {
+				require.Nil(t, usage)
+				require.Contains(t, info.ZTAPIMetering.UsageIntegrityReasons, tc.reason)
+			}
+		})
 	}
 }
 
