@@ -43,7 +43,7 @@ func (xcloudSampleRoute) TableName() string { return "ztapi_xcloud_sample_routes
 
 type xcloudSampleRequest struct {
 	CredentialSHA256 string    `gorm:"type:char(64);not null;index:idx_xc_wire,priority:1"`
-	WireID           string    `gorm:"type:varchar(128);not null;index:idx_xc_wire,priority:2"`
+	WireID           string    `gorm:"type:varchar(128);not null;index:idx_xc_wire,priority:2;index:idx_xc_wire_id"`
 	SettlementID     uint      `gorm:"primaryKey;autoIncrement:false"`
 	SourceModel      string    `gorm:"type:varchar(64);not null;index:idx_xc_sample_pending,priority:1"`
 	ChannelID        int       `gorm:"not null;index:idx_xc_sample_pending,priority:2"`
@@ -75,7 +75,7 @@ type xcloudSampleBill struct {
 
 func (xcloudSampleBill) TableName() string { return "ztapi_xcloud_sample_bills" }
 func MigrateZTAPIXcloudSampleMargin(db *gorm.DB) error {
-	return db.AutoMigrate(&xcloudSampleRoute{}, &xcloudSampleRequest{}, &xcloudSampleBill{})
+	return db.AutoMigrate(&xcloudSampleRoute{}, &xcloudSampleRequest{}, &xcloudSampleBill{}, &xcloudSampleWireClaim{}, &xcloudSampleNoChargeReview{})
 }
 
 func xcloudSampleFloor(q, c int64) bool {
@@ -128,19 +128,23 @@ func XcloudSampleRouteMatches(name string, channelID int) bool {
 	return channelID != 0 && sampleRouteChannel(sampleSourceForPublicModel(name)) == channelID
 }
 
+func sampleSnapshotMatches(snapshot, source string, channel int) bool {
+	var snap struct {
+		SourceModel       string
+		AllowedChannelIDs []int
+	}
+	return common.UnmarshalJsonStr(snapshot, &snap) == nil && snap.SourceModel == source && len(snap.AllowedChannelIDs) == 1 && snap.AllowedChannelIDs[0] == channel
+}
+
 func trackSampleDispatch(tx *gorm.DB, row *ZTAPIRequestSettlement, ch, prior int, credential string) error {
 	if ch != 4 && ch != 7 {
 		return nil
 	}
 	src := sampleSourceForPublicModel(row.PublicModel)
-	var snap struct {
-		SourceModel       string
-		AllowedChannelIDs []int
-	}
 	if sampleRouteChannel(src) != ch {
 		return nil
 	}
-	if common.UnmarshalJsonStr(row.PriceSnapshotJSON, &snap) != nil || snap.SourceModel != src || len(snap.AllowedChannelIDs) != 1 || snap.AllowedChannelIDs[0] != ch || prior != 0 {
+	if !sampleSnapshotMatches(row.PriceSnapshotJSON, src, ch) || prior != 0 {
 		return ErrXcloudSampleRouteUnavailable
 	}
 	if err := XcloudSampleRouteReady(tx, src, ch); err != nil {
@@ -159,18 +163,32 @@ func RecordXcloudSampleWireID(db *gorm.DB, settlement uint, ch int, cred, id str
 	if db == nil || settlement == 0 || !ztapiSupplierSHA256Pattern.MatchString(cred) || !ztapiSupplierCodePattern.MatchString(id) {
 		return errXcloudSampleEvidence
 	}
-	q := db.Model(&xcloudSampleRequest{}).Where("settlement_id = ? AND channel_id = ? AND credential_sha256 = ? AND wire_id = ?", settlement, ch, cred, "").Update("wire_id", id)
-	if q.Error != nil || q.RowsAffected == 1 {
-		return q.Error
-	}
 	var existing xcloudSampleRequest
 	if e := db.Take(&existing, settlement).Error; e != nil {
 		return e
 	}
-	if existing.ChannelID != ch || existing.CredentialSHA256 != cred || existing.WireID != id {
+	if ch == 0 || existing.ChannelID != ch || sampleRouteChannel(existing.SourceModel) != ch || existing.CredentialSHA256 != cred {
 		return errXcloudSampleEvidence
 	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		if _, err := lockSampleRoute(tx, existing.SourceModel, ch); err != nil {
+			return err
+		}
+		var sample xcloudSampleRequest
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&sample, settlement).Error; err != nil {
+			return err
+		}
+		if sample.ChannelID != ch || sample.SourceModel != existing.SourceModel || sample.CredentialSHA256 != cred {
+			return errXcloudSampleEvidence
+		}
+		if err := claimXcloudSampleWire(tx, sample, id); err != nil {
+			return err
+		}
+		if sample.WireID == id {
+			return nil
+		}
+		return tx.Model(&sample).Update("wire_id", id).Error
+	})
 }
 
 func findXcloudSample(db *gorm.DB, src string, ch int, cred, id string) (*xcloudSampleRequest, error) {

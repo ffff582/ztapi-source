@@ -318,7 +318,7 @@ jobs:
       - name: Verify sample-priced Xcloud routes and receipt collector
         working-directory: server
         run: |
-          go test ./model ./service -run '^Test(XcloudSample|SampleReferral)' -count=1 -timeout=4m
+          go test ./model ./service ./controller -run '^Test(XcloudSample|SampleReferral)' -count=1 -timeout=4m
           go test ./cmd/ztapi-xcloud-margin-watch -count=1 -timeout=2m
 
       - name: Stop isolated cached MySQL

@@ -244,6 +244,7 @@ func SetApiRouter(router *gin.Engine) {
 			adminBalanceRoute.GET("/request-settlements", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetAdminZTAPIRequestSettlements)
 			adminBalanceRoute.GET("/request-settlements/:id", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetAdminZTAPIRequestSettlement)
 			adminBalanceRoute.POST("/request-settlements/:id/confirm-no-charge", middleware.AdminPermissionAuth(common.PermissionFinanceWrite), controller.ResolveZTAPIPendingNoCharge)
+			adminBalanceRoute.POST("/request-settlements/:id/reconcile-xcloud-no-charge", middleware.AdminPermissionAuth(common.PermissionFinanceWrite), controller.ReconcileZTAPIXcloudSampleNoCharge)
 			adminBalanceRoute.GET("/attempt-billing/reviews", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetZTAPIAttemptBillingReviews)
 			adminBalanceRoute.GET("/attempt-billing/proofs", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetZTAPIAttemptBillingProofs)
 			adminBalanceRoute.POST("/attempt-billing/proofs", middleware.AdminPermissionAuth(common.PermissionFinanceWrite), controller.SubmitZTAPIAttemptBilling)
