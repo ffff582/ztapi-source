@@ -14,10 +14,11 @@ import (
 )
 
 type pollOps struct {
-	anyRegistered func(credential string, ids []string) (bool, error)
-	match         func(string, int, string, string) (bool, error)
-	record        func(debit) error
-	observe       func(string, int, string, time.Time) error
+	anyRegistered    func(credential string, ids []string) (bool, error)
+	match            func(string, int, string, string) (bool, error)
+	reviewedNoCharge func(string, int, string, string) (bool, error)
+	record           func(debit) error
+	observe          func(string, int, string, time.Time) error
 }
 
 type wireRow struct {
@@ -26,6 +27,8 @@ type wireRow struct {
 }
 
 var errQuarantineStorage = errors.New("cannot persist route quarantine; stop and review the state volume")
+
+const supplierLogTypeError = 5
 
 // Check every visible gateway ID against the model registry before filtering by
 // model name. A changed label must not hide a revision of a registered request.
@@ -156,10 +159,20 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 		}
 		row := matches[0].row
 		group, _ := field[string](row, "group")
-		kind, _ := field[int](row, "type")
-		q, _ := field[int64](row, "quota")
+		kind, kindOK := field[int](row, "type")
+		q, quotaOK := field[int64](row, "quota")
 		ts, _ := field[int64](row, "created_at")
-		if len(matches) != 1 || matches[0].ambiguous || claimed != owner || group != b.Group || kind != 2 || q <= 0 || ts < b.From || ts >= b.Until {
+		if len(matches) != 1 || matches[0].ambiguous || claimed != owner || group != b.Group || !kindOK || !quotaOK || ts < b.From || ts >= b.Until {
+			badRoute[owner] = true
+			continue
+		}
+		if kind == supplierLogTypeError && q == 0 && ops.reviewedNoCharge != nil {
+			reviewed, err := ops.reviewedNoCharge(owner, channel, b.KeySHA256, id)
+			if err == nil && reviewed {
+				continue // A reviewed error is not a supplier debit.
+			}
+		}
+		if kind != 2 || q <= 0 {
 			badRoute[owner] = true
 			continue
 		}
