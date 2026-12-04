@@ -218,8 +218,57 @@ func XcloudSampleIsReviewedNoCharge(db *gorm.DB, src string, ch int, cred, id st
 	if err != nil || w == nil {
 		return false, err
 	}
-	// Only reviewed reconciliation can mark a zero-bill sample as no_charge.
-	return w.Status == "no_charge" && w.BillCount == 0 && w.CashMicroU == 0 && w.NetQuota == 0 && w.BookedNetQuota == 0, nil
+	if w.BillCount != 0 || w.CashMicroU != 0 || w.NetQuota != 0 || w.BookedNetQuota != 0 {
+		return false, nil
+	}
+	if w.Status == "no_charge" {
+		return true, nil
+	}
+	if w.Status != "pending" {
+		return false, nil
+	}
+	// When Xcloud's authenticated statement explicitly records a zero-charge
+	// error row (type=5, quota=0) and ZTAPI already released the customer hold
+	// with zero charge (e.g., upstream HTTP 400/429/5xx), transition to no_charge
+	// atomically; any late positive bill still trips below_floor via RecordXcloudSampleDebit.
+	resolved := false
+	err = db.Transaction(func(tx *gorm.DB) error {
+		r, lockErr := lockSampleRoute(tx, src, ch)
+		if lockErr != nil {
+			return lockErr
+		}
+		if r.CredentialSHA256 != cred {
+			return errXcloudSampleEvidence
+		}
+		var current xcloudSampleRequest
+		if lockErr = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Take(&current, w.SettlementID).Error; lockErr != nil {
+			return lockErr
+		}
+		if current.ChannelID != ch || current.SourceModel != src || current.CredentialSHA256 != cred || current.WireID != id ||
+			current.BillCount != 0 || current.CashMicroU != 0 || current.NetQuota != 0 || current.BookedNetQuota != 0 {
+			return nil
+		}
+		if current.Status == "no_charge" {
+			resolved = true
+			return nil
+		}
+		if current.Status != "pending" {
+			return nil
+		}
+		var s ZTAPIRequestSettlement
+		if lockErr = tx.Select("id", "public_model", "charged_quota", "refunded_quota", "dispatched", "status").Take(&s, current.SettlementID).Error; lockErr != nil {
+			return lockErr
+		}
+		if sampleSourceForPublicModel(s.PublicModel) != src || s.Status != ZTAPISettlementReleased || !s.Dispatched || s.ChargedQuota != 0 || s.RefundedQuota != 0 {
+			return nil
+		}
+		if lockErr = tx.Model(&current).Update("status", "no_charge").Error; lockErr != nil {
+			return lockErr
+		}
+		resolved = true
+		return nil
+	})
+	return resolved, err
 }
 
 // Re-evaluate only monitoring tables, never a customer's ledger or the shared channel.

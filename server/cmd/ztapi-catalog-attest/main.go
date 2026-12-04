@@ -24,13 +24,14 @@ import (
 )
 
 type attestConfig struct {
-	mode          string
-	dsn           string
-	mysqlAddr     string
-	attestPath    string
-	sourceCommit  string
-	excludeRaw    string
-	ttlSeconds    int64
+	mode           string
+	dsn            string
+	mysqlAddr      string
+	attestPath     string
+	sourceCommit   string
+	excludeRaw     string
+	extraItemsPath string
+	ttlSeconds     int64
 }
 
 func parseExcludeIDs(raw string) ([]int, error) {
@@ -164,6 +165,28 @@ func runAttest(cfg attestConfig) (map[string]any, error) {
 	if err := common.Unmarshal(rawProof, &proof); err != nil {
 		return nil, fmt.Errorf("decode attestation: %w", err)
 	}
+	if strings.TrimSpace(cfg.extraItemsPath) != "" {
+		rawExtra, extraErr := os.ReadFile(cfg.extraItemsPath)
+		if extraErr != nil {
+			return nil, fmt.Errorf("read extra items: %w", extraErr)
+		}
+		var extraItems []model.ZTAPIReferralPriceGateItem
+		if extraErr = common.Unmarshal(rawExtra, &extraItems); extraErr != nil {
+			return nil, fmt.Errorf("decode extra items: %w", extraErr)
+		}
+		byKey := make(map[string]int, len(proof.PriceGate.Items))
+		for idx, it := range proof.PriceGate.Items {
+			byKey[it.Key] = idx
+		}
+		for _, it := range extraItems {
+			if idx, exists := byKey[it.Key]; exists {
+				proof.PriceGate.Items[idx] = it
+			} else {
+				byKey[it.Key] = len(proof.PriceGate.Items)
+				proof.PriceGate.Items = append(proof.PriceGate.Items, it)
+			}
+		}
+	}
 	parsedDSN, err := driver.ParseDSN(cfg.dsn)
 	if err != nil || parsedDSN.Net != "tcp" {
 		return nil, errors.New("invalid MySQL TCP DSN")
@@ -274,6 +297,7 @@ func main() {
 	flag.StringVar(&cfg.attestPath, "attestation", os.Getenv("ZTAPI_REFERRAL_COST_ATTESTATION_FILE"), "Path to attestation.json")
 	flag.StringVar(&cfg.sourceCommit, "source-commit", os.Getenv("ZTAPI_SOURCE_COMMIT"), "Target public source commit SHA")
 	flag.StringVar(&cfg.excludeRaw, "exclude-config-ids", "", "Comma-separated ztapi_model_configs IDs to exclude during transition simulation")
+	flag.StringVar(&cfg.extraItemsPath, "extra-items", "", "Optional JSON file of ZTAPIReferralPriceGateItem entries to merge")
 	flag.Int64Var(&cfg.ttlSeconds, "transition-ttl", 3600, "Transition window TTL in seconds")
 	flag.Parse()
 

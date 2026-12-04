@@ -202,7 +202,7 @@ func estimateFrozenXcloudUsage(s Settlement, channelID int, baseURL string, dime
 		}
 	case "xcloud_glm53_20261030":
 		if snapshot.SourceModel == "glm-5.3" && channelID == 8 && snapshot.PriceSourceID == 1844 &&
-			snapshot.PriceSourceVersion == 5 && slices.Equal(snapshot.AllowedChannelIDs, []int{8}) {
+			snapshot.PriceSourceVersion == 5 && (slices.Equal(snapshot.AllowedChannelIDs, []int{8}) || slices.Equal(snapshot.AllowedChannelIDs, []int{2, 8})) {
 			return estimateXcloudQuote(xcloudQuote(snapshot.SourceModel, "国产分组", "固定", "4.8", "16.8", "1.2", "0", "0", "0"), dimensions)
 		}
 	}

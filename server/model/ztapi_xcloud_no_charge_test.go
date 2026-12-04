@@ -289,3 +289,36 @@ func TestXcloudSampleReviewedNoChargeLegacy10260(t *testing.T) {
 		})
 	}
 }
+
+func TestXcloudSampleReleasedZeroChargeSupplierErrorAutoResolvesAndTripsLateDebit(t *testing.T) {
+	db, input, _ := setupXcloudNoCharge(t)
+	row, err := BeginZTAPIRequestSettlement(input)
+	require.NoError(t, err)
+	_, err = BeginZTAPIRequestAttempt(input.OperationID, noChargeSampleChannel, sampleTestCredential, "/v1/messages")
+	require.NoError(t, err)
+	require.NoError(t, RecordXcloudSampleWireID(db, row.ID, noChargeSampleChannel, sampleTestCredential, "wire-400-released"))
+	require.NoError(t, RecordZTAPIRequestAttemptResponse(input.OperationID, 1, noChargeSampleChannel, 400, ""))
+
+	// While still reserved/pending, an unreviewed supplier error must NOT auto-close.
+	ok, err := XcloudSampleIsReviewedNoCharge(db, noChargeSampleSource, noChargeSampleChannel, sampleTestCredential, "wire-400-released")
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// Once ZTAPI releases the customer hold with zero charge, Xcloud's zero-charge error receipt closes it cleanly.
+	_, err = ReleaseZTAPIDispatchedRejectedSettlement(input.OperationID)
+	require.NoError(t, err)
+	ok, err = XcloudSampleIsReviewedNoCharge(db, noChargeSampleSource, noChargeSampleChannel, sampleTestCredential, "wire-400-released")
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, "no_charge", readXcloudNoChargeWatch(t, db, row.ID).Status)
+	require.NoError(t, XcloudSampleRouteReady(db, noChargeSampleSource, noChargeSampleChannel))
+
+	// Any late positive supplier debit still trips below_floor and pauses the route.
+	require.NoError(t, RecordXcloudSampleDebit(db, XcloudSampleDebit{
+		BillID: "late-debit-on-400", CredentialSHA256: sampleTestCredential,
+		SourceModel: noChargeSampleSource, Group: "claude-max",
+		UpstreamRequestID: "wire-400-released", CashMicroU: 1, EvidenceSHA256: strings.Repeat("d", 64),
+	}))
+	require.Equal(t, "below_floor", readXcloudNoChargeWatch(t, db, row.ID).Status)
+	require.ErrorIs(t, XcloudSampleRouteReady(db, noChargeSampleSource, noChargeSampleChannel), ErrXcloudSampleRouteUnavailable)
+}
