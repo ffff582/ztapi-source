@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
@@ -25,4 +26,15 @@ func TestReviewedBasisFilesBoundToCredentialAndFundingEvidence(t *testing.T) {
 	var output bytes.Buffer
 	require.NotZero(t, command(nil, &output))
 	require.NotContains(t, output.String(), testKey)
+
+	normal := watchDelay(testKey, nil)
+	rateLimited := watchDelay(testKey, errorsString("supplier read returned HTTP 429; watermark unchanged"))
+	require.GreaterOrEqual(t, normal, 55*time.Second)
+	require.LessOrEqual(t, normal, 65*time.Second)
+	require.GreaterOrEqual(t, rateLimited, 20*time.Second)
+	require.LessOrEqual(t, rateLimited, 30*time.Second)
 }
+
+type errorsString string
+
+func (e errorsString) Error() string { return string(e) }

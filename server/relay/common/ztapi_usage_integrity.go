@@ -44,11 +44,18 @@ func ObserveZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte) *dto.U
 // counters. Nonzero writes need a separate, verified pricing interpretation.
 func ztapiYunxinZeroCacheWriteDetails(info *RelayInfo, prefix string, fields map[string]json.RawMessage, raw json.RawMessage) bool {
 	snapshot := info.ZTAPIPublicationSnapshot
-	if snapshot == nil || snapshot.PublicName != "zt-gpt-6.1-sol" || snapshot.SourceModel != "gpt-6.1-sol" ||
-		info.ChannelMeta == nil || info.ChannelId != 2 || info.UpstreamModelName != "gpt-6.1-sol-hc" ||
-		strings.TrimRight(info.ChannelBaseUrl, "/") != "https://ai.yunxinapi.com/hub" ||
+	if snapshot == nil || info.ChannelMeta == nil ||
 		info.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses ||
 		prefix != "input_tokens_details." || strings.TrimSpace(string(fields["cache_write_tokens"])) != "0" {
+		return false
+	}
+	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
+	yunxinVerified := snapshot.PublicName == "zt-gpt-6.1-sol" && snapshot.SourceModel == "gpt-6.1-sol" &&
+		info.ChannelId == 2 && info.UpstreamModelName == "gpt-6.1-sol-hc" && baseURL == "https://ai.yunxinapi.com/hub"
+	xcloudVerified := info.ChannelId == 7 && baseURL == "https://www.xcloudtoken.com" &&
+		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel &&
+		(snapshot.SourceModel == "gpt-6.1-terra" || snapshot.SourceModel == "gpt-6.2-astra" || snapshot.SourceModel == "gpt-6.2-sol")
+	if !yunxinVerified && !xcloudVerified {
 		return false
 	}
 	var details map[string]json.RawMessage
@@ -162,9 +169,10 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 	hasTopInput := false
 	zeroOutputAlias := false
 	verifiedZeroAlias := channel.ChannelId == 4 && map[string]bool{
-		"claude-fable-5": true, "claude-haiku-4-5-20251001": true,
+		"claude-fable-5": true, "claude-fable-5-2": true,
+		"claude-haiku-4-5-20251001": true, "claude-haiku-5-5": true,
 		"claude-opus-4-6": true, "claude-opus-4-7": true, "claude-opus-4-8": true,
-		"claude-sonnet-4-6": true, "claude-sonnet-5": true,
+		"claude-sonnet-4-6": true, "claude-sonnet-5": true, "claude-sonnet-5-5": true,
 	}[channel.UpstreamModelName]
 	checkTier := func(name string, value int64) bool {
 		if old, exists := cacheCreation[name]; exists && old != value {

@@ -312,10 +312,29 @@ func validateZTAPIAttemptLineageTx(tx *gorm.DB, row *ZTAPIRequestSettlement, inp
 		return ErrZTAPIAttemptBillingConflict
 	}
 	var attempt ZTAPIRequestAttempt
-	if err := tx.Where("settlement_id = ? AND attempt = ?", row.ID, input.Attempt).Take(&attempt).Error; err != nil {
+	if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("settlement_id = ? AND attempt = ?", row.ID, input.Attempt).Take(&attempt).Error; err != nil {
 		return err
 	}
-	if attempt.ChannelID != input.ChannelID || attempt.CredentialVersion != input.CredentialVersion || attempt.UpstreamRequestID == "" || attempt.UpstreamRequestID != input.UpstreamRequestID {
+	if attempt.ChannelID != input.ChannelID || attempt.CredentialVersion != input.CredentialVersion {
+		return ErrZTAPIAttemptBillingConflict
+	}
+	if attempt.UpstreamRequestID == "" && input.UpstreamRequestID != "" && XcloudSampleRouteMatches(row.PublicModel, attempt.ChannelID) {
+		var sample xcloudSampleRequest
+		var claim xcloudSampleWireClaim
+		expectedKey := ztapiSupplierRefundHash(strings.ToLower(input.UpstreamRequestID))
+		if tx.Where("settlement_id = ?", row.ID).Take(&sample).Error == nil &&
+			tx.Where("settlement_id = ?", row.ID).Take(&claim).Error == nil &&
+			sample.ChannelID == attempt.ChannelID &&
+			sample.CredentialSHA256 == attempt.CredentialVersion &&
+			sample.WireID == input.UpstreamRequestID &&
+			claim.WireKey == expectedKey {
+			if err := tx.Model(&ZTAPIRequestAttempt{}).Where("id = ? AND upstream_request_id = ''", attempt.ID).Update("upstream_request_id", sample.WireID).Error; err != nil {
+				return err
+			}
+			attempt.UpstreamRequestID = sample.WireID
+		}
+	}
+	if attempt.UpstreamRequestID == "" || attempt.UpstreamRequestID != input.UpstreamRequestID {
 		return ErrZTAPIAttemptBillingConflict
 	}
 	if input.UpstreamTaskID != "" {
@@ -475,7 +494,7 @@ func ApproveZTAPIAttemptBilling(proofID uint, operatorID int, reference string, 
 		if ownerErr != nil {
 			return pend("original_owner_missing")
 		}
-		if user.DeletedAt.Valid || token.DeletedAt.Valid {
+		if user.DeletedAt.Valid || (row.Status != ZTAPISettlementPending && token.DeletedAt.Valid) {
 			return pend("original_owner_deleted")
 		}
 		var existing ZTAPIAttemptBillingApproval
@@ -746,7 +765,7 @@ func ProcessZTAPIAttemptBilling(proofID uint, enqueue ZTAPIAttemptBillingLogEnqu
 		if ownerErr != nil {
 			return pend("original_owner_missing")
 		}
-		if user.DeletedAt.Valid || token.DeletedAt.Valid {
+		if user.DeletedAt.Valid || (approval.ApplyTarget != "pending_final" && token.DeletedAt.Valid) {
 			return pend("original_owner_deleted")
 		}
 		if input.Kind == "billed" {

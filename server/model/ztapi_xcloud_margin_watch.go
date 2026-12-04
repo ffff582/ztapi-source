@@ -213,6 +213,15 @@ func XcloudSampleMatch(db *gorm.DB, src string, ch int, cred, id string) (bool, 
 	return w != nil, e
 }
 
+func XcloudSampleIsReviewedNoCharge(db *gorm.DB, src string, ch int, cred, id string) (bool, error) {
+	w, err := findXcloudSample(db, src, ch, cred, id)
+	if err != nil || w == nil {
+		return false, err
+	}
+	// Only reviewed reconciliation can mark a zero-bill sample as no_charge.
+	return w.Status == "no_charge" && w.BillCount == 0 && w.CashMicroU == 0 && w.NetQuota == 0 && w.BookedNetQuota == 0, nil
+}
+
 // Re-evaluate only monitoring tables, never a customer's ledger or the shared channel.
 func evaluateSampleRequest(tx *gorm.DB, r *xcloudSampleRoute, w *xcloudSampleRequest) error {
 	var s ZTAPIRequestSettlement

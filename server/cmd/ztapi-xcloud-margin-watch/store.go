@@ -19,6 +19,9 @@ func monitorOps(ctx context.Context, db *gorm.DB) pollOps {
 		match: func(src string, ch int, cred, id string) (bool, error) {
 			return model.XcloudSampleMatch(tx, src, ch, cred, id)
 		},
+		reviewedNoCharge: func(src string, ch int, cred, id string) (bool, error) {
+			return model.XcloudSampleIsReviewedNoCharge(tx, src, ch, cred, id)
+		},
 		record: func(f debit) error {
 			return model.RecordXcloudSampleDebit(tx, model.XcloudSampleDebit{
 				BillID: f.bill, CredentialSHA256: f.credential, UpstreamRequestID: f.request, SourceModel: f.source, Group: f.group, CashMicroU: f.cash, EvidenceSHA256: f.evidence,

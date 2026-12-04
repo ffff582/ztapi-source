@@ -1,6 +1,7 @@
 package common
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -18,6 +19,8 @@ func TestYunxinResponsesZeroTTLDetailsDoNotBlockSettlement(t *testing.T) {
 		want                     bool
 	}{
 		{"captured_receipt", "0", zero, 2, types.RelayFormatOpenAIResponses, "gpt-6.1-sol-hc", "https://ai.yunxinapi.com/hub", true},
+		{"xcloud_gpt62_sol_receipt", "0", zero, 7, types.RelayFormatOpenAIResponses, "gpt-6.2-sol", "https://www.xcloudtoken.com", true},
+		{"xcloud_wrong_channel", "0", zero, 4, types.RelayFormatOpenAIResponses, "gpt-6.2-sol", "https://www.xcloudtoken.com", false},
 		{"unverified_channel", "0", zero, 4, types.RelayFormatOpenAIResponses, "gpt-6.1-sol-hc", "https://ai.yunxinapi.com/hub", false},
 		{"wrong_host", "0", zero, 2, types.RelayFormatOpenAIResponses, "gpt-6.1-sol-hc", "https://other.example/hub", false},
 		{"different_publication", "0", zero, 2, types.RelayFormatOpenAIResponses, "gpt-6.1-sol-hc", "https://ai.yunxinapi.com/hub", false},
@@ -36,6 +39,10 @@ func TestYunxinResponsesZeroTTLDetailsDoNotBlockSettlement(t *testing.T) {
 			info := uniformCacheWriteInfo()
 			info.ZTAPIPublicationSnapshot.PublicName = "zt-gpt-6.1-sol"
 			info.ZTAPIPublicationSnapshot.SourceModel = "gpt-6.1-sol"
+			if strings.HasPrefix(tt.name, "xcloud_") {
+				info.ZTAPIPublicationSnapshot.PublicName = "zt-gpt-6.2-sol"
+				info.ZTAPIPublicationSnapshot.SourceModel = "gpt-6.2-sol"
+			}
 			if tt.name == "different_publication" {
 				info.ZTAPIPublicationSnapshot.PublicName = "zt-other-model"
 			}

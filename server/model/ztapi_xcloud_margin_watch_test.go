@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -146,4 +147,57 @@ func TestXcloudSampleDebtIsNotCollectedRevenue(t *testing.T) {
 	require.EqualValues(t, 1000, w.NetQuota)
 	require.Equal(t, "below_floor", w.Status)
 	assertZTAPISettlementBalances(t, db, *row, -400, 0)
+}
+
+func TestXcloudSampleClaimedWireIDAllowsPendingFinalAttemptBilling(t *testing.T) {
+	db, req := sampledFixture(t)
+	require.NoError(t, MigrateZTAPIAttemptBilling(db))
+	require.NoError(t, db.AutoMigrate(&ZTAPISettlementFinalizationIntent{}, &ZTAPISettlementLogOutbox{}, &ZTAPISettlementLogReceipt{}, &Channel{}))
+	require.NoError(t, db.Create(&Channel{Id: 7, Name: "xcloud-gpt"}).Error)
+	admin := User{Username: "sample-finance-op", Password: "password123456", Role: common.RoleFinanceUser, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&admin).Error)
+	require.NoError(t, pollSample(db, sampledTerra, 7, time.Now().UTC()))
+	row, err := BeginZTAPIRequestSettlement(req)
+	require.NoError(t, err)
+	_, err = BeginZTAPIRequestAttempt(req.OperationID, 7, sampleTestCredential, "/v1/chat/completions")
+	require.NoError(t, err)
+	// Xcloud X-Oneapi-Request-Id is stored via RecordXcloudSampleWireID while upstream_request_id stays empty.
+	require.NoError(t, RecordXcloudSampleWireID(db, row.ID, 7, sampleTestCredential, "up-one"))
+	require.NoError(t, RecordZTAPIRequestAttemptResponse(req.OperationID, 1, 7, 200, ""))
+	_, err = PendZTAPIRequestSettlement(req.OperationID, `{"usage_source":"local_estimate"}`, `["usage_alias_conflict"]`)
+	require.NoError(t, err)
+	require.NoError(t, RecordXcloudSampleDebit(db, sampledBill("haiku-style-bill", 2)))
+
+	sub := ZTAPIAttemptBillingSubmission{
+		Source:                 "xcloud_sample_statement",
+		ProofID:                "sample-proof-1",
+		RequestID:              row.RequestID,
+		UserID:                 row.UserID,
+		Attempt:                1,
+		ChannelID:              7,
+		CredentialVersion:      sampleTestCredential,
+		UpstreamRequestID:      "up-one",
+		UpstreamBillID:         "haiku-style-bill",
+		Kind:                   "billed",
+		UsageSemantic:          "openai",
+		Usage:                  []ZTAPIAttemptBillingQuantity{{Dimension: "input_tokens", Quantity: 10}},
+		EvidenceReference:      "bill:haiku-style-bill",
+		DistinctUsageReference: "settlement:raw-usage",
+	}
+	proof, err := SubmitZTAPIAttemptBilling(sub)
+	require.NoError(t, err)
+	pricer := func(parent ZTAPIRequestSettlement, s ZTAPIAttemptBillingSubmission) (ZTAPIAttemptBillingPriced, error) {
+		return ZTAPIAttemptBillingPriced{
+			Dimensions: []ZTAPISupplierRefundDimension{{Dimension: "input_tokens", Units: "10", UnitQuota: "1", ChargedQuota: 10}},
+			ConsumeLog: Log{Type: LogTypeConsume, UserId: parent.UserID, TokenId: parent.TokenID, RequestId: parent.RequestID, ModelName: parent.PublicModel, ChannelId: s.ChannelID, Quota: 10, PromptTokens: 10, CreatedAt: parent.CreatedAt.Unix()},
+		}, nil
+	}
+	require.NoError(t, db.Delete(&Token{}, req.TokenID).Error)
+	require.NoError(t, ApproveZTAPIAttemptBilling(proof.ID, admin.Id, "reviewed-sample-bill", pricer))
+	require.NoError(t, ProcessZTAPIAttemptBilling(proof.ID, nil))
+	require.NoError(t, pollSample(db, sampledTerra, 7, time.Now().UTC()))
+	require.NoError(t, XcloudSampleRouteReady(db, sampledTerra, 7))
+	var w xcloudSampleRequest
+	require.NoError(t, db.Take(&w, row.ID).Error)
+	require.Equal(t, "pass", w.Status)
 }

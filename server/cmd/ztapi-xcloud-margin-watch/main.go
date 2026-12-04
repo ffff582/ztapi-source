@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -135,11 +136,22 @@ func command(args []string, out io.Writer) int {
 		if !watch || errors.Is(e, errQuarantineStorage) {
 			return code
 		}
+		wait := watchDelay(os.Getenv("XCLOUD_MARGIN_TOKEN"), e)
 		select {
 		case <-root.Done():
 			return 0
-		case <-time.After(time.Minute):
+		case <-time.After(wait):
 		}
 	}
 }
+
+func watchDelay(token string, err error) time.Duration {
+	h := sha256.Sum256([]byte(token))
+	jitter := time.Duration(int(h[0])%11) * time.Second
+	if err != nil && strings.Contains(err.Error(), "HTTP 429") {
+		return 20*time.Second + jitter
+	}
+	return 55*time.Second + jitter
+}
+
 func main() { os.Exit(command(os.Args[1:], os.Stderr)) }
