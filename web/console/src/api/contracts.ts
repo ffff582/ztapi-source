@@ -48,7 +48,7 @@ export interface PageEnvelope<T> {
   items: T[];
 }
 
-export type ModelConnectivityStatus = 'green' | 'red' | 'gray';
+export type ModelConnectivityStatus = 'green' | 'standby' | 'yellow' | 'red' | 'gray';
 
 export interface PricingModel {
   connectivity_status?: ModelConnectivityStatus;
@@ -484,7 +484,7 @@ function parseImageSale(value: unknown): ImageSale | undefined {
 function parseModelConnectivity(value: Record<string, unknown>) {
   const status = value.connectivity_status === undefined ? 'gray' : value.connectivity_status;
   const updatedAt = value.connectivity_updated_at;
-  if (!['green', 'red', 'gray'].includes(status as string) ||
+  if (!['green', 'standby', 'yellow', 'red', 'gray'].includes(status as string) ||
     (updatedAt !== undefined && (typeof updatedAt !== 'number' || !Number.isSafeInteger(updatedAt) || updatedAt < 0))) {
     throw new DataContractError();
   }

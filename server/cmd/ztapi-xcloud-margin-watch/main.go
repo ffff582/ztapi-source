@@ -148,12 +148,12 @@ func command(args []string, out io.Writer) int {
 func watchDelay(token string, err error) time.Duration {
 	h := sha256.Sum256([]byte(token))
 	if err != nil && strings.Contains(err.Error(), "HTTP 429") {
-		// Back off past the 60s supplier sliding window and spread sibling groups
-		// across a wider phase window so synchronized 429 retries cannot livelock.
-		return 65*time.Second + time.Duration(int(h[1])%26)*time.Second
+		// Xcloud rate-limits /api/log/token per outbound IP across sibling groups.
+		// Back off well past the 60s window with wide jitter while staying inside the 10m route TTL.
+		return 120*time.Second + time.Duration(int(h[1])%31)*time.Second
 	}
-	jitter := time.Duration(int(h[0])%11) * time.Second
-	return 55*time.Second + jitter
+	jitter := time.Duration(int(h[0])%21) * time.Second
+	return 95*time.Second + jitter
 }
 
 func main() { os.Exit(command(os.Args[1:], os.Stderr)) }

@@ -116,3 +116,74 @@ export function sortVendorModelsByRecency<T extends CatalogOrderItem>(models: re
         (modalityRank[right.modality ?? 'text'] ?? 0) || byRecency(left, right),
   );
 }
+
+const canonicalVendorDisplayNames: Record<string, string> = {
+  openai: 'OpenAI',
+  claude: 'Claude',
+  gemini: 'Gemini',
+  deepseek: 'DeepSeek',
+  qwen: 'Qwen',
+  kimi: 'Kimi',
+  glm: 'GLM',
+  seedance: 'Seedance',
+};
+
+const vendorKeywordAliases: Record<string, readonly string[]> = {
+  openai: ['openai', 'gpt', 'chatgpt'],
+  claude: ['claude', 'anthropic'],
+  gemini: ['gemini', 'google', '谷歌'],
+  deepseek: ['deepseek', '深度求索'],
+  qwen: ['qwen', 'alibaba', '通义', '千问', '阿里'],
+  kimi: ['kimi', 'moonshot', '月之暗面'],
+  glm: ['glm', 'zhipu', 'chatglm', '智谱'],
+  seedance: ['seedance', 'bytedance', 'doubao', '即梦', '豆包', '字节'],
+};
+
+export function normalizeVendorGroupKey(family?: string, fallbackLabel?: string): string {
+  const raw = (family || fallbackLabel || 'other').trim().toLocaleLowerCase();
+  if (raw === 'anthropic' || raw === 'claude') return 'claude';
+  if (raw === 'google' || raw === 'gemini') return 'gemini';
+  if (raw === 'moonshot' || raw === 'kimi') return 'kimi';
+  if (raw === 'zhipu' || raw === 'glm') return 'glm';
+  if (raw === 'alibaba' || raw === 'qwen') return 'qwen';
+  if (raw === 'bytedance' || raw === 'seedance') return 'seedance';
+  return raw || 'other';
+}
+
+export function vendorSearchTerms(vendorKey: string, vendorLabel: string): string[] {
+  const aliases = vendorKeywordAliases[vendorKey] ?? [];
+  return [vendorKey, vendorLabel, ...aliases].filter(Boolean);
+}
+
+export interface VendorCatalogGroup<T extends CatalogOrderItem> {
+  key: string;
+  label: string;
+  models: T[];
+}
+
+export function groupCatalogByVendor<T extends CatalogOrderItem>(
+  items: readonly T[],
+  resolveVendor: (item: T) => { family?: string; label: string },
+): VendorCatalogGroup<T>[] {
+  const groups = new Map<string, VendorCatalogGroup<T>>();
+  for (const item of items) {
+    const { family, label } = resolveVendor(item);
+    const key = normalizeVendorGroupKey(family, label);
+    const existing = groups.get(key);
+    if (!existing) {
+      groups.set(key, { key, label, models: [item] });
+    } else {
+      if (canonicalVendorDisplayNames[key] === label) {
+        existing.label = label;
+      }
+      existing.models.push(item);
+    }
+  }
+  return [...groups.values()]
+    .map((group) => ({ ...group, models: sortVendorModelsByRecency(group.models) }))
+    .sort(
+      (left, right) =>
+        providerFamilyRank(left.key) - providerFamilyRank(right.key) ||
+        left.label.localeCompare(right.label),
+    );
+}

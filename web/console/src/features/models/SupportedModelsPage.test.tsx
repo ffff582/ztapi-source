@@ -170,6 +170,12 @@ describe('SupportedModelsPage', () => {
     expect(row).toHaveTextContent('报价快照，并非当前官网核验。');
     expect(within(row as HTMLElement).queryByText('官方价格')).not.toBeInTheDocument();
     expect(within(row as HTMLElement).queryByText(/节省 \d+%/)).not.toBeInTheDocument();
+    expect(screen.queryByText('zt-claude-sonnet-4.6')).not.toBeInTheDocument();
+    expect(within(row as HTMLElement).getByRole('link', { name: '测试 zt-gpt-5.4-mini' })).toHaveAttribute(
+      'href',
+      '/console/test?model=zt-gpt-5.4-mini',
+    );
+    fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
     const claudeRow = screen.getByText('zt-claude-sonnet-4.6').closest('tr');
     expect(claudeRow).not.toBeNull();
     expect(within(claudeRow as HTMLElement).getByText('缓存读取')).toBeVisible();
@@ -185,10 +191,6 @@ describe('SupportedModelsPage', () => {
       '缓存读取0.0000001 U / 1M tokens',
     ]);
     expect(screen.getByText('3 个可用模型')).toBeVisible();
-    expect(within(row as HTMLElement).getByRole('link', { name: '测试 zt-gpt-5.4-mini' })).toHaveAttribute(
-      'href',
-      '/console/test?model=zt-gpt-5.4-mini',
-    );
     expect(within(claudeRow as HTMLElement).queryByRole('link', { name: /测试/ })).not.toBeInTheDocument();
     const billingNote = screen.getByRole('note', { name: '用量与计费' });
     expect(billingNote).toHaveTextContent('计费以上游返回的实际用量为准');
@@ -318,24 +320,16 @@ describe('SupportedModelsPage', () => {
       .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
     expect(visibleModelIDs).toEqual([
       'zt-gpt-5.6-sol',
-      'zt-claude-sonnet-5',
-      'zt-gemini-3.5-flash',
-      'zt-deepseek-v4-pro',
-      'zt-qwen-3.8-max',
-      'zt-kimi-k2.7-code',
-      'zt-legacy-research',
       'zt-text-embedding-3-small',
     ]);
 
-    const categories = screen.getByRole('tablist', { name: '模型分类' });
+    const categories = screen.getByRole('tablist', { name: '厂商分类' });
     expect(within(categories).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      '全部', 'OpenAI', 'Claude', 'Gemini', '国产模型', '向量模型',
+      'OpenAI2', 'Claude1', 'Gemini1', 'DeepSeek1', 'Qwen1', 'Kimi1', 'Other1',
     ]);
 
-    fireEvent.click(within(categories).getByRole('tab', { name: '国产模型' }));
+    fireEvent.click(within(categories).getByRole('tab', { name: /DeepSeek/ }));
     expect(screen.getByText('zt-deepseek-v4-pro')).toBeVisible();
-    expect(screen.getByText('zt-qwen-3.8-max')).toBeVisible();
-    expect(screen.getByText('zt-kimi-k2.7-code')).toBeVisible();
     expect(screen.queryByText('zt-gpt-5.6-sol')).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('搜索模型'), {
@@ -355,7 +349,9 @@ describe('SupportedModelsPage', () => {
     expect(within(imageRow).getByText(/1024x1024/)).toBeVisible();
     expect(within(imageRow).getByText(/图片输出/)).toBeVisible();
     expect(within(imageRow).getByText('39 U / 1M tokens')).toBeVisible();
+    expect(screen.queryByText('zt-seedance-2')).not.toBeInTheDocument();
 
+    fireEvent.click(screen.getByRole('tab', { name: /Seedance/ }));
     const videoRow = screen.getByText('zt-seedance-2').closest('tr') as HTMLElement;
     expect(within(videoRow).getByText('异步视频任务')).toBeVisible();
     expect(within(videoRow).getByText('/v1/video/generations')).toBeVisible();
@@ -380,11 +376,11 @@ describe('SupportedModelsPage', () => {
     fireEvent.change(screen.getByLabelText('搜索模型'), {
       target: { value: '' },
     });
-    fireEvent.click(screen.getByRole('tab', { name: 'Gemini' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Gemini/ }));
     expect(screen.getByText('zt-gemini-2.5-pro')).toBeVisible();
     expect(screen.queryByText('zt-claude-sonnet-4.6')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '全部' }));
+    fireEvent.click(screen.getByRole('tab', { name: /OpenAI/ }));
     fireEvent.click(screen.getByRole('button', { name: '复制 zt-gpt-5.4-mini' }));
     await waitFor(() =>
       expect(writeText).toHaveBeenCalledWith('zt-gpt-5.4-mini'),
@@ -393,7 +389,7 @@ describe('SupportedModelsPage', () => {
       'zt-gpt-5.4-mini 已复制',
     );
 
-    fireEvent.click(screen.getByRole('tab', { name: 'Gemini' }));
+    fireEvent.click(screen.getByRole('tab', { name: /Gemini/ }));
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
@@ -413,10 +409,12 @@ describe('SupportedModelsPage', () => {
     expect(within(pro).queryByText('/v1/chat/completions')).not.toBeInTheDocument();
     const chat = screen.getByText('zt-gpt-5.4-mini').closest('tr') as HTMLElement;
     expect(within(chat).getByText('/v1/chat/completions')).toBeVisible();
-    expect(screen.getByText('/v1/messages')).toBeVisible();
-    expect(screen.getByText('/v1beta/models/{model}:generateContent')).toBeVisible();
     fireEvent.click(within(pro).getByRole('button', { name: '复制 zt-gpt-5.4-pro' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('zt-gpt-5.4-pro'));
+    fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
+    expect(screen.getByText('/v1/messages')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: /Gemini/ }));
+    expect(screen.getByText('/v1beta/models/{model}:generateContent')).toBeVisible();
     fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'Responses' } });
     expect(screen.getByText('friendly-research')).toBeVisible();
     expect(screen.getByText('zt-gpt-5.4-pro')).toBeVisible();
@@ -560,13 +558,20 @@ describe('model recency ordering', () => {
     render(<SupportedModelsPage />);
 
     await screen.findByText('zt-gpt-6-astra');
-    const visibleModelIDs = screen
+    const visibleOpenAI = screen
       .getAllByRole('row')
       .slice(1)
       .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
-    // Every vendor's newest model comes first; a larger number from an older
-    // vendor line never outranks a current one, so Kimi K3 leads GPT 5.6.
-    expect(visibleModelIDs).toEqual([
+    expect(visibleOpenAI).toEqual(['zt-gpt-6-astra', 'zt-gpt-5.6-sol']);
+
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'zt-' } });
+    const searchOrderIDs = screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
+    // Cross-vendor search preserves full catalog recency ordering: every vendor's
+    // newest model comes first; Kimi K3 leads GPT 5.6.
+    expect(searchOrderIDs).toEqual([
       'zt-gpt-6-astra',
       'zt-claude-opus-5',
       'zt-kimi-k3',
@@ -597,13 +602,12 @@ describe('model recency ordering', () => {
 
     render(<SupportedModelsPage />);
 
-    await screen.findByText('zt-brand-new-9.9');
+    await screen.findByText('zt-gpt-5.4');
+    fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'zt-' } });
     const visibleModelIDs = screen
       .getAllByRole('row')
       .slice(1)
       .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
-    // A vendor nobody curated still leads with its current model, and the
-    // older OpenAI generation stays behind the newer one.
     expect(visibleModelIDs).toEqual(['zt-gpt-5.4', 'zt-brand-new-9.9', 'zt-gpt-4.1']);
   });
 });

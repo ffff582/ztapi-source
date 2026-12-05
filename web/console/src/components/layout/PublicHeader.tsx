@@ -6,8 +6,9 @@ import { useLocale } from '../../i18n/locale';
 import { ThemeToggle } from '../../theme/ThemeToggle';
 import './public-header.css';
 
-const links: Array<{ label: string; to: string; external?: boolean; icon?: LucideIcon }> = [
+const links: Array<{ label: string; to: string; external?: boolean; reloadDocument?: boolean; icon?: LucideIcon }> = [
   { label: '模型市场', to: '/models' },
+  { label: '客户端', to: '/client', reloadDocument: true },
   { label: 'API 文档', to: '/docs/integration' },
   { label: '推广返利', to: '/console/referrals' },
   { label: '快速接入', to: '/#quickstart' },
@@ -88,6 +89,7 @@ export function PublicHeader() {
               <Link
                 className="public-header__link"
                 key={link.label}
+                reloadDocument={link.reloadDocument}
                 to={link.to}
                 onClick={() => setOpen(false)}
               >

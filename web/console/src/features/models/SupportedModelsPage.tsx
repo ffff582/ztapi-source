@@ -1,7 +1,12 @@
 import { Copy, Search, TriangleAlert } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../../api/client';
-import { sortCatalogByRecency } from './catalog-order';
+import {
+  groupCatalogByVendor,
+  normalizeVendorGroupKey,
+  sortCatalogByRecency,
+  vendorSearchTerms,
+} from './catalog-order';
 import { formatUnitPrice, type PriceDisplay } from './pricing';
 import { PriceCurrencyControl, usePriceDisplay } from './PriceCurrencyControl';
 import { OfficialPriceReference } from './OfficialPriceReference';
@@ -75,51 +80,6 @@ const billingDimensionOrder = [
   'request',
 ];
 
-type ModelCategory =
-  | 'all'
-  | 'openai'
-  | 'claude'
-  | 'gemini'
-  | 'domestic'
-  | 'embedding'
-  | 'image'
-  | 'video';
-
-const modelCategories: Array<{ id: ModelCategory; label: string }> = [
-  { id: 'all', label: '全部' },
-  { id: 'openai', label: 'OpenAI' },
-  { id: 'claude', label: 'Claude' },
-  { id: 'gemini', label: 'Gemini' },
-  { id: 'domestic', label: '国产模型' },
-  { id: 'embedding', label: '向量模型' },
-  { id: 'image', label: '图片模型' },
-  { id: 'video', label: '视频模型' },
-];
-
-
-const domesticFamilies = new Set(['deepseek', 'glm', 'kimi', 'moonshot', 'qwen']);
-
-function matchesCategory(item: UserModelCatalogItem, category: ModelCategory) {
-  const family = item.provider_family.toLocaleLowerCase();
-  switch (category) {
-    case 'all':
-      return true;
-    case 'openai':
-      return family === 'openai';
-    case 'claude':
-      return family === 'anthropic' || family === 'claude';
-    case 'gemini':
-      return family === 'google' || family === 'gemini';
-    case 'domestic':
-      return domesticFamilies.has(family);
-    case 'embedding':
-    case 'image':
-    case 'video':
-      return item.modality === category;
-  }
-}
-
-
 function orderedBillingDimensions(dimensions: string[]) {
   return [...dimensions].sort((left, right) => {
     const leftIndex = billingDimensionOrder.indexOf(left);
@@ -178,15 +138,23 @@ function supportedOptionsLabel(item: UserModelCatalogItem, t: (key: string, valu
   ].filter(Boolean).join(' · ');
 }
 
-function matchesSearch(item: UserModelCatalogItem, query: string, t: (key: string) => string) {
-  const normalized = query.trim().toLocaleLowerCase();
+function matchesSearch(item: UserModelCatalogItem, normalized: string, t: (key: string) => string) {
   if (normalized.length === 0) {
     return true;
   }
+  const vendorKey = normalizeVendorGroupKey(item.provider_family, item.provider_name);
   return [
     item.model_name,
     item.provider_name,
-    ...item.supported_endpoint_types.flatMap((endpoint) => [endpointDetails[endpoint].label, t(endpointDetails[endpoint].label)]),
+    item.provider_family,
+    item.modality ?? 'text',
+    ...vendorSearchTerms(vendorKey, item.provider_name),
+    ...item.supported_endpoint_types.flatMap((endpoint) => [
+      endpoint,
+      endpointDetails[endpoint].endpoint,
+      endpointDetails[endpoint].label,
+      t(endpointDetails[endpoint].label),
+    ]),
   ].some((value) => value.toLocaleLowerCase().includes(normalized));
 }
 
@@ -198,7 +166,7 @@ export function SupportedModelsPage() {
   const { display, setCurrency } = usePriceDisplay(displayRate, displayReference);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<ModelCategory>('all');
+  const [selectedVendor, setSelectedVendor] = useState('');
   const [copyStatus, setCopyStatus] = useState<{
     modelName: string;
     state: 'success' | 'error';
@@ -232,24 +200,31 @@ export function SupportedModelsPage() {
   useEffect(() => {
     copyAttempt.current += 1;
     setCopyStatus(null);
-  }, [category, query]);
+  }, [selectedVendor, query]);
 
-  const availableCategories = useMemo(
+  const vendorGroups = useMemo(
     () =>
-      modelCategories.filter(
-        ({ id }) => id === 'all' || catalog.some((item) => matchesCategory(item, id)),
-      ),
-    [catalog],
+      groupCatalogByVendor(catalog, (item) => ({
+        family: item.provider_family,
+        label: item.provider_name || t('其他'),
+      })),
+    [catalog, t],
   );
-  const visibleModels = useMemo(
-    () =>
-      catalog.filter(
-        (item) =>
-          matchesCategory(item, category) &&
-          matchesSearch(item, query, t),
-      ),
-    [catalog, category, query, t],
+
+  const activeVendor = useMemo(
+    () => (vendorGroups.some((group) => group.key === selectedVendor) ? selectedVendor : (vendorGroups[0]?.key ?? '')),
+    [vendorGroups, selectedVendor],
   );
+
+  const normalizedQuery = query.trim().toLocaleLowerCase();
+  const isSearching = normalizedQuery.length > 0;
+
+  const visibleModels = useMemo(() => {
+    if (isSearching) {
+      return catalog.filter((item) => matchesSearch(item, normalizedQuery, t));
+    }
+    return vendorGroups.find((group) => group.key === activeVendor)?.models ?? [];
+  }, [catalog, vendorGroups, activeVendor, isSearching, normalizedQuery, t]);
 
   async function copyModelID(modelName: string) {
     const attempt = ++copyAttempt.current;
@@ -315,32 +290,41 @@ export function SupportedModelsPage() {
         {status === 'ready' && catalog.length > 0 && (
           <>
             <div className="model-support-toolbar">
-              <div aria-label={t('模型分类')} className="model-support-categories" role="tablist">
-                {availableCategories.map(({ id, label }) => (
-                  <button
-                    aria-selected={category === id}
-                    className={category === id ? 'is-active' : undefined}
-                    key={id}
-                    role="tab"
-                    type="button"
-                    onClick={() => setCategory(id)}
-                  >
-                    {t(label)}
-                  </button>
-                ))}
+              <div aria-label={t('厂商分类')} className="model-support-categories" role="tablist">
+                {vendorGroups.map((group) => {
+                  const selected = !isSearching && activeVendor === group.key;
+                  return (
+                    <button
+                      aria-selected={selected}
+                      className={selected ? 'is-active' : undefined}
+                      key={group.key}
+                      role="tab"
+                      type="button"
+                      onClick={() => {
+                        setSelectedVendor(group.key);
+                        setQuery('');
+                      }}
+                    >
+                      {group.label}
+                      <span className="model-support-categories__count" aria-hidden="true">{group.models.length}</span>
+                    </button>
+                  );
+                })}
               </div>
               <label className="model-support-search">
                 <Search aria-hidden="true" size={17} />
                 <input
                   aria-label={t('搜索模型')}
-                  placeholder={t('搜索模型 ID 或厂商')}
+                  placeholder={t('搜索厂商、模型 ID 或协议')}
                   type="search"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                 />
               </label>
               <span className="model-support-result-count">
-                {t('显示 {{visible}} / {{total}}', { visible: visibleModels.length, total: catalog.length })}
+                {isSearching
+                  ? t('跨厂商搜索：显示 {{visible}} / {{total}}', { visible: visibleModels.length, total: catalog.length })
+                  : t('显示 {{visible}} / {{total}}', { visible: visibleModels.length, total: catalog.length })}
               </span>
               <span className="model-support-copy-status" role="status" aria-live="polite">
                 {copyStatus?.state === 'success' && t('{{name}} 已复制', { name: copyStatus.modelName })}

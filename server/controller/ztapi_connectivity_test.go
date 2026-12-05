@@ -25,10 +25,26 @@ func TestZTAPIConnectivityPublicAndUserAPIProjection(t *testing.T) {
 	now := time.Now().Unix()
 	require.NoError(t, db.Create(&model.ZTAPIHealthState{ModelID: config.ID, Generation: 3, UpdatedAt: now - 120}).Error)
 	t.Cleanup(model.ResetZTAPIConnectivityCache)
-	for _, status := range []string{"gray", "green", "red"} {
+	for _, status := range []string{"gray", "standby", "green", "yellow", "red"} {
+		if status == "standby" {
+			require.NoError(t, db.Create(&model.ZTAPIModelVerification{
+				ModelConfigID: config.ID, ChannelID: 1, Protocol: config.Protocol,
+				NonStreamingPassed: true, StreamingRequired: true, StreamingPassed: true, UsageReconciled: true,
+				InvalidKeyClassified: true, InsufficientBalanceClassified: true, RateLimitClassified: true, TimeoutClassified: true,
+				VerifiedAt: now - 172800,
+			}).Error)
+			require.NoError(t, db.Create(&model.ZTAPIHealthEvent{
+				ModelID: config.ID + 999, ConfigVersion: 1, Generation: 1, ChannelID: 1,
+				ExecutionID: "channel-live-success", CompletionSequence: 1,
+				Source: "real", Result: "success", ResultValid: true, CompletedAt: now - 90,
+			}).Error)
+		}
 		if status == "green" {
 			require.NoError(t, db.Create(&model.ZTAPIHealthEvent{ModelID: config.ID, ConfigVersion: config.Version, Generation: 3,
 				ExecutionID: "connectivity-real-success", CompletionSequence: 1, Source: "real", Result: "success", ResultValid: true, CompletedAt: now - 60}).Error)
+		}
+		if status == "yellow" {
+			require.NoError(t, db.Model(&model.ZTAPIHealthState{}).Where("model_id = ?", config.ID).Updates(map[string]any{"consecutive_failures": 1, "updated_at": now - 120}).Error)
 		}
 		if status == "red" {
 			require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", 1).Update("enabled", false).Error)

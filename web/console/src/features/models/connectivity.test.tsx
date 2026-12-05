@@ -9,10 +9,16 @@ import { ModelConnectivityBadge } from './ModelConnectivityBadge';
 import { ModelsPage } from './ModelsPage';
 import { SupportedModelsPage } from './SupportedModelsPage';
 
-const statuses = ['green', 'red', 'gray'] as const;
-const chinese = ['正常', '异常', '暂无样本'];
-const english = ['Operational', 'Unavailable', 'No recent samples'];
-const titles = ['近期调用连通正常', '当前线路熔断或异常中断', '线路就绪，近期暂无调用样本'];
+const statuses = ['green', 'standby', 'yellow', 'red', 'gray'] as const;
+const chinese = ['正常', '就绪', '波动', '异常', '待命'];
+const english = ['Operational', 'Ready', 'Degraded', 'Unavailable', 'Standby'];
+const titles = [
+  '24 小时内本模型实测连通正常',
+  '所属通道活跃正常，本模型已验真待命',
+  '近期存在调用异常波动',
+  '当前线路熔断或异常中断',
+  '通道静默待命，近期暂无调用样本',
+];
 const pricingItem = {
   model_name: 'zt-gpt-connectivity', owner_by: '', description: '', quota_type: 0,
   model_ratio: 1, model_price: 0, completion_ratio: 2, enable_groups: ['default'],
@@ -58,7 +64,7 @@ describe('connectivity contracts', () => {
   });
 
   it.each([
-    { connectivity_status: 'yellow' },
+    { connectivity_status: 'purple' },
     { connectivity_status: 1 },
     { connectivity_status: null },
     { connectivity_updated_at: -1 },
@@ -88,13 +94,15 @@ describe('ModelConnectivityBadge', () => {
     render(<LocaleProvider>{statuses.map((status) => <ModelConnectivityBadge key={status} status={status} />)}<ModelConnectivityBadge /></LocaleProvider>);
     expect(screen.getByText(english[0])).toBeVisible();
     expect(screen.getByText(english[1])).toBeVisible();
-    expect(screen.getAllByText(english[2])).toHaveLength(2);
-    expect(screen.getByText(english[0])).toHaveAttribute('title', 'Recent calls completed successfully');
+    expect(screen.getByText(english[2])).toBeVisible();
+    expect(screen.getByText(english[3])).toBeVisible();
+    expect(screen.getAllByText(english[4])).toHaveLength(2);
+    expect(screen.getByText(english[0])).toHaveAttribute('title', 'Direct calls to this model succeeded within the last 24 hours');
   });
 });
 
 describe('model list connectivity', () => {
-  it('shows all three states in public model cards', async () => {
+  it('shows all five states in public model cards', async () => {
     const data = statuses.map((status) => ({ ...pricingItem, model_name: `zt-model-${status}`, connectivity_status: status }));
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? json({ success: true, data: { quota_per_unit: 500_000 } }) : json(pricingEnvelope(data))));
@@ -105,7 +113,7 @@ describe('model list connectivity', () => {
     }
   });
 
-  it('shows all three states in account catalog rows', async () => {
+  it('shows all five states in account catalog rows', async () => {
     const catalog = statuses.map((status) => ({ ...catalogItem, model_name: `zt-model-${status}`, connectivity_status: status }));
     vi.stubGlobal('fetch', vi.fn(async () => json(catalogEnvelope(catalog))));
     render(<SupportedModelsPage />);

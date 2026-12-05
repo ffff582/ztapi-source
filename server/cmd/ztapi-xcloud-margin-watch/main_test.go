@@ -29,10 +29,10 @@ func TestReviewedBasisFilesBoundToCredentialAndFundingEvidence(t *testing.T) {
 
 	normal := watchDelay(testKey, nil)
 	rateLimited := watchDelay(testKey, errorsString("supplier read returned HTTP 429; watermark unchanged"))
-	require.GreaterOrEqual(t, normal, 55*time.Second)
-	require.LessOrEqual(t, normal, 65*time.Second)
-	require.GreaterOrEqual(t, rateLimited, 65*time.Second)
-	require.LessOrEqual(t, rateLimited, 90*time.Second)
+	require.GreaterOrEqual(t, normal, 95*time.Second)
+	require.LessOrEqual(t, normal, 115*time.Second)
+	require.GreaterOrEqual(t, rateLimited, 120*time.Second)
+	require.LessOrEqual(t, rateLimited, 150*time.Second)
 	require.Greater(t, rateLimited, normal)
 }
 

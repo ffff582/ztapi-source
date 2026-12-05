@@ -7,6 +7,7 @@ import (
 	"math"
 	"net/http"
 	"reflect"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -35,6 +36,18 @@ func IsXcloudNativeClaudeRoute(info *rc.RelayInfo, channelType, id int, baseURL,
 	}
 	public, _, _, err := model.ZTAPIXcloudPublicIdentity20261128(physical)
 	return err == nil && s.PublicName == public && (info.RelayFormat == types.RelayFormatClaude || info.OriginModelName == public)
+}
+
+// ShouldXcloudResponsesStreamUpstream keeps Cloudflare-fronted Xcloud sample
+// routes streaming on the upstream leg even when the downstream Responses
+// client requested a non-streaming JSON envelope, preventing ~125s HTTP 524
+// edge timeouts and unattributed pending holds.
+func ShouldXcloudResponsesStreamUpstream(info *rc.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil {
+		return false
+	}
+	return model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) &&
+		strings.TrimRight(info.ChannelBaseUrl, "/") == "https://www.xcloudtoken.com"
 }
 
 type guardCacheModes struct{ short, hour bool }

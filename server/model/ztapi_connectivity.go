@@ -111,7 +111,7 @@ func ProjectZTAPIConnectivityCatalog(ctx context.Context, catalog []ZTAPIPublicC
 	return result
 }
 
-// Eight batch reads at most, independent of model/channel count. Missing legacy
+// Nine batch reads at most, independent of model/channel count. Missing legacy
 // tables or read errors leave unknown evidence gray; known red always wins.
 // This projection has no migrations, writes, workers or upstream calls.
 func loadZTAPIConnectivity(ctx context.Context, db *gorm.DB, now int64) map[string]ZTAPIConnectivity {
@@ -143,15 +143,19 @@ func loadZTAPIConnectivity(ctx context.Context, db *gorm.DB, now int64) map[stri
 		bySnapshot[snapshot.ID] = snapshot
 		channelIDs = append(channelIDs, snapshot.ChannelIDs()...)
 	}
+	channelQueryIDs := channelIDs
+	if len(channelQueryIDs) == 0 {
+		channelQueryIDs = []int{-1}
+	}
 	// Read only routing metadata, never channel keys or credentials.
 	var channels []Channel
-	channelsOK := db.Select("id", "status", "models", "group").Where("id IN ?", channelIDs).Find(&channels).Error == nil
+	channelsOK := db.Select("id", "status", "models", "group").Where("id IN ?", channelQueryIDs).Find(&channels).Error == nil
 	byChannel := map[int]Channel{}
 	for _, channel := range channels {
 		byChannel[channel.Id] = channel
 	}
 	var abilities []Ability
-	abilitiesOK := db.Where("enabled = ? AND model IN ? AND channel_id IN ?", true, sources, channelIDs).Find(&abilities).Error == nil
+	abilitiesOK := db.Where("enabled = ? AND model IN ? AND channel_id IN ?", true, sources, channelQueryIDs).Find(&abilities).Error == nil
 	available := map[string]map[int]map[string]bool{}
 	for _, ability := range abilities {
 		if available[ability.Model] == nil {
@@ -186,25 +190,47 @@ func loadZTAPIConnectivity(ctx context.Context, db *gorm.DB, now int64) map[stri
 		ModelID       int
 		ConfigVersion uint64
 		Generation    uint64
+		ChannelID     int
 		CompletedAt   int64
 	}
 	var successes []success
 	eventsOK := db.Model(&ZTAPIHealthEvent{}).
-		Select("model_id, config_version, generation, MAX(completed_at) AS completed_at").
-		Where("model_id IN ? AND completed_at >= ? AND completed_at <= ? AND source = ? AND result = ? AND result_valid = ? AND stale_generation = ?",
-			ids, now-3600, now, "real", "success", true, false).
-		Group("model_id, config_version, generation").Scan(&successes).Error == nil
+		Select("model_id, config_version, generation, channel_id, MAX(completed_at) AS completed_at").
+		Where("(model_id IN ? OR channel_id IN ?) AND completed_at >= ? AND completed_at <= ? AND source = ? AND result = ? AND result_valid = ? AND stale_generation = ?",
+			ids, channelQueryIDs, now-86400, now, "real", "success", true, false).
+		Group("model_id, config_version, generation, channel_id").Scan(&successes).Error == nil
 	bySuccess := map[int][]success{}
+	channelLiveAt := map[int]int64{}
 	for _, event := range successes {
 		bySuccess[event.ModelID] = append(bySuccess[event.ModelID], event)
+		if event.ChannelID > 0 && event.CompletedAt >= now-3600 {
+			channelLiveAt[event.ChannelID] = max(channelLiveAt[event.ChannelID], event.CompletedAt)
+		}
 	}
 	var verifications []ZTAPIModelVerification
-	verificationsOK := db.Where("model_config_id IN ? AND verified_at >= ? AND verified_at <= ?", ids, now-86400, now).
+	verificationsOK := db.Where("model_config_id IN ? AND verified_at <= ?", ids, now).
 		Find(&verifications).Error == nil
 	byVerification := map[int][]ZTAPIModelVerification{}
 	for _, verification := range verifications {
 		byVerification[verification.ModelConfigID] = append(byVerification[verification.ModelConfigID], verification)
 	}
+	type sampleRouteKey struct {
+		source    string
+		channelID int
+	}
+	var sampleRoutes []xcloudSampleRoute
+	sampleRoutesOK := db.Where("channel_id IN ?", channelQueryIDs).Find(&sampleRoutes).Error == nil
+	bySampleRoute := map[sampleRouteKey]xcloudSampleRoute{}
+	if sampleRoutesOK {
+		freshCutoff := now - int64(sampleWatchFreshness.Seconds())
+		for _, sr := range sampleRoutes {
+			bySampleRoute[sampleRouteKey{sr.SourceModel, sr.ChannelID}] = sr
+			if sr.PausedSettlementID == 0 && sr.ObservedAt >= freshCutoff && sr.ObservedAt <= now {
+				channelLiveAt[sr.ChannelID] = max(channelLiveAt[sr.ChannelID], sr.ObservedAt)
+			}
+		}
+	}
+	freshSampleCutoff := now - int64(sampleWatchFreshness.Seconds())
 	for _, config := range configs {
 		snapshot, ok := bySnapshot[config.PublicationSnapshotID]
 		if !ok || snapshot.ModelConfigID != config.ID || snapshot.ModelVersion != config.Version ||
@@ -215,39 +241,67 @@ func loadZTAPIConnectivity(ctx context.Context, db *gorm.DB, now int64) map[stri
 		state, hasState := byState[config.ID]
 		allowed := snapshot.ChannelIDs()
 		ready := false
+		readyChannels := map[int]bool{}
+		var sampleFaultAt int64
 		for _, id := range allowed {
 			channel := byChannel[id]
 			if channel.Status != common.ChannelStatusEnabled || !ztapiHealthChannelAllowsModel(channel, config.SourceModel) {
 				continue
 			}
+			channelHasGroup := false
 			for _, group := range snapshot.Groups() {
 				if slices.Contains(channel.GetGroups(), group) && available[config.SourceModel][id][group] {
-					ready = true
+					channelHasGroup = true
+					break
 				}
 			}
+			if !channelHasGroup {
+				continue
+			}
+			if sampleRoutesOK {
+				if sr, tracked := bySampleRoute[sampleRouteKey{config.SourceModel, id}]; tracked {
+					if sr.PausedSettlementID > 0 || (sr.ObservedAt > 0 && sr.ObservedAt < freshSampleCutoff) {
+						sampleFaultAt = max(sampleFaultAt, max(sr.PausedAt, sr.ObservedAt))
+						continue
+					}
+				}
+			}
+			ready = true
+			readyChannels[id] = true
 		}
 		if (channelsOK && abilitiesOK && !ready) || (statesOK && hasState && state.Open) {
 			value.ConnectivityStatus = "red"
+			value.ConnectivityUpdatedAt = max(state.UpdatedAt, sampleFaultAt)
+		} else if channelsOK && abilitiesOK && ready && statesOK && hasState && state.ConsecutiveFailures > 0 {
+			value.ConnectivityStatus = "yellow"
 			value.ConnectivityUpdatedAt = state.UpdatedAt
-		} else if channelsOK && abilitiesOK && statesOK && (!hasState || state.ConsecutiveFailures == 0) {
+		} else if channelsOK && abilitiesOK && ready && statesOK && (!hasState || state.ConsecutiveFailures == 0) {
 			var evidenceAt int64
 			if eventsOK && hasState {
 				for _, event := range bySuccess[config.ID] {
-					if event.ConfigVersion == config.Version && event.Generation == state.Generation {
+					if event.ConfigVersion == config.Version && event.Generation == state.Generation &&
+						event.CompletedAt >= now-86400 && (!incidentsOK || event.CompletedAt >= lastIncident[config.ID]) {
 						evidenceAt = max(evidenceAt, event.CompletedAt)
 					}
 				}
 			}
+			var standbyAt int64
 			if verificationsOK && incidentsOK {
 				for _, verification := range byVerification[config.ID] {
 					if slices.Contains(allowed, verification.ChannelID) && verification.VerifiedAt >= lastIncident[config.ID] &&
 						ztapiConnectivityVerificationPassed(config, verification) {
-						evidenceAt = max(evidenceAt, verification.VerifiedAt)
+						if verification.VerifiedAt >= now-86400 {
+							evidenceAt = max(evidenceAt, verification.VerifiedAt)
+						} else if readyChannels[verification.ChannelID] && channelLiveAt[verification.ChannelID] > 0 {
+							standbyAt = max(standbyAt, channelLiveAt[verification.ChannelID])
+						}
 					}
 				}
 			}
 			if evidenceAt > 0 {
 				value.ConnectivityStatus, value.ConnectivityUpdatedAt = "green", evidenceAt
+			} else if standbyAt > 0 {
+				value.ConnectivityStatus, value.ConnectivityUpdatedAt = "standby", standbyAt
 			}
 		}
 		result[snapshot.PublicName] = value

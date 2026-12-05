@@ -37,7 +37,7 @@ func TestZTAPIConnectivityPreservesImageWireShape(t *testing.T) {
 func connectivityFixture(t *testing.T) (*gorm.DB, ZTAPIModelConfig) {
 	t.Helper()
 	db := setupZTAPIPublicCatalogTestDB(t)
-	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &ZTAPIHealthState{}, &ZTAPIHealthIncident{}, &ZTAPIHealthRouteState{}, &ZTAPIHealthEvent{}, &ZTAPIModelVerification{}))
+	require.NoError(t, db.AutoMigrate(&Channel{}, &Ability{}, &ZTAPIHealthState{}, &ZTAPIHealthIncident{}, &ZTAPIHealthRouteState{}, &ZTAPIHealthEvent{}, &ZTAPIModelVerification{}, &xcloudSampleRoute{}))
 	config := seedZTAPIPublicCatalogRecord(t, db, "gpt-5.5", "zt-gpt-5.5", ZTAPIProviderOpenAI, ZTAPIProtocolOpenAICompatible,
 		[]string{"input_tokens", "output_tokens"})
 	for _, id := range []int{11, 13} {
@@ -152,8 +152,8 @@ func TestZTAPIConnectivitySuccessFilters(t *testing.T) {
 		mutate func(*ZTAPIHealthEvent)
 		status string
 	}{
-		{"one hour inclusive", func(e *ZTAPIHealthEvent) { e.CompletedAt = connectivityNow - 3600 }, "green"},
-		{"expired", func(e *ZTAPIHealthEvent) { e.CompletedAt = connectivityNow - 3601 }, "gray"},
+		{"24 hour inclusive", func(e *ZTAPIHealthEvent) { e.CompletedAt = connectivityNow - 86400 }, "green"},
+		{"expired", func(e *ZTAPIHealthEvent) { e.CompletedAt = connectivityNow - 86401 }, "gray"},
 		{"future", func(e *ZTAPIHealthEvent) { e.CompletedAt = connectivityNow + 1 }, "gray"},
 		{"stale flag", func(e *ZTAPIHealthEvent) { e.StaleGeneration = true }, "gray"},
 		{"old generation", func(e *ZTAPIHealthEvent) { e.Generation-- }, "gray"},
@@ -225,7 +225,7 @@ func TestZTAPIConnectivityVerificationUsesIncidentNotOrdinarySuccessTime(t *test
 	v.VerifiedAt = connectivityNow - 5400
 	require.NoError(t, db.Create(&v).Error)
 	e := connectivitySuccess(c)
-	e.CompletedAt = v.VerifiedAt + 300
+	e.CompletedAt = connectivityNow - 90000
 	require.NoError(t, db.Create(&e).Error)
 	require.NoError(t, db.Model(&ZTAPIHealthState{}).Where("model_id = ?", c.ID).Update("updated_at", e.CompletedAt).Error)
 	status := func() string {
@@ -241,15 +241,56 @@ func TestZTAPIConnectivityVerificationUsesIncidentNotOrdinarySuccessTime(t *test
 	require.Equal(t, "green", status(), "acceptance at or after the latest incident is valid")
 }
 
-func TestZTAPIConnectivityConsecutiveFailureSuppressesGreen(t *testing.T) {
+func TestZTAPIConnectivityConsecutiveFailureShowsYellowAndSuppressesGreen(t *testing.T) {
 	db, c := connectivityFixture(t)
 	e, v := connectivitySuccess(c), connectivityVerification(c)
 	require.NoError(t, db.Create(&e).Error)
 	require.NoError(t, db.Create(&v).Error)
-	require.NoError(t, db.Model(&ZTAPIHealthState{}).Where("model_id = ?", c.ID).Update("consecutive_failures", 1).Error)
-	require.Equal(t, "gray", loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()].ConnectivityStatus)
+	require.NoError(t, db.Model(&ZTAPIHealthState{}).Where("model_id = ?", c.ID).Updates(map[string]any{"consecutive_failures": 1, "updated_at": connectivityNow - 15}).Error)
+	got := loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()]
+	require.Equal(t, "yellow", got.ConnectivityStatus)
+	require.Equal(t, connectivityNow-15, got.ConnectivityUpdatedAt)
 	require.NoError(t, db.Model(&ZTAPIHealthState{}).Where("model_id = ?", c.ID).Update("consecutive_failures", 0).Error)
 	require.Equal(t, "green", loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()].ConnectivityStatus)
+}
+
+func TestZTAPIConnectivityStandbyAndXcloudSampleRouteStates(t *testing.T) {
+	db, c := connectivityFixture(t)
+	v := connectivityVerification(c)
+	v.VerifiedAt = connectivityNow - 172800 // 48h ago: older than 24h direct green window
+	require.NoError(t, db.Create(&v).Error)
+	require.Equal(t, "gray", loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()].ConnectivityStatus,
+		"older verification alone without 1h channel liveness stays gray")
+
+	sibling := seedZTAPIPublicCatalogRecord(t, db, "gpt-5.5-mini", "zt-gpt-5.5-mini", ZTAPIProviderOpenAI, ZTAPIProtocolOpenAICompatible, []string{"input_tokens", "output_tokens"})
+	require.NoError(t, db.Create(&Ability{ChannelId: 11, Model: sibling.SourceModel, Group: "default", Enabled: true}).Error)
+	require.NoError(t, db.Model(&Channel{}).Where("id = ?", 11).Update("models", c.SourceModel+","+sibling.SourceModel).Error)
+	siblingSuccess := ZTAPIHealthEvent{
+		ModelID: sibling.ID, ConfigVersion: sibling.Version, Generation: 1, ChannelID: 11,
+		ExecutionID: "sibling-channel-11-live", CompletionSequence: 1,
+		Source: "real", Result: "success", ResultValid: true, CompletedAt: connectivityNow - 120,
+	}
+	require.NoError(t, db.Create(&siblingSuccess).Error)
+	got := loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()]
+	require.Equal(t, ZTAPIConnectivity{ConnectivityStatus: "standby", ConnectivityUpdatedAt: connectivityNow - 120}, got)
+
+	// A direct success on c upgrades standby -> green immediately.
+	direct := connectivitySuccess(c)
+	direct.CompletedAt = connectivityNow - 30
+	require.NoError(t, db.Create(&direct).Error)
+	require.Equal(t, ZTAPIConnectivity{ConnectivityStatus: "green", ConnectivityUpdatedAt: connectivityNow - 30},
+		loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()])
+
+	// Paused or stale Xcloud sample route on all allowed channels forces red.
+	for _, chID := range []int{11, 13} {
+		require.NoError(t, db.Create(&xcloudSampleRoute{
+			SourceModel: c.SourceModel, ChannelID: chID, ObservedAt: connectivityNow - 100,
+			PausedSettlementID: 9001, PausedAt: connectivityNow - 10,
+		}).Error)
+	}
+	red := loadZTAPIConnectivity(t.Context(), db, connectivityNow)[c.PublicNameValue()]
+	require.Equal(t, "red", red.ConnectivityStatus)
+	require.Equal(t, connectivityNow-10, red.ConnectivityUpdatedAt)
 }
 
 func primeConnectivityCache(db *gorm.DB, name, status string) time.Time {
@@ -408,13 +449,13 @@ func TestZTAPIConnectivityCacheBatchTTLAndConcurrency(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	require.EqualValues(t, 8, log.queries.Load(), "one batch regardless of model or concurrent caller count")
+	require.EqualValues(t, 9, log.queries.Load(), "one batch regardless of model or concurrent caller count")
 	require.Equal(t, "gray", cache.snapshot(t.Context(), db, now.Add(14*time.Second))[config.PublicNameValue()].ConnectivityStatus)
-	require.EqualValues(t, 8, log.queries.Load())
+	require.EqualValues(t, 9, log.queries.Load())
 	require.NoError(t, db.Model(&ZTAPIHealthState{}).Where("model_id = ?", config.ID).Update("open", true).Error)
 	log.queries.Store(0)
 	require.Equal(t, "red", cache.snapshot(t.Context(), db, now.Add(15*time.Second))[config.PublicNameValue()].ConnectivityStatus)
-	require.EqualValues(t, 8, log.queries.Load())
+	require.EqualValues(t, 9, log.queries.Load())
 	ztapiModelConnectivityCache.snapshot(t.Context(), db, now)
 	ResetZTAPIConnectivityCache()
 	require.Zero(t, ztapiModelConnectivityCache.expiresAt)
@@ -423,7 +464,7 @@ func TestZTAPIConnectivityCacheBatchTTLAndConcurrency(t *testing.T) {
 
 func TestZTAPIConnectivityMissingSchemaAndNoWrites(t *testing.T) {
 	require.Empty(t, loadZTAPIConnectivity(t.Context(), nil, connectivityNow))
-	for _, table := range []string{"ztapi_health_states", "ztapi_health_incidents", "ztapi_health_events", "ztapi_model_verifications", "abilities", "channels"} {
+	for _, table := range []string{"ztapi_health_states", "ztapi_health_incidents", "ztapi_health_events", "ztapi_model_verifications", "ztapi_xcloud_sample_routes", "abilities", "channels"} {
 		t.Run(table, func(t *testing.T) {
 			db, config := connectivityFixture(t)
 			require.NoError(t, db.Migrator().DropTable(table))
@@ -454,9 +495,23 @@ func TestZTAPIConnectivityResponseOnlyAndReferralHashUnchanged(t *testing.T) {
 	previous := DB
 	DB = db
 	t.Cleanup(func() { DB = previous; ResetZTAPIConnectivityCache() })
-	for _, status := range []string{"gray", "green", "red"} {
+	for _, status := range []string{"gray", "standby", "green", "yellow", "red"} {
 		now := time.Now().Unix()
-		require.NoError(t, db.Save(&ZTAPIHealthState{ModelID: config.ID, Generation: 3, Open: status == "red", UpdatedAt: now - 120}).Error)
+		require.NoError(t, db.Save(&ZTAPIHealthState{
+			ModelID:             config.ID,
+			Generation:          3,
+			Open:                status == "red",
+			ConsecutiveFailures: map[bool]int64{true: 1}[status == "yellow"],
+			UpdatedAt:           now - 120,
+		}).Error)
+		if status == "standby" {
+			v := connectivityVerification(config)
+			v.ChannelID = 11
+			v.VerifiedAt = now - 172800
+			require.NoError(t, db.Create(&v).Error)
+			require.NoError(t, db.AutoMigrate(&xcloudSampleRoute{}))
+			require.NoError(t, db.Save(&xcloudSampleRoute{SourceModel: config.SourceModel, ChannelID: 11, ObservedAt: now - 30}).Error)
+		}
 		if status == "green" {
 			event := connectivitySuccess(config)
 			event.CompletedAt = now - 60

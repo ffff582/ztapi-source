@@ -1,6 +1,8 @@
 package openai
 
 import (
+	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -215,6 +217,7 @@ type responsesViaChatStream struct {
 	createdAt   int64
 	sequence    int
 	started     bool
+	silent      bool
 	output      []map[string]any
 	open        *responsesViaChatItem
 	calls       map[int]*responsesViaChatItem
@@ -223,6 +226,9 @@ type responsesViaChatStream struct {
 }
 
 func (s *responsesViaChatStream) emit(eventType string, fields map[string]any) {
+	if s.silent {
+		return
+	}
 	fields["type"] = eventType
 	fields["sequence_number"] = s.sequence
 	s.sequence++
@@ -510,5 +516,135 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 		terminal = "response.incomplete"
 	}
 	stream.emit(terminal, map[string]any{"response": responsesViaChatEnvelope(info, stream.id, stream.createdAt, status, incomplete, stream.output, usage)})
+	return usage, nil
+}
+
+// OaiChatStreamToNonStreamResponsesHandler consumes an upstream Chat Completions
+// SSE stream without writing SSE headers to the client, then delivers a single
+// assembled Responses JSON object so long-running non-stream calls do not hit
+// upstream CDN first-byte timeouts (HTTP 524).
+func OaiChatStreamToNonStreamResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, customTools map[string]bool, names ...map[string]openaicompat.ResponsesToolName) (*dto.Usage, *types.NewAPIError) {
+	if resp == nil || resp.Body == nil {
+		return nil, types.NewOpenAIError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse, http.StatusInternalServerError)
+	}
+	defer service.CloseResponseBodyGracefully(resp)
+
+	stream := &responsesViaChatStream{
+		c: c, info: info, customTools: customTools, id: newResponsesViaChatID("resp_"),
+		createdAt: time.Now().Unix(), silent: true, calls: map[int]*responsesViaChatItem{},
+	}
+	if len(names) > 0 {
+		stream.toolNames = names[0]
+	}
+
+	var (
+		usage        *dto.Usage
+		finishReason string
+		streamErr    *types.NewAPIError
+	)
+
+	reqCtx := context.Background()
+	if c != nil && c.Request != nil {
+		reqCtx = c.Request.Context()
+	}
+	reader := resp.Body
+	if info != nil && info.ZTAPIResponsesReceiptDrain != nil {
+		reader = io.NopCloser(info.ZTAPIResponsesReceiptDrain.LimitReader(reqCtx, resp.Body))
+	}
+	scanner := helper.NewStreamScanner(reader)
+	scanner.Split(bufio.ScanLines)
+
+	for scanner.Scan() {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if line == "" || strings.HasPrefix(line, ":") {
+			continue
+		}
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "[DONE]" {
+			break
+		}
+		observed := relaycommon.ObserveZTAPIOpenAIChatUsage(c, info, []byte(data), resp.Header)
+		var chunk struct {
+			Choices []dto.ChatCompletionsStreamResponseChoice `json:"choices"`
+			Usage   json.RawMessage                           `json:"usage"`
+			Error   any                                       `json:"error"`
+		}
+		if err := common.UnmarshalJsonStr(data, &chunk); err != nil {
+			streamErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusBadGateway)
+			break
+		}
+		if oaiErr := dto.GetOpenAIError(chunk.Error); oaiErr != nil && (oaiErr.Type != "" || oaiErr.Message != "") {
+			streamErr = types.WithOpenAIError(*oaiErr, http.StatusInternalServerError)
+			break
+		}
+		var legacyUsage *dto.Usage
+		if info.ZTAPIPublicationSnapshot == nil && len(chunk.Usage) > 0 {
+			_ = common.Unmarshal(chunk.Usage, &legacyUsage)
+		}
+		if observed != nil || (info.ZTAPIPublicationSnapshot == nil && service.ValidUsage(legacyUsage)) {
+			selected := legacyUsage
+			if observed != nil {
+				selected = observed
+			}
+			normalizeChatUsage(info, selected)
+			relaycommon.CaptureZTAPIUpstreamUsageEvidence(info, []byte(data), "stream")
+			usage = selected
+		}
+		for _, choice := range chunk.Choices {
+			if choice.Index != 0 {
+				continue
+			}
+			delta := choice.Delta
+			if delta.ReasoningContent != nil {
+				stream.text("reasoning", *delta.ReasoningContent)
+			} else if delta.Reasoning != nil {
+				stream.text("reasoning", *delta.Reasoning)
+			}
+			if delta.Content != nil {
+				stream.text("message", *delta.Content)
+			}
+			for _, call := range delta.ToolCalls {
+				stream.toolCall(call)
+			}
+			if choice.FinishReason != nil && *choice.FinishReason != "" {
+				finishReason = *choice.FinishReason
+			}
+		}
+	}
+	if streamErr == nil {
+		if err := scanner.Err(); err != nil {
+			streamErr = types.NewErrorWithStatusCode(err, types.ErrorCodeReadResponseBodyFailed, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		} else if finishReason == "" {
+			streamErr = types.NewErrorWithStatusCode(fmt.Errorf("upstream stream ended without a valid completion"), types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+	}
+	if streamErr != nil {
+		if finishReason != "" && usage != nil {
+			return usage, streamErr
+		}
+		return nil, streamErr
+	}
+
+	stream.closeOpen()
+	stream.closeCalls()
+	if usage == nil {
+		usage = service.ResponseText2Usage(c, stream.usageText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+	}
+	if finishReason == constant.FinishReasonContentFilter {
+		common.SetContextKey(c, constant.ContextKeyAdminRejectReason, "openai_finish_reason=content_filter")
+	}
+	status, incomplete := responsesViaChatStatus(finishReason)
+	response := responsesViaChatEnvelope(info, stream.id, stream.createdAt, status, incomplete, stream.output, usage)
+	encoded, err := common.Marshal(response)
+	if err != nil {
+		return nil, types.NewOpenAIError(err, types.ErrorCodeJsonMarshalFailed, http.StatusInternalServerError)
+	}
+	if resp.Header != nil {
+		resp.Header.Set("Content-Type", "application/json; charset=utf-8")
+	}
+	service.IOCopyBytesGracefully(c, resp, encoded)
 	return usage, nil
 }
