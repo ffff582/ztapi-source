@@ -34,7 +34,7 @@ var performanceSetting = PerformanceSetting{
 	DiskCachePath:        "",   // 空表示使用系统临时目录
 
 	MonitorEnabled:         true,
-	MonitorCPUThreshold:    90,
+	MonitorCPUThreshold:    0,
 	MonitorMemoryThreshold: 90,
 	MonitorDiskThreshold:   95,
 }

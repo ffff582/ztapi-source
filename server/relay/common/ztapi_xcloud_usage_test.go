@@ -137,8 +137,8 @@ func TestEmbeddedClaudeUsageMatchesVerifiedXcloudReceiptShape(t *testing.T) {
 
 func TestZeroOutputAliasDoesNotGeneralizeToUntestedRoute(t *testing.T) {
 	for _, channel := range []*ChannelMeta{
-		{ChannelId: 5, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-sonnet-5"},
-		{ChannelId: 5, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-haiku-5-5"},
+		{ChannelId: 7, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-sonnet-5"},
+		{ChannelId: 8, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-haiku-5-5"},
 		{ChannelId: 4, ChannelBaseUrl: "https://example.invalid", UpstreamModelName: "claude-haiku-5-5"},
 		{ChannelId: 4, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-unverified"},
 	} {

@@ -168,14 +168,32 @@ func TestXcloudClaudeNormalizedUsageReachesClientStream(t *testing.T) {
 }
 
 func TestXcloudClaudeVerifiedZeroAliasStreamReachesClient(t *testing.T) {
+	for _, route := range []struct {
+		name    string
+		channel int
+		model   string
+	}{
+		{"claude-max", 4, "claude-sonnet-5"},
+		{"claude-kiro", 5, "claude-sonnet-5"},
+		{"new-vip", 6, "claude-opus-5-5"},
+	} {
+		t.Run(route.name, func(t *testing.T) {
+			testXcloudClaudeVerifiedZeroAliasStream(t, route.channel, route.model)
+		})
+	}
+}
+
+func testXcloudClaudeVerifiedZeroAliasStream(t *testing.T, channel int, model string) {
+	t.Helper()
 	c, recorder, info := usageRegressionContext(types.RelayFormatOpenAI, true)
-	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: 4, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: "claude-sonnet-5"}
+	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelId: channel, ChannelBaseUrl: "https://www.xcloudtoken.com", UpstreamModelName: model}
 	body := "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OK\"}}]}\n\n" +
 		"data: {\"choices\":[],\"usage\":{\"billing_usage\":{\"source\":\"claude_messages\",\"semantic\":\"anthropic\",\"claude_usage\":{\"input_tokens\":16,\"cache_read_input_tokens\":0,\"cache_creation_input_tokens\":0,\"output_tokens\":4}},\"input_tokens\":16,\"prompt_tokens\":16,\"output_tokens\":0,\"completion_tokens\":4,\"total_tokens\":20}}\n\ndata: [DONE]\n\n"
 	usage, apiErr := OaiStreamHandler(c, info, &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))})
 	require.Nil(t, apiErr)
 	require.Equal(t, 16, usage.PromptTokens)
 	require.Equal(t, 4, usage.CompletionTokens)
+	require.NotContains(t, info.ZTAPIMetering.UsageIntegrityReasons, "usage_alias_conflict")
 	require.False(t, relaycommon.ValidateZTAPIUsageDimensions(c, info, usage).Pending)
 	assertUsageRegressionOutput(t, types.RelayFormatOpenAI, recorder.Body.String(), 16, 4)
 }

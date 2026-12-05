@@ -187,22 +187,34 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 			}
 			continue // Unregistered receipts never close a local pending dispatch.
 		}
-		row := matches[0].row
-		group, _ := field[string](row, "group")
-		kind, kindOK := field[int](row, "type")
-		q, quotaOK := field[int64](row, "quota")
-		ts, _ := field[int64](row, "created_at")
-		if len(matches) != 1 || matches[0].ambiguous || claimed != owner || group != b.Group || !kindOK || !quotaOK || ts < b.From || ts >= b.Until {
+		var kind int
+		var q, ts int64
+		valid, allZeroErrors := true, true
+		for _, match := range matches {
+			row := match.row
+			name, _ := field[string](row, "model_name")
+			group, _ := field[string](row, "group")
+			var kindOK, quotaOK, tsOK bool
+			kind, kindOK = field[int](row, "type")
+			q, quotaOK = field[int64](row, "quota")
+			ts, tsOK = field[int64](row, "created_at")
+			if match.ambiguous || name != owner || group != b.Group || !kindOK || !quotaOK || !tsOK || ts < b.From || ts >= b.Until {
+				valid = false
+				break
+			}
+			allZeroErrors = allZeroErrors && isSupplierZeroQuotaErrorRow(row, kind, q)
+		}
+		if !valid {
 			badRoute[owner] = true
 			continue
 		}
-		if isSupplierZeroQuotaErrorRow(row, kind, q) && ops.reviewedNoCharge != nil {
+		if allZeroErrors && ops.reviewedNoCharge != nil {
 			reviewed, err := ops.reviewedNoCharge(owner, channel, b.KeySHA256, id)
 			if err == nil && reviewed {
-				continue // A reviewed error is not a supplier debit.
+				continue // Reviewed retries are not supplier debits.
 			}
 		}
-		if kind != 2 || q <= 0 {
+		if len(matches) != 1 || kind != supplierLogTypeConsume || q <= 0 {
 			badRoute[owner] = true
 			continue
 		}

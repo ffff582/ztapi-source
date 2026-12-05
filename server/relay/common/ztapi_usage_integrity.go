@@ -168,7 +168,7 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 	var topInput int64
 	hasTopInput := false
 	zeroOutputAlias := false
-	verifiedZeroAlias := channel.ChannelId == 4 && map[string]bool{
+	verifiedZeroAlias := (channel.ChannelId == 4 || channel.ChannelId == 5 || channel.ChannelId == 6) && map[string]bool{
 		"claude-fable-5": true, "claude-fable-5-1": true, "claude-fable-5-2": true,
 		"claude-haiku-4-5-20251001": true, "claude-haiku-5-5": true,
 		"claude-opus-4-6": true, "claude-opus-4-7": true, "claude-opus-4-8": true, "claude-opus-5-5": true,
