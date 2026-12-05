@@ -21,6 +21,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func claudeModelRejectsCustomSampling(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{
+		"claude-opus-4-7",
+		"claude-opus-4-8",
+		"claude-haiku-5",
+		"claude-sonnet-5",
+		"claude-opus-5",
+		"claude-fable-5",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func selectXcloudNativeClaudeMessages(info *relaycommon.RelayInfo) bool {
 	if info == nil || info.ChannelMeta == nil || info.ApiType != constant.APITypeOpenAI ||
 		!helper.IsXcloudNativeClaudeRoute(info, info.ChannelType, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName) {
@@ -121,6 +138,18 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 			request.Model = strings.TrimSuffix(request.Model, "-thinking")
 		}
 		info.UpstreamModelName = request.Model
+	}
+
+	if claudeModelRejectsCustomSampling(request.Model) || claudeModelRejectsCustomSampling(info.UpstreamModelName) {
+		request.Temperature = nil
+		request.TopP = nil
+		request.TopK = nil
+	} else if request.Thinking != nil {
+		request.TopP = nil
+		request.TopK = nil
+		if request.Temperature != nil && *request.Temperature != 1.0 {
+			request.Temperature = common.GetPointer[float64](1.0)
+		}
 	}
 
 	if info.ChannelSetting.SystemPrompt != "" {

@@ -31,8 +31,9 @@ func TestReviewedBasisFilesBoundToCredentialAndFundingEvidence(t *testing.T) {
 	rateLimited := watchDelay(testKey, errorsString("supplier read returned HTTP 429; watermark unchanged"))
 	require.GreaterOrEqual(t, normal, 55*time.Second)
 	require.LessOrEqual(t, normal, 65*time.Second)
-	require.GreaterOrEqual(t, rateLimited, 20*time.Second)
-	require.LessOrEqual(t, rateLimited, 30*time.Second)
+	require.GreaterOrEqual(t, rateLimited, 65*time.Second)
+	require.LessOrEqual(t, rateLimited, 90*time.Second)
+	require.Greater(t, rateLimited, normal)
 }
 
 type errorsString string

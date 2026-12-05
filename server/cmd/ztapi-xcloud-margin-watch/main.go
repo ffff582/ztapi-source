@@ -147,10 +147,12 @@ func command(args []string, out io.Writer) int {
 
 func watchDelay(token string, err error) time.Duration {
 	h := sha256.Sum256([]byte(token))
-	jitter := time.Duration(int(h[0])%11) * time.Second
 	if err != nil && strings.Contains(err.Error(), "HTTP 429") {
-		return 20*time.Second + jitter
+		// Back off past the 60s supplier sliding window and spread sibling groups
+		// across a wider phase window so synchronized 429 retries cannot livelock.
+		return 65*time.Second + time.Duration(int(h[1])%26)*time.Second
 	}
+	jitter := time.Duration(int(h[0])%11) * time.Second
 	return 55*time.Second + jitter
 }
 

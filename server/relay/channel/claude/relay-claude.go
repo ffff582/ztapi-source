@@ -36,6 +36,23 @@ func stopReasonClaude2OpenAI(reason string) string {
 	return reasonmap.ClaudeStopReasonToOpenAIFinishReason(reason)
 }
 
+func claudeRejectsCustomSampling(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{
+		"claude-opus-4-7",
+		"claude-opus-4-8",
+		"claude-haiku-5",
+		"claude-sonnet-5",
+		"claude-opus-5",
+		"claude-fable-5",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func maybeMarkClaudeRefusal(c *gin.Context, stopReason string) {
 	if c == nil {
 		return
@@ -241,6 +258,18 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 				Type:         "enabled",
 				BudgetTokens: &budgetTokens,
 			}
+		}
+	}
+
+	if claudeRejectsCustomSampling(claudeRequest.Model) || claudeRejectsCustomSampling(textRequest.Model) {
+		claudeRequest.Temperature = nil
+		claudeRequest.TopP = nil
+		claudeRequest.TopK = nil
+	} else if claudeRequest.Thinking != nil {
+		claudeRequest.TopP = nil
+		claudeRequest.TopK = nil
+		if claudeRequest.Temperature != nil && *claudeRequest.Temperature != 1.0 {
+			claudeRequest.Temperature = common.GetPointer[float64](1.0)
 		}
 	}
 

@@ -28,3 +28,39 @@ func TestZTAPICodexClaude55ReasoningPassesValidationButIsNotForwardedToChat(t *t
 		})
 	}
 }
+
+func TestZTAPIClaude47And5xStripCustomSamplingParametersAcrossWireFormats(t *testing.T) {
+	for _, source := range []string{
+		"claude-haiku-5-5",
+		"claude-sonnet-5",
+		"claude-sonnet-5-5",
+		"claude-opus-5",
+		"claude-opus-5-5",
+		"claude-fable-5",
+		"claude-fable-5-1",
+		"claude-fable-5-2",
+		"claude-opus-4-7",
+		"claude-opus-4-8",
+	} {
+		t.Run(source, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{ZTAPIPublicationSnapshot: &relaycommon.ZTAPIPublicationSnapshot{SourceModel: source}}
+			for _, format := range []types.RelayFormat{
+				types.RelayFormatOpenAI,
+				types.RelayFormatClaude,
+				types.RelayFormatOpenAIResponses,
+			} {
+				out, err := ValidateAndNormalizeZTAPIReasoningJSON(info, []byte(`{"max_tokens":1024,"temperature":0,"top_p":0.9,"top_k":40}`), format)
+				require.NoError(t, err)
+				require.JSONEq(t, `{"max_tokens":1024}`, string(out))
+			}
+		})
+	}
+
+	// Claude 4.5 / 4.6 non-thinking models continue to honor caller temperature.
+	for _, legacy := range []string{"claude-haiku-4-5-20251001", "claude-sonnet-4-6", "claude-opus-4-6"} {
+		info := &relaycommon.RelayInfo{ZTAPIPublicationSnapshot: &relaycommon.ZTAPIPublicationSnapshot{SourceModel: legacy}}
+		out, err := ValidateAndNormalizeZTAPIReasoningJSON(info, []byte(`{"max_tokens":1024,"temperature":0.2,"top_p":0.9}`), types.RelayFormatClaude)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"max_tokens":1024,"temperature":0.2,"top_p":0.9}`, string(out))
+	}
+}
