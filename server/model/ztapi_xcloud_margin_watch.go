@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"math/bits"
 	"strings"
@@ -13,10 +14,16 @@ import (
 )
 
 var ErrXcloudSampleRouteUnavailable = errors.New("sample-priced route temporarily unavailable")
+var ErrXcloudSampleReconciliationUnavailable = fmt.Errorf("%w: statement reconciliation unavailable", ErrXcloudSampleRouteUnavailable)
 var errXcloudSampleEvidence = errors.New("invalid or ambiguous Xcloud debit evidence")
 
 const sampleWatchFreshness = 10 * time.Minute
+const sampleWatchBoundedGrace = 20 * time.Minute
 const sampleWatchPendingLimit = 32
+const sampleWatchReviewMaxCount = 16
+const sampleWatchReviewBudgetQuota int64 = 2_500_000 // 5 U retail (~3.18 U worst-case cash)
+const sampleWatchGraceMaxCount = 4
+const sampleWatchGraceBudgetQuota int64 = 500_000 // 1 U retail (~0.63 U worst-case cash)
 
 func sampleRouteChannel(model string) int {
 	switch model {
@@ -96,6 +103,107 @@ func lockSampleRoute(tx *gorm.DB, src string, ch int) (xcloudSampleRoute, error)
 	return r, err
 }
 
+type sampleRouteExposure struct {
+	activeCount        int
+	reviewCount        int
+	totalPendingCount  int
+	reviewQuota        int64
+	totalExposureQuota int64
+}
+
+func sampleSnapshotHasQuotaGuard(snapshot, source string, channel int) bool {
+	var snap struct {
+		PricePolicy       string
+		SourceModel       string
+		AllowedChannelIDs []int
+	}
+	return common.UnmarshalJsonStr(snapshot, &snap) == nil &&
+		snap.PricePolicy == "xcloud_token_quota_guard_v1" &&
+		snap.SourceModel == source &&
+		len(snap.AllowedChannelIDs) == 1 &&
+		snap.AllowedChannelIDs[0] == channel
+}
+
+func evaluateSampleRouteExposure(db *gorm.DB, sourceModel string, channelID int, now time.Time) (sampleRouteExposure, error) {
+	var exp sampleRouteExposure
+	var pending []xcloudSampleRequest
+	// Lock only monitoring rows after the route lock (settlement -> route -> sample).
+	err := db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("source_model = ? AND channel_id = ? AND status = ?", sourceModel, channelID, "pending").
+		Order("created_at").
+		Limit(sampleWatchPendingLimit + sampleWatchReviewMaxCount + 1).
+		Find(&pending).Error
+	if err != nil {
+		return exp, ErrXcloudSampleRouteUnavailable
+	}
+	if len(pending) == 0 {
+		return exp, nil
+	}
+	ids := make([]uint, 0, len(pending))
+	for _, item := range pending {
+		ids = append(ids, item.SettlementID)
+	}
+	var settlements []ZTAPIRequestSettlement
+	if err = db.Model(&ZTAPIRequestSettlement{}).
+		Select("id", "status", "reserved_quota", "charged_quota", "price_snapshot_json").
+		Where("id IN ?", ids).
+		Find(&settlements).Error; err != nil {
+		return exp, ErrXcloudSampleRouteUnavailable
+	}
+	byID := make(map[uint]ZTAPIRequestSettlement, len(settlements))
+	for _, s := range settlements {
+		byID[s.ID] = s
+	}
+	staleCutoff := now.Add(-sampleWatchFreshness)
+	for _, w := range pending {
+		exp.totalPendingCount++
+		s, ok := byID[w.SettlementID]
+		if !ok {
+			exp.activeCount++
+			if exp.activeCount >= sampleWatchPendingLimit || w.CreatedAt.Before(staleCutoff) {
+				return exp, ErrXcloudSampleRouteUnavailable
+			}
+			continue
+		}
+		hold := max(int64(0), max(s.ReservedQuota, s.ChargedQuota))
+		if exp.totalExposureQuota > math.MaxInt64-hold {
+			return exp, ErrXcloudSampleReconciliationUnavailable
+		}
+		exp.totalExposureQuota += hold
+
+		if s.Status == ZTAPISettlementPending {
+			// A request in financial review (e.g. HTTP 524 or client stream drop)
+			// keeps its worst-case reservation in escrow and releases its call slot.
+			// Only guarded reservations with bounded worst-case cost may stay parked
+			// past sampleWatchFreshness without blocking subsequent calls, subject to
+			// the route-level hard review budget.
+			guarded := sampleSnapshotHasQuotaGuard(s.PriceSnapshotJSON, sourceModel, channelID) && s.ReservedQuota > 0
+			if !guarded {
+				exp.activeCount++
+				if exp.activeCount >= sampleWatchPendingLimit || w.CreatedAt.Before(staleCutoff) {
+					return exp, ErrXcloudSampleRouteUnavailable
+				}
+				continue
+			}
+			exp.reviewCount++
+			if exp.reviewQuota > math.MaxInt64-s.ReservedQuota {
+				return exp, ErrXcloudSampleReconciliationUnavailable
+			}
+			exp.reviewQuota += s.ReservedQuota
+			if exp.reviewCount > sampleWatchReviewMaxCount || exp.reviewQuota > sampleWatchReviewBudgetQuota {
+				return exp, ErrXcloudSampleReconciliationUnavailable
+			}
+			continue
+		}
+
+		exp.activeCount++
+		if exp.activeCount >= sampleWatchPendingLimit || w.CreatedAt.Before(staleCutoff) {
+			return exp, ErrXcloudSampleRouteUnavailable
+		}
+	}
+	return exp, nil
+}
+
 func XcloudSampleRouteReady(db *gorm.DB, sourceModel string, channelID int) error {
 	if db == nil || channelID == 0 || sampleRouteChannel(sourceModel) != channelID {
 		return ErrXcloudSampleRouteUnavailable
@@ -105,13 +213,8 @@ func XcloudSampleRouteReady(db *gorm.DB, sourceModel string, channelID int) erro
 	if err != nil || r.PausedSettlementID != 0 || !ztapiSupplierSHA256Pattern.MatchString(r.CredentialSHA256) || r.ObservedAt < now.Add(-sampleWatchFreshness).Unix() || r.ObservedAt > now.Unix() {
 		return ErrXcloudSampleRouteUnavailable
 	}
-	var oldest []time.Time
-	// Use a current read after the route lock, not an older InnoDB snapshot.
-	err = db.Model(&xcloudSampleRequest{}).Clauses(clause.Locking{Strength: "UPDATE"}).Where("source_model = ? AND channel_id = ? AND status = ?", sourceModel, channelID, "pending").Order("created_at").Limit(sampleWatchPendingLimit).Pluck("created_at", &oldest).Error
-	if err != nil || len(oldest) >= sampleWatchPendingLimit || len(oldest) > 0 && oldest[0].Before(now.Add(-sampleWatchFreshness)) {
-		return ErrXcloudSampleRouteUnavailable
-	}
-	return nil
+	_, err = evaluateSampleRouteExposure(db, sourceModel, channelID, now)
+	return err
 }
 
 func sampleSourceForPublicModel(public string) string {
@@ -147,12 +250,32 @@ func trackSampleDispatch(tx *gorm.DB, row *ZTAPIRequestSettlement, ch, prior int
 	if !sampleSnapshotMatches(row.PriceSnapshotJSON, src, ch) || prior != 0 {
 		return ErrXcloudSampleRouteUnavailable
 	}
-	if err := XcloudSampleRouteReady(tx, src, ch); err != nil {
+	r, err := lockSampleRoute(tx, src, ch)
+	now := time.Now().UTC()
+	if err != nil || r.PausedSettlementID != 0 || !ztapiSupplierSHA256Pattern.MatchString(r.CredentialSHA256) || r.CredentialSHA256 != credential || r.ObservedAt > now.Unix() {
+		return ErrXcloudSampleRouteUnavailable
+	}
+	exp, err := evaluateSampleRouteExposure(tx, src, ch, now)
+	if err != nil {
 		return err
 	}
-	r, err := lockSampleRoute(tx, src, ch)
-	if err != nil || r.CredentialSHA256 != credential {
-		return ErrXcloudSampleRouteUnavailable
+	incoming := max(int64(0), row.ReservedQuota)
+	if r.ObservedAt >= now.Add(-sampleWatchFreshness).Unix() {
+		if exp.reviewCount > 0 && exp.reviewQuota+incoming > sampleWatchReviewBudgetQuota {
+			return ErrXcloudSampleReconciliationUnavailable
+		}
+	} else if r.ObservedAt >= now.Add(-sampleWatchBoundedGrace).Unix() {
+		// Short statement rate-limit window (HTTP 429): allow strictly bounded
+		// traffic only when this request's worst-case cost is pre-reserved under
+		// the token quota guard and total unverified route exposure stays under
+		// the hard 1 U grace cap.
+		if !sampleSnapshotHasQuotaGuard(row.PriceSnapshotJSON, src, ch) || incoming <= 0 ||
+			exp.totalPendingCount >= sampleWatchGraceMaxCount ||
+			exp.totalExposureQuota > sampleWatchGraceBudgetQuota-incoming {
+			return ErrXcloudSampleReconciliationUnavailable
+		}
+	} else {
+		return ErrXcloudSampleReconciliationUnavailable
 	}
 	return tx.Create(&xcloudSampleRequest{SettlementID: row.ID, SourceModel: src, ChannelID: ch, CredentialSHA256: credential, Status: "pending"}).Error
 }

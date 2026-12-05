@@ -173,6 +173,7 @@ type RelayInfo struct {
 
 	PriceData                   types.PriceData
 	ZTAPIPublicationSnapshot    *ZTAPIPublicationSnapshot
+	RequireDeliverableOutput    bool
 	ztapiImageSaleQuote         *types.ZTAPIImageSaleQuote
 	ztapiImageSaleInputSHA256   string
 	ztapiImageDeliveryFailed    bool

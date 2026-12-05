@@ -120,18 +120,32 @@ func command(args []string, out io.Writer) int {
 	}
 	root, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	lastHealthyAt := time.Now()
+	hadFailure := false
 	for {
 		ctx, cancel := context.WithTimeout(root, 90*time.Second)
 		r, e := run(ctx, args)
 		cancel()
+		now := time.Now()
 		fmt.Fprintf(out, "matched_or_replayed=%d unresolved=%d credential_heartbeats=%d withheld_models=%v\n", r.Recorded, r.Unresolved, r.Healthy, r.Blocked)
 		code := 0
 		if e != nil {
 			fmt.Fprintln(out, e)
+			hadFailure = true
+			stale := now.Sub(lastHealthyAt)
+			if watch && stale >= 7*time.Minute {
+				fmt.Fprintf(out, "warning: route_heartbeat_nearing_expiry=true stale_sec=%d\n", int(stale.Seconds()))
+			}
 			code = 1
 			if errors.Is(e, errBaselineSaved) || errors.Is(e, errDeltaOnly) {
 				code = 3
 			}
+		} else if r.Healthy > 0 {
+			if hadFailure {
+				fmt.Fprintf(out, "route_heartbeat_recovered=true stale_sec=%d\n", int(now.Sub(lastHealthyAt).Seconds()))
+				hadFailure = false
+			}
+			lastHealthyAt = now
 		}
 		if !watch || errors.Is(e, errQuarantineStorage) {
 			return code
@@ -147,6 +161,15 @@ func command(args []string, out io.Writer) int {
 
 func watchDelay(token string, err error) time.Duration {
 	h := sha256.Sum256([]byte(token))
+	var rl supplierRateLimitError
+	if errors.As(err, &rl) && rl.retryAfter > 0 {
+		jitter := time.Duration(int(h[1])%16) * time.Second
+		base := rl.retryAfter
+		if base < 120*time.Second {
+			base = 120 * time.Second
+		}
+		return base + jitter
+	}
 	if err != nil && strings.Contains(err.Error(), "HTTP 429") {
 		// Xcloud rate-limits /api/log/token per outbound IP across sibling groups.
 		// Back off well past the 60s window with wide jitter while staying inside the 10m route TTL.

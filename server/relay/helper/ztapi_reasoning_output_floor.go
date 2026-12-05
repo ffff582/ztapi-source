@@ -38,7 +38,8 @@ func ztapiModelReasonsByDefault(sourceModel string) bool {
 
 func ztapiClaudeChatReasonsByDefault(sourceModel string) bool {
 	sourceModel = strings.ToLower(strings.TrimSpace(sourceModel))
-	return strings.HasPrefix(sourceModel, "claude-sonnet-") ||
+	return strings.HasPrefix(sourceModel, "claude-haiku-5") ||
+		strings.HasPrefix(sourceModel, "claude-sonnet-") ||
 		strings.HasPrefix(sourceModel, "claude-opus-") ||
 		strings.HasPrefix(sourceModel, "claude-fable-")
 }

@@ -47,9 +47,10 @@ const (
 	ErrorCodeModelPriceError         ErrorCode = "model_price_error"
 	ErrorCodeInvalidApiType          ErrorCode = "invalid_api_type"
 	ErrorCodeJsonMarshalFailed       ErrorCode = "json_marshal_failed"
-	ErrorCodeDoRequestFailed         ErrorCode = "do_request_failed"
-	ErrorCodeRequestQueueUnavailable ErrorCode = "request_queue_unavailable"
-	ErrorCodeGetChannelFailed        ErrorCode = "get_channel_failed"
+	ErrorCodeDoRequestFailed           ErrorCode = "do_request_failed"
+	ErrorCodeRequestQueueUnavailable   ErrorCode = "request_queue_unavailable"
+	ErrorCodeReconciliationUnavailable ErrorCode = "reconciliation_unavailable"
+	ErrorCodeGetChannelFailed          ErrorCode = "get_channel_failed"
 	ErrorCodeGenRelayInfoFailed      ErrorCode = "gen_relay_info_failed"
 
 	// channel error

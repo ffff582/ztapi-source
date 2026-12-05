@@ -29,6 +29,36 @@ type wireRow struct {
 var errQuarantineStorage = errors.New("cannot persist route quarantine; stop and review the state volume")
 
 const supplierLogTypeError = 5
+const supplierLogTypeConsume = 2
+
+func isSupplierZeroQuotaErrorRow(row object, kind int, quota int64) bool {
+	if quota != 0 {
+		return false
+	}
+	if kind == supplierLogTypeError {
+		return true
+	}
+	if kind != supplierLogTypeConsume {
+		return false
+	}
+	// Xcloud /v1/responses records failed streams (response.failed) as type=2,
+	// quota=0 with stream_status.status="error" / response_status="failed".
+	var other object
+	raw := row["other"]
+	if str, ok := field[string](row, "other"); ok {
+		raw = []byte(str)
+	}
+	if len(raw) == 0 || bytes.Equal(raw, []byte("null")) || common.Unmarshal(raw, &other) != nil {
+		return false
+	}
+	streamStatus, ok := field[object](other, "stream_status")
+	if !ok {
+		return false
+	}
+	status, _ := field[string](streamStatus, "status")
+	respStatus, _ := field[string](streamStatus, "response_status")
+	return status == "error" || respStatus == "failed"
+}
 
 // Check every visible gateway ID against the model registry before filtering by
 // model name. A changed label must not hide a revision of a registered request.
@@ -166,7 +196,7 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 			badRoute[owner] = true
 			continue
 		}
-		if kind == supplierLogTypeError && q == 0 && ops.reviewedNoCharge != nil {
+		if isSupplierZeroQuotaErrorRow(row, kind, q) && ops.reviewedNoCharge != nil {
 			reviewed, err := ops.reviewedNoCharge(owner, channel, b.KeySHA256, id)
 			if err == nil && reviewed {
 				continue // A reviewed error is not a supplier debit.

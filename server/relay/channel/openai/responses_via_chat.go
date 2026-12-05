@@ -125,6 +125,35 @@ func newResponsesViaChatID(prefix string) string {
 	return prefix + strings.ReplaceAll(common.GetUUID(), "-", "")
 }
 
+func hasDeliverableResponsesOutput(output []map[string]any) bool {
+	for _, item := range output {
+		switch item["type"] {
+		case "message":
+			if parts, ok := item["content"].([]map[string]any); ok {
+				for _, part := range parts {
+					if txt, _ := part["text"].(string); txt != "" {
+						return true
+					}
+				}
+			}
+		case "function_call", "custom_tool_call":
+			if name, _ := item["name"].(string); name != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func newEmptyResponsesViaChatError() *types.NewAPIError {
+	return types.NewErrorWithStatusCode(
+		fmt.Errorf("upstream completed without deliverable response text or tool calls"),
+		types.ErrorCodeEmptyResponse,
+		http.StatusBadGateway,
+		types.ErrOptionWithSkipRetry(),
+	)
+}
+
 func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response, customTools map[string]bool, names ...map[string]openaicompat.ResponsesToolName) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		return nil, types.NewOpenAIError(fmt.Errorf("invalid response"), types.ErrorCodeBadResponse, http.StatusInternalServerError)
@@ -193,6 +222,9 @@ func OaiChatToResponsesHandler(c *gin.Context, info *relaycommon.RelayInfo, resp
 		// Flagged as a local count, so managed billing parks it for review
 		// instead of charging an estimate.
 		usage = service.ResponseText2Usage(c, text.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
+	}
+	if !hasDeliverableResponsesOutput(output) && (finishReason == "length" || (info != nil && info.RequireDeliverableOutput)) {
+		return nil, newEmptyResponsesViaChatError()
 	}
 	status, incomplete := responsesViaChatStatus(finishReason)
 	createdAt := time.Now().Unix()
@@ -502,6 +534,13 @@ func OaiChatToResponsesStreamHandler(c *gin.Context, info *relaycommon.RelayInfo
 	stream.start()
 	stream.closeOpen()
 	stream.closeCalls()
+	if !hasDeliverableResponsesOutput(stream.output) && (finishReason == "length" || (info != nil && info.RequireDeliverableOutput)) {
+		emptyErr := newEmptyResponsesViaChatError()
+		failed := responsesViaChatEnvelope(info, stream.id, stream.createdAt, "failed", nil, stream.output, usage)
+		failed["error"] = map[string]any{"code": string(types.ErrorCodeEmptyResponse), "message": "The upstream model did not produce response text or tool calls."}
+		stream.emit("response.failed", map[string]any{"response": failed})
+		return nil, emptyErr
+	}
 	if usage == nil {
 		// Flagged as a local count, so managed billing parks it for review
 		// instead of charging an estimate.
@@ -630,6 +669,9 @@ func OaiChatStreamToNonStreamResponsesHandler(c *gin.Context, info *relaycommon.
 
 	stream.closeOpen()
 	stream.closeCalls()
+	if !hasDeliverableResponsesOutput(stream.output) && (finishReason == "length" || (info != nil && info.RequireDeliverableOutput)) {
+		return nil, newEmptyResponsesViaChatError()
+	}
 	if usage == nil {
 		usage = service.ResponseText2Usage(c, stream.usageText.String(), info.UpstreamModelName, info.GetEstimatePromptTokens())
 	}

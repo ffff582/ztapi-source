@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -79,6 +81,38 @@ func readClient(rt http.RoundTripper) *http.Client {
 	return &http.Client{Transport: rt, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+type supplierRateLimitError struct {
+	retryAfter time.Duration
+}
+
+func (e supplierRateLimitError) Error() string {
+	return "supplier read returned HTTP 429; watermark unchanged"
+}
+
+func parseSupplierRetryAfter(raw string, now time.Time) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if sec, err := strconv.Atoi(raw); err == nil && sec > 0 {
+		return clampRetryAfter(time.Duration(sec) * time.Second)
+	}
+	if t, err := http.ParseTime(raw); err == nil && t.After(now) {
+		return clampRetryAfter(t.Sub(now))
+	}
+	return 0
+}
+
+func clampRetryAfter(d time.Duration) time.Duration {
+	if d < 65*time.Second {
+		return 65 * time.Second
+	}
+	if d > 300*time.Second {
+		return 300 * time.Second
+	}
+	return d
+}
+
 func read(ctx context.Context, c *http.Client, path, key string) (object, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+path, nil)
 	if err != nil {
@@ -93,6 +127,9 @@ func read(ctx context.Context, c *http.Client, path, key string) (object, error)
 		return nil, errors.New("supplier read unavailable")
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, supplierRateLimitError{retryAfter: parseSupplierRetryAfter(res.Header.Get("Retry-After"), time.Now())}
+	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("supplier read returned HTTP %d; watermark unchanged", res.StatusCode)
 	}

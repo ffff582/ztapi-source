@@ -13,12 +13,17 @@ import (
 
 func TestPollReviewedZeroChargeErrorReceipt(t *testing.T) {
 	const zeroError = `{"id":7,"type":5,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0}`
+	const zeroFailedStream = `{"id":7,"type":2,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0,"other":"{\"stream_status\":{\"end_reason\":\"eof\",\"response_status\":\"failed\",\"status\":\"error\"}}"}`
+	const zeroNormalConsume = `{"id":7,"type":2,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0}`
 	for _, tt := range []struct {
 		name, rows             string
 		reviewed, lookupError  bool
 		healthy, resultIsDebit bool
 	}{
 		{name: "reviewed zero error", rows: zeroError, reviewed: true, healthy: true},
+		{name: "reviewed zero failed stream type 2", rows: zeroFailedStream, reviewed: true, healthy: true},
+		{name: "unreviewed zero failed stream type 2", rows: zeroFailedStream},
+		{name: "zero consume without error status fails closed", rows: zeroNormalConsume, reviewed: true},
 		{name: "unreviewed zero error", rows: zeroError},
 		{name: "review lookup fails closed", rows: zeroError, lookupError: true},
 		{name: "missing amount", rows: strings.Replace(zeroError, `,"quota":0`, ``, 1), reviewed: true},

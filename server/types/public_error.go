@@ -58,7 +58,7 @@ func isLocalPublicCode(code ErrorCode) bool {
 		ErrorCodeHostedToolBillingUnavailable,
 		ErrorCodeCountTokenFailed, ErrorCodeModelPriceError, ErrorCodeInvalidApiType,
 		ErrorCodeJsonMarshalFailed, ErrorCodeDoRequestFailed, ErrorCodeGetChannelFailed,
-		ErrorCodeRequestQueueUnavailable,
+		ErrorCodeRequestQueueUnavailable, ErrorCodeReconciliationUnavailable,
 		ErrorCodeGenRelayInfoFailed, ErrorCodeChannelNoAvailableKey,
 		ErrorCodeChannelParamOverrideInvalid, ErrorCodeChannelHeaderOverrideInvalid,
 		ErrorCodeChannelModelMappedError, ErrorCodeChannelAwsClientError,
@@ -138,6 +138,8 @@ func (e *NewAPIError) ToPublicOpenAIError() OpenAIError {
 		result.Message = "The requested tool or cache policy has no approved billing contract. This request was not sent upstream. Use a supported platform tool or cache policy."
 	} else if e.errorCode == ErrorCodeRequestQueueUnavailable && e.localOrigin {
 		result.Message = "The model request queue is busy or temporarily unavailable. This request was not sent upstream; please retry later."
+	} else if e.errorCode == ErrorCodeReconciliationUnavailable && e.localOrigin {
+		result.Message = "The model route is temporarily paused because upstream billing reconciliation is unavailable. This request was not sent upstream; please retry later."
 	} else if e.localOrigin {
 		result.Message = "The request could not be validated or prepared locally. Check the request parameters and usage-log request ID."
 	} else if e.errorType != ErrorTypeNewAPIError {
@@ -186,6 +188,8 @@ func publicLocalErrorMessage(code ErrorCode, status int, internal string) string
 		return "The request was declined under the model safety policy. Check the request's usage and settlement record."
 	case ErrorCodeModelNotFound, ErrorCodeGetChannelFailed, ErrorCodeModelPriceError, ErrorCodeChannelNoAvailableKey:
 		return "The selected model is currently unavailable for this request. Check the model ID and request ID in usage logs."
+	case ErrorCodeEmptyResponse:
+		return "The upstream model returned HTTP 200 without deliverable text or tool calls. Check the request ID in usage logs."
 	default:
 		if status >= 400 && status < 500 {
 			return "The request could not be validated or prepared locally. Check the request parameters and usage-log request ID."

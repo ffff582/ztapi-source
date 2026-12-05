@@ -21,6 +21,7 @@ func TestReasoningOutputFloorRaisesTinyCapsOfReasoningModels(t *testing.T) {
 		{"gpt-5.5", `{"max_tokens":5}`, "max_tokens", types.RelayFormatOpenAI},
 		{"gpt-5-mini", `{"max_completion_tokens":16}`, "max_completion_tokens", types.RelayFormatOpenAI},
 		{"glm-5.3", `{"max_tokens":32}`, "max_tokens", types.RelayFormatOpenAI},
+		{"claude-haiku-5-5", `{"max_tokens":700}`, "max_tokens", types.RelayFormatOpenAI},
 		{"claude-sonnet-5", `{"max_tokens":64}`, "max_tokens", types.RelayFormatOpenAI},
 		{"claude-opus-5", `{"max_completion_tokens":64}`, "max_completion_tokens", types.RelayFormatOpenAI},
 		{"claude-fable-5", `{"max_tokens":16}`, "max_tokens", types.RelayFormatOpenAI},

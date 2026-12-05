@@ -604,6 +604,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry(), types.ErrOptionWithNoRecordErrorLog())
 	}
 	if err := service.BeginZTAPIBillingAttempt(info, req.URL.Path); err != nil {
+		if errors.Is(err, model.ErrXcloudSampleReconciliationUnavailable) {
+			return nil, types.NewErrorWithStatusCode(err, types.ErrorCodeReconciliationUnavailable, http.StatusServiceUnavailable,
+				types.ErrOptionWithLocalOrigin(), types.ErrOptionWithSkipRetry())
+		}
 		if errors.Is(err, model.ErrXcloudSampleRouteUnavailable) {
 			return nil, ztapiAdmissionError("model route temporarily unavailable", http.StatusServiceUnavailable)
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	openaichannel "github.com/QuantumNous/new-api/relay/channel/openai"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -29,6 +30,7 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	chatRequest := conversion.Request
 	clientStream := info.IsStream
 	upstreamStream := clientStream || helper.ShouldXcloudResponsesStreamUpstream(info)
+	info.RequireDeliverableOutput = true
 	if upstreamStream {
 		chatRequest.Stream = common.GetPointer(true)
 		// Managed billing settles only on supplier-reported usage.
@@ -95,6 +97,9 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	respIsEventStream := strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
 	if httpResp.StatusCode != http.StatusOK {
 		newAPIError := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+		if newAPIError != nil && model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) {
+			types.ErrOptionWithSkipRetry()(newAPIError)
+		}
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 		return nil, newAPIError
 	}
