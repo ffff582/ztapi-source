@@ -404,8 +404,12 @@ def check_created(obj,cid,role,body,rev):
 
 def topology_pin(objs):
     # This comparison is in memory only; never emit Docker inspect/Env.
+    # Docker does not promise an ordering for the full mount records.
+    def mount_set(obj):
+        return sorted(json.dumps(m,sort_keys=True,separators=(",",":")) for m in obj["Mounts"])
+
     return {k:(o["Id"],o["Image"],o["RestartCount"],o["State"]["StartedAt"],o["State"]["Pid"],
-               o["Name"],o["Mounts"],o["NetworkSettings"]["Networks"],o["Config"],o["HostConfig"])
+               o["Name"],mount_set(o),o["NetworkSettings"]["Networks"],o["Config"],o["HostConfig"])
             for k,o in objs.items()}
 
 

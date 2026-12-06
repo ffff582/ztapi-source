@@ -76,6 +76,20 @@ def proc_executable(path,*,follow_symlinks=True):
 
 
 class StageTest(unittest.TestCase):
+    def test_topology_pin_ignores_only_mount_permutation(self):
+        current = old("site")
+        rotated = copy.deepcopy(current)
+        rotated["Mounts"].reverse()
+        self.assertNotEqual(current["Mounts"], rotated["Mounts"])
+        expected = s.topology_pin({"site": current})
+        self.assertEqual(expected, s.topology_pin({"site": rotated}))
+        for field, new in (("Source", "/not-the-original"), ("RW", not rotated["Mounts"][0]["RW"])):
+            changed = copy.deepcopy(rotated)
+            changed["Mounts"][0][field] = new
+            self.assertNotEqual(expected, s.topology_pin({"site": changed}))
+        rotated["Mounts"].append(copy.deepcopy(rotated["Mounts"][0]))
+        self.assertNotEqual(expected, s.topology_pin({"site": rotated}))
+
     def test_host_release_inputs_read_the_fixed_witness(self):
         with patch.object(s, "trusted_dir") as directory, patch.object(s, "protected", return_value=b'{"release":"pinned"}') as read:
             self.assertEqual(s.HostFiles().release_inputs(), {"release":"pinned"})

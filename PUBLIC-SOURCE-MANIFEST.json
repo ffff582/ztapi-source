@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "4f54af1a491d5f0e03501f9c044ee942fa6137a7",
+  "release_commit": "6f160f9edaa87252d9ad5b866010a4d52fb61f8e",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-4f54af1a491d5f0e03501f9c044ee942fa6137a7",
+  "source_tag": "production-6f160f9edaa87252d9ad5b866010a4d52fb61f8e",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "cf0090d3128f2e2eb30bc6fe82fa1a3e7f5d5ff401cd07acd894f7580b4d1bed",
+      "sha256": "d5d34e877b813fe1ba3007aafb5d116f92a92c5fe6f7e9156e6220795f03d410",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "0a29f00b3d909a660d1371068eacae8949cfcf70fe8b0b3d73c013d68e64cf9c",
+      "sha256": "27efe8742ec5123ed7daef0452cd3a81511c5ac1a0ae67ed6697ceeaf5bb49ea",
       "size": 942
     },
     {
@@ -7776,8 +7776,8 @@
     },
     {
       "path": "server/support/deploy/gray_stage.py",
-      "sha256": "077b4b9938abddfc6b5f18976ae171601e5c4e1e9ffbd67ff772f0406d27b348",
-      "size": 25439
+      "sha256": "252a33a8408cdb4ee2962df7862c727cc89cd9e8a31e7688c5b1ccd3796143de",
+      "size": 25631
     },
     {
       "path": "server/support/deploy/gray_terms.py",
@@ -7821,8 +7821,8 @@
     },
     {
       "path": "server/support/deploy/test_gray_stage.py",
-      "sha256": "f4b594fa0f0079acb6306c67b268ff5a2710924987b52ce157053e7fdfe2b9a4",
-      "size": 24127
+      "sha256": "4245cd61937a837329caeb850092e9eaaa39ba2f87efd4f36919ff9e1792ba20",
+      "size": 24900
     },
     {
       "path": "server/support/deploy/test_release.py",
