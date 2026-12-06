@@ -284,7 +284,13 @@ func (w *Worker) inspectGrayMedia(ctx context.Context, r inbox) (grayMedia, erro
 	}
 	// Inspect exactly the canonical pixels that will later accompany the text.
 	copy := *safe
+	// An uncertain first read cannot be superseded without this worker's full
+	// privacy policy, including configured credentials. Neither read is logged.
+	ctx = context.WithValue(ctx, grayOCRPrivacyKey{}, func(s string) bool { return unsafeImageText(w, s) })
 	text, err := w.cfg.LocalOCR(ctx, &copy)
+	if errors.Is(err, errPrivateMedia) {
+		return grayMedia{}, errPrivateMedia
+	}
 	if err != nil || ctx.Err() != nil || !trustOCRText(text) {
 		return grayMedia{}, errUnsafeImage
 	}

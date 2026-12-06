@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "72f0bfd1c6def90a8bb7a2f77d690f01534a7ce8",
+  "release_commit": "b7d7069fa3ab6f513c4568c57b522aa5f805cef0",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-72f0bfd1c6def90a8bb7a2f77d690f01534a7ce8",
+  "source_tag": "production-b7d7069fa3ab6f513c4568c57b522aa5f805cef0",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "7c6004ebb3f72cbe11ab7c208107155287240ca475c3af35d43f69560dbb2502",
+      "sha256": "13cf90c4a9edbec6638c906f34e45046ed268cc32f43e179571b2878d433df25",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "a590638554d21b1734416b41de195dda339758c4922b29f4bc9761c980874879",
+      "sha256": "d57afc5c2719f7d40d6fb5eabb358cc493fa82059df5181f33f268b60141fd86",
       "size": 942
     },
     {
@@ -7916,8 +7916,8 @@
     },
     {
       "path": "server/support/telegram/admission.go",
-      "sha256": "998c08f1fc5f1ef8c2ca345207647fec8f9cc16103a69165bf02f8b70c85084c",
-      "size": 12773
+      "sha256": "8c0d97617eefb747f707f8f5f33d07887e255ee6f82d88496f327e62ac084a06",
+      "size": 13111
     },
     {
       "path": "server/support/telegram/admission_gray_test.go",
@@ -8021,13 +8021,23 @@
     },
     {
       "path": "server/support/telegram/ocr.go",
-      "sha256": "cadc3820618a4d2adba22a36daaac5e02743231cb4a712d678f8fee12a2403ea",
-      "size": 11808
+      "sha256": "b5db70abb8b984c0f474529bfd67b780fdaebb615385d74f51f6dadcbf9cf1f4",
+      "size": 11127
     },
     {
       "path": "server/support/telegram/ocr_local_test.go",
       "sha256": "7484a9c807920b19c5db64b6df9b1b6f909aa0c65bc0ca0901558caaaca5c057",
       "size": 3396
+    },
+    {
+      "path": "server/support/telegram/ocr_reread.go",
+      "sha256": "9f017bb6fd75751f7a207d646cc74568c0e6243fc9076e159a646267e74d29c3",
+      "size": 5929
+    },
+    {
+      "path": "server/support/telegram/ocr_reread_test.go",
+      "sha256": "2ceb51047bccb786cd68fed79c2e15a5bd782a1775c24bf5a0b50e07a2510014",
+      "size": 3294
     },
     {
       "path": "server/support/telegram/ocr_test.go",

@@ -318,39 +318,16 @@ func LocalTesseractOCR(ctx context.Context, in *support.ImageInput) (string, err
 	if !errors.As(err, &status) || status.ExitCode() != 4 {
 		return "", errUnsafeImage
 	}
-	out := &cappedBuffer{limit: 128 << 10}
-	if run(bytes.NewReader(raw), out, "/usr/bin/tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--dpi", "300", "--psm", "11", "tsv") != nil {
-		return "", errUnsafeImage
-	}
-	return trustedTSV(out.String())
-}
-
-func trustedTSV(tsv string) (string, error) {
-	lines := strings.Split(strings.TrimSpace(tsv), "\n")
-	if len(lines) < 2 || strings.TrimSpace(lines[0]) != "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext" {
-		return "", errUnsafeImage
-	}
-	var words []string
-	for _, line := range lines[1:] {
-		f := strings.SplitN(strings.TrimSuffix(line, "\r"), "\t", 12)
-		if len(f) != 12 {
+	read := func(pixels []byte) (string, error) {
+		out := &cappedBuffer{limit: 128 << 10}
+		if run(bytes.NewReader(pixels), out, "/usr/bin/tesseract", "stdin", "stdout", "-l", "chi_sim+eng", "--dpi", "300", "--psm", "11", "tsv") != nil {
 			return "", errUnsafeImage
 		}
-		if f[0] != "5" {
-			if f[0] != "1" && f[0] != "2" && f[0] != "3" && f[0] != "4" {
-				return "", errUnsafeImage
-			}
-			continue
-		}
-		conf, e := strconv.ParseFloat(f[10], 64)
-		if e != nil || !(conf >= 80 && conf <= 100) || strings.TrimSpace(f[11]) == "" {
-			return "", errUnsafeImage
-		}
-		words = append(words, f[11])
+		return out.String(), nil
 	}
-	s := strings.Join(words, " ")
-	if !trustOCRText(s) {
+	tsv, err := read(raw)
+	if err != nil {
 		return "", errUnsafeImage
 	}
-	return s, nil
+	return grayOCRResult(ctx, raw, image.Rect(0, 0, c.Width, c.Height), tsv, read)
 }
