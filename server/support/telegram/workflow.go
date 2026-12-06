@@ -171,7 +171,7 @@ func (w *Worker) ownerCase(ctx context.Context, row inbox) error {
 	text := "未核验身份的线索 " + entry.ID + " 已结束。这不表示退款、修复或平台账户核验已经完成。"
 	if row.Command == "case_reply" {
 		body := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(row.Text, parts[0])), parts[1]))
-		if unsupportedClaim.MatchString(body) || falseOperation.MatchString(body) || w.hasCredentials(body) {
+		if w.unsafeAuthored(body, true) {
 			return w.complete(ctx, row, "未发送：回复不能包含凭据或无法核实的退款、修复、后台处理声明。", "notice")
 		}
 		text = "负责人对未核验身份线索 " + entry.ID + " 的回复：\n" + body

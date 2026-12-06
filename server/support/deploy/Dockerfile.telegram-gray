@@ -1,0 +1,24 @@
+FROM scratch AS site
+ARG REVISION
+LABEL org.opencontainers.image.revision="${REVISION}"
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY ztapi-support /ztapi-support
+USER 10001:10001
+ENTRYPOINT ["/ztapi-support"]
+
+FROM scratch AS runtime
+ARG REVISION
+LABEL org.opencontainers.image.revision="${REVISION}"
+# Approved, minimized Linux rootfs with CLI, loader/libs, timeout and eng+chi_sim.
+ADD ocr-rootfs.tar /
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+COPY ztapi-telegram-support /ztapi-telegram-support
+ENV PATH=/usr/bin:/bin OMP_THREAD_LIMIT=1
+USER 10001:10001
+ENTRYPOINT ["/ztapi-telegram-support"]
+
+FROM runtime AS verification
+COPY telegram.test /checks/telegram
+COPY support.test /checks/support
+
+FROM runtime AS release

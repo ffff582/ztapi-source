@@ -49,7 +49,7 @@ func (b *TelegramBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in bridgeapi.Request
-	if common.RejectDuplicateJsonObjectMembers(bytes.NewReader(raw)) != nil || common.DecodeJsonStrict(bytes.NewReader(raw), &in) != nil || !validBridgeRequest(in) {
+	if common.RejectDuplicateJsonObjectMembers(bytes.NewReader(raw)) != nil || common.DecodeJsonStrict(bytes.NewReader(raw), &in) != nil || !validBridgeRequest(in) || !grayWireFields(in.Action, raw) {
 		fail(w, 400, "invalid_bridge_payload")
 		return
 	}
@@ -89,14 +89,27 @@ func (b *TelegramBridge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		storeFailure(w, err)
 		return
 	}
-	send(w, 200, out)
+	switch in.Action {
+	case "public_model_health":
+		send(w, 200, map[string]*bridgeapi.PublicHealth{"public_health": out.PublicHealth})
+	case "public_diagnose_request":
+		send(w, 200, map[string]*bridgeapi.PublicDiagnosis{"public_diagnosis": out.PublicDiagnosis})
+	default:
+		send(w, 200, out)
+	}
 }
 
 func validBridgeRequest(in bridgeapi.Request) bool {
-	if in.TelegramID < 0 || len(in.Token) > 64 || len(in.RequestID) > 128 || len(in.EventID) > 64 || !boundedText(in.Content, 4000) || !boundedText(in.DisplayName, 128) || len(in.Username) > 64 {
+	if in.TelegramID < 0 || len(in.Token) > 64 || (in.Action != "public_diagnose_request" && len(in.RequestID) > 128) || len(in.EventID) > 64 || !boundedText(in.Content, 4000) || !boundedText(in.DisplayName, 128) || len(in.Username) > 64 || (in.Action != "public_model_health" && in.Model != "") {
 		return false
 	}
 	switch in.Action {
+	case "public_model_health":
+		return grayModelName.MatchString(in.Model) && in == (bridgeapi.Request{Action: in.Action, Model: in.Model, TelegramID: in.TelegramID})
+	case "public_diagnose_request":
+		return in == (bridgeapi.Request{Action: in.Action, RequestID: in.RequestID, TelegramID: in.TelegramID})
+	case "private_account_snapshot":
+		return in.TelegramID > 0 && in == (bridgeapi.Request{Action: in.Action, TelegramID: in.TelegramID})
 	case "claim_binding":
 		return in.TelegramID > 0 && in.Token != "" && in.RequestID == "" && in.Content == "" && in.EventID == "" && in.IdempotencyKey == ""
 	case "binding_status", "recent_requests":
@@ -120,6 +133,8 @@ func (b *TelegramBridge) Execute(ctx context.Context, in bridgeapi.Request) (bri
 		return out, ErrConflict
 	}
 	switch in.Action {
+	case "public_model_health", "public_diagnose_request", "private_account_snapshot":
+		return b.executeGray(ctx, in)
 	case "claim_binding":
 		expires, err := b.claimBinding(ctx, in.TelegramID, in.Token, in.Username, in.DisplayName)
 		out.Pending = err == nil

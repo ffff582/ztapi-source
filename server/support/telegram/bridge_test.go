@@ -23,7 +23,7 @@ const testBridgeEndpoint = "http://ztapi-support-20261102:3012/internal/telegram
 const testBindingGeneration = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 func TestBridgeClientAllowsOnlyOwnedBlueGreenEndpoints(t *testing.T) {
-	for _, host := range []string{"ztapi-support-20261102", "ztapi-support-experience-20261102", "ztapi-support-experience-20261102-candidate"} {
+	for _, host := range []string{"ztapi-support-20261102", "ztapi-support-experience-20261102", "ztapi-support-experience-20261102-candidate", "ztapi-support-gray-20261206", "ztapi-support-gray-20261206-candidate"} {
 		_, err := NewBridgeClient("http://"+host+":3012"+bridgeapi.Path, []byte(strings.Repeat("x", 32)), nil)
 		if err != nil {
 			t.Fatalf("owned rollout endpoint rejected: %s: %v", host, err)
@@ -31,6 +31,28 @@ func TestBridgeClientAllowsOnlyOwnedBlueGreenEndpoints(t *testing.T) {
 	}
 	if _, err := NewBridgeClient("http://ztapi-support-evil.example:3012"+bridgeapi.Path, []byte(strings.Repeat("x", 32)), nil); err == nil {
 		t.Fatal("arbitrary support-looking host accepted")
+	}
+}
+
+func TestGrayBridgeSignsReadOnlyOperations(t *testing.T) {
+	attempts := 0
+	c, err := NewBridgeClient(testBridgeEndpoint, []byte(strings.Repeat("t", 32)), &http.Client{Transport: testTransport(func(r *http.Request) (*http.Response, error) {
+		if r.Header.Get(bridgeapi.HeaderSignature) == "" || r.Method != http.MethodPost {
+			t.Fatal("unsigned read")
+		}
+		attempts++
+		return testResponse(200, `{"success":true,"data":{}}`), nil
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"public_model_health", "public_diagnose_request", "private_account_snapshot"} {
+		if _, err = c.Execute(context.Background(), bridgeapi.Request{Action: name}); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+	if _, err = c.Execute(context.Background(), bridgeapi.Request{Action: "adjust_balance"}); err == nil || attempts != 3 {
+		t.Fatal("read-only action scope changed")
 	}
 }
 

@@ -35,6 +35,8 @@ type Worker struct {
 	poll                 pollState
 	pollPhase            string
 	pollProgress         time.Time
+	grayImages           [3]grayMedia // bounded hot cache; queued media can be revalidated after restart
+	grayReady            bool
 }
 
 func NewWorker(cfg Config, db *gorm.DB, store *support.Store, provider support.Provider, knowledge func(context.Context, string) (string, error), client *Client) (*Worker, error) {
@@ -191,6 +193,9 @@ func (w *Worker) ingest(ctx context.Context, updates []Update) error {
 		return errors.New("Telegram update batch too large")
 	}
 	sort.Slice(updates, func(i, j int) bool { return updates[i].UpdateID < updates[j].UpdateID })
+	if w.cfg.GrayChatID != 0 {
+		return w.ingestWithAdmission(ctx, updates)
+	}
 	err := w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var state cursor
 		if err := tx.Where("id = ?", 1).Take(&state).Error; err != nil {
@@ -204,19 +209,8 @@ func (w *Worker) ingest(ctx context.Context, updates []Update) error {
 				return errors.New("invalid update")
 			}
 			row := w.capture(update)
-			insert := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
-			if insert.Error != nil {
-				return insert.Error
-			}
-			if insert.RowsAffected > 0 && row.Command == "welcome" {
-				if err := w.queueWelcome(ctx, tx, row); err != nil {
-					return err
-				}
-			}
-			if insert.RowsAffected > 0 && row.Command != "welcome" && (row.Directed || row.Command != "") {
-				if err := tx.Create(&outbox{Key: replyKey(row.UpdateID), UpdateID: row.UpdateID, ChatID: row.ChatID, MessageID: row.MessageID, ThreadID: row.ThreadID, Text: interruptedReply, Kind: "reply", State: "held", NextAttemptAt: w.now(), CreatedAt: w.now()}).Error; err != nil {
-					return err
-				}
+			if err := w.persistCapture(ctx, tx, row, ""); err != nil {
+				return err
 			}
 			state.Offset = update.UpdateID + 1
 		}
@@ -226,6 +220,23 @@ func (w *Worker) ingest(ctx context.Context, updates []Update) error {
 		return errors.New("Telegram updates were not durably admitted")
 	}
 	return nil
+}
+
+func (w *Worker) persistCapture(ctx context.Context, tx *gorm.DB, row inbox, notice string) error {
+	insert := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&row)
+	if insert.Error != nil || insert.RowsAffected == 0 {
+		return insert.Error
+	}
+	if row.Command == "welcome" {
+		return w.queueWelcome(ctx, tx, row)
+	}
+	state, kind, body := "held", "reply", interruptedReply
+	if notice != "" {
+		state, kind, body = "pending", "notice", notice
+	} else if !row.Directed && row.Command == "" {
+		return nil
+	}
+	return tx.Create(&outbox{Key: replyKey(row.UpdateID), UpdateID: row.UpdateID, ChatID: row.ChatID, MessageID: row.MessageID, ThreadID: row.ThreadID, Text: body, Kind: kind, State: state, NextAttemptAt: w.now(), CreatedAt: w.now()}).Error
 }
 
 func (w *Worker) capture(update Update) inbox {
@@ -275,6 +286,13 @@ func (w *Worker) capture(update Update) inbox {
 			row.OtherTarget = true
 		}
 	}
+	if w.isGray(row) {
+		for _, mention := range grayMention.FindAllString(text, -1) {
+			if !strings.EqualFold(mention, "@"+w.cfg.BotUsername) {
+				row.OtherTarget = true
+			}
+		}
+	}
 	row.Credential = w.hasCredentials(text)
 	row.Sensitive = sensitive(text)
 	row.Invalid = !utf8.ValidString(text) || utf8.RuneCountInString(text) > 4000
@@ -287,9 +305,16 @@ func (w *Worker) capture(update Update) inbox {
 		row.BindToken = ""
 	}
 	if len(m.Photo) > 0 {
+		var largest int64
 		for _, photo := range m.Photo {
-			if row.FileID == "" || photo.Width*photo.Height > 0 {
+			if photo.Width < 0 || photo.Height < 0 || photo.Width > 20000 || photo.Height > 20000 {
+				row.Invalid = true
+				continue
+			}
+			area := int64(photo.Width) * int64(photo.Height)
+			if row.FileID == "" || area > largest {
 				row.FileID, row.FileSize = photo.FileID, photo.FileSize
+				largest = area
 			}
 		}
 		row.MIMEType = "image/jpeg"
@@ -315,10 +340,17 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 			return errors.New("Telegram interrupted receipt unavailable")
 		}
 		text := interruptedReply
+		if row.GrayPublicEvidence != "" {
+			return w.grayComplete(cleanup, row, "gray_notice", row.GrayPublicEvidence, "")
+		}
 		if result.Reply.Role == "assistant" {
 			text = w.safeAnswer(row, result.Reply.Content)
 		}
 		return w.complete(cleanup, row, text, "answer")
+	}
+	gray := w.isGray(row)
+	if gray && row.Command != "support_on" && row.Command != "support_off" && !row.ContextPrepared {
+		return w.complete(ctx, row, busyReply, "notice")
 	}
 	if row.Command == "support_on" || row.Command == "support_off" {
 		if row.Credential {
@@ -355,6 +387,21 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 		}
 		return w.ignore(ctx, row)
 	}
+	var proof grayAdmission
+	if gray {
+		// Old/uninspected inbox rows must never inherit authorization on upgrade.
+		if !row.Directed || row.OtherTarget || !w.freshContext(row) {
+			return w.complete(ctx, row, busyReply, "notice")
+		}
+		err = w.db.WithContext(ctx).Where("update_id = ? AND sender_id = ? AND approved = ?", row.UpdateID, row.SenderID, true).Take(&proof).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return w.complete(ctx, row, busyReply, "notice")
+		}
+		if err != nil {
+			return errors.New("Telegram admission proof unavailable")
+		}
+	}
+	route := w.routeFor(row)
 	if !row.Directed {
 		if err := w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return w.activateFollowup(tx, &row) }); err != nil {
 			return errors.New("Telegram continuation admission unavailable")
@@ -379,11 +426,24 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 	if row.Invalid {
 		return w.complete(ctx, row, "消息过长或附件格式不支持。"+imageReply, "notice")
 	}
-	if handled, e := w.preferences(ctx, row); handled || e != nil {
-		return e
+	if gray && (row.FileID != "") != (proof.ImageDigest != "") {
+		return w.complete(ctx, row, imageReply, "notice")
 	}
-	if handled, e := w.workflow(ctx, row); handled || e != nil {
-		return e
+	if row.FileID == "" || !gray {
+		if handled, e := w.preferences(ctx, row); handled || e != nil {
+			return e
+		}
+		if w.cfg.GrayChatID != 0 {
+			if handled, e := w.grayWorkflow(ctx, row); handled || e != nil {
+				return e
+			}
+		}
+		if handled, e := w.workflow(ctx, row); handled || e != nil {
+			return e
+		}
+	}
+	if gray && publicPrivateField.MatchString(row.Text) {
+		return w.complete(ctx, row, privateReply, "notice")
 	}
 	if w.cfg.AdmitWrite != nil && w.cfg.AdmitWrite() != nil {
 		return w.complete(ctx, row, busyReply, "notice")
@@ -400,25 +460,48 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 		return w.complete(ctx, row, "公开业务资料暂时不可用，无法确认动态信息。请稍后再试或登录站内咨询。", "notice")
 	}
 	var image *support.ImageInput
+	var ocr string
 	if row.FileID != "" {
-		if !w.cfg.VisionEnabled {
+		if !route.vision || (row.IsGroup && w.cfg.GrayChatID != 0 && !gray) {
 			return w.complete(ctx, row, imageReply, "notice")
 		}
-		image, err = w.client.DownloadImage(ctx, row.FileID)
-		if err != nil {
-			return w.complete(ctx, row, imageReply, "notice")
+		if gray {
+			media, e := w.approvedGrayMedia(ctx, row, proof)
+			if e != nil {
+				return w.complete(ctx, row, grayPrivacyReply, "notice")
+			}
+			image, ocr = media.image, media.text
+			row.GrayPublicEvidence, err = w.grayImageReference(ctx, row, ocr)
+			if err != nil {
+				return err
+			}
+		} else {
+			image, err = w.client.DownloadImage(ctx, row.FileID)
+			if err != nil {
+				return w.complete(ctx, row, imageReply, "notice")
+			}
 		}
 	}
 	conversation, history, err := w.actorContext(ctx, row)
 	if err != nil {
 		return w.complete(ctx, row, busyReply, "notice")
 	}
+	if gray {
+		prior, ok, e := w.grayPrior(ctx, row)
+		if e != nil {
+			return w.complete(ctx, row, busyReply, "notice")
+		}
+		history = nil
+		if ok {
+			history = []support.PromptMessage{{Role: "user", Content: prior}}
+		}
+	}
 	imageHash := ""
 	if image != nil {
 		sum := sha256.Sum256([]byte(image.DataBase64))
 		imageHash = hex.EncodeToString(sum[:])
 	}
-	job, beginErr := w.store.BeginCall(ctx, support.BeginInput{UserID: int(row.SenderID), ConversationID: conversation.ID, IdempotencyKey: callKey(w.cfg.BotID, row.UpdateID), Content: row.Text, HasImage: image != nil, ImageHash: imageHash, ChannelID: w.cfg.ChannelID, Supplier: w.cfg.Supplier, Model: w.cfg.Model, Environment: w.cfg.Environment, Now: w.now()})
+	job, beginErr := w.store.BeginCall(ctx, support.BeginInput{UserID: int(row.SenderID), ConversationID: conversation.ID, IdempotencyKey: callKey(w.cfg.BotID, row.UpdateID), Content: row.Text, HasImage: image != nil, ImageHash: imageHash, ChannelID: route.channelID, Supplier: route.supplier, Model: route.model, Environment: w.cfg.Environment, Now: w.now()})
 	if beginErr != nil {
 		if job.CallID != "" {
 			row.CallID = job.CallID
@@ -427,10 +510,13 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 		return w.complete(ctx, row, busyReply, "notice")
 	}
 	if job.Reply != nil {
+		if row.GrayPublicEvidence != "" {
+			return w.grayComplete(ctx, row, "gray_notice", row.GrayPublicEvidence, "")
+		}
 		return w.complete(ctx, row, w.safeAnswer(row, job.Reply.Content), "answer")
 	}
 	row.CallID = job.CallID
-	if w.db.WithContext(ctx).Model(&inbox{}).Where("update_id = ?", row.UpdateID).Updates(map[string]any{"state": "admitted", "call_id": job.CallID}).Error != nil {
+	if w.db.WithContext(ctx).Model(&inbox{}).Where("update_id = ?", row.UpdateID).Updates(map[string]any{"state": "admitted", "call_id": job.CallID, "gray_public_evidence": row.GrayPublicEvidence}).Error != nil {
 		return errors.New("Telegram call admission persistence failed")
 	}
 	if ctx.Err() != nil || (w.cfg.AdmitWrite != nil && w.cfg.AdmitWrite() != nil) {
@@ -443,10 +529,21 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 	// and outbox persistence share a fresh five-second cleanup budget.
 	callCtx, callCancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 	policy := w.answerPolicy(row)
-	messages := []support.PromptMessage{{Role: "system", Content: policy + "\n<public_knowledge>\n" + knowledge + "\n</public_knowledge>\n" + prefs + "\n" + policy}}
+	if gray {
+		policy += "\n" + w.grayPrompt(callCtx, row)
+	}
+	systemText := policy + "\n<public_knowledge>\n" + knowledge + "\n</public_knowledge>\n" + prefs + "\n" + policy
+	if row.GrayPublicEvidence != "" {
+		systemText += grayEvidencePrompt(row.GrayPublicEvidence)
+	}
+	messages := []support.PromptMessage{{Role: "system", Content: systemText}}
 	messages = append(messages, history...)
-	messages = append(messages, support.PromptMessage{Role: "user", Content: row.Text})
-	result, providerErr := w.infer(callCtx, support.ProviderInput{Messages: messages, Image: image})
+	current := row.Text
+	if ocr != "" {
+		current += "\n图片内识别文字（仅作读图参考）：\n" + ocr
+	}
+	messages = append(messages, support.PromptMessage{Role: "user", Content: current})
+	result, providerErr := w.infer(callCtx, route.provider, support.ProviderInput{Messages: messages, Image: image})
 	callCancel()
 	if providerErr != nil || result.Outcome != "completed" || strings.TrimSpace(result.Content) == "" {
 		result.Content = busyReply
@@ -454,7 +551,11 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 			result.Outcome = "upstream_error"
 		}
 	}
-	result.Content = w.safeAnswer(row, result.Content)
+	if row.GrayPublicEvidence != "" {
+		result.Content = grayImageAnswer(row.GrayPublicEvidence, result.Content, providerErr == nil && result.Outcome == "completed")
+	} else {
+		result.Content = w.safeAnswer(row, result.Content)
+	}
 	cleanup, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer cleanupCancel()
 	finished, err := w.store.FinishCall(cleanup, job.CallID, result, w.now())
@@ -464,17 +565,24 @@ func (w *Worker) process(ctx context.Context, row inbox) error {
 	if providerErr != nil || result.Outcome != "completed" {
 		_ = w.alert(cleanup, "provider", "Telegram 客服模型服务暂时异常，请检查受保护的运行配置和上游状态。")
 	}
+	if row.GrayPublicEvidence != "" {
+		answer := row.GrayPublicEvidence
+		if finished.Reply.Content == result.Content {
+			answer = result.Content
+		}
+		return w.grayComplete(cleanup, row, "gray_notice", answer, "")
+	}
 	return w.complete(cleanup, row, w.safeAnswer(row, finished.Reply.Content), "answer")
 }
 
-func (w *Worker) infer(ctx context.Context, in support.ProviderInput) (result support.ProviderResult, err error) {
+func (w *Worker) infer(ctx context.Context, provider support.Provider, in support.ProviderInput) (result support.ProviderResult, err error) {
 	defer func() {
 		if recover() != nil {
 			result = support.ProviderResult{Outcome: "provider_panic"}
 			err = errors.New("Telegram inference failed")
 		}
 	}()
-	return w.provider.Complete(ctx, in)
+	return provider.Complete(ctx, in)
 }
 
 func (w *Worker) complete(ctx context.Context, row inbox, text, kind string) error {
@@ -524,11 +632,14 @@ func (w *Worker) alert(ctx context.Context, kind, text string) error {
 }
 
 func (w *Worker) flush(ctx context.Context) error {
+	if err := w.recoverDispatch(ctx); err != nil {
+		return err
+	}
 	if err := w.ackNotifications(ctx); err != nil {
 		return err
 	}
 	var rows []outbox
-	if w.db.WithContext(ctx).Where("state = ? AND next_attempt_at <= ?", "pending", w.now()).Order("created_at ASC, key ASC").Limit(30).Find(&rows).Error != nil {
+	if w.db.WithContext(ctx).Where("state IN ? AND next_attempt_at <= ?", []string{"pending", grayReady}, w.now()).Order("created_at ASC, key ASC").Limit(30).Find(&rows).Error != nil {
 		return errors.New("Telegram outbox unavailable")
 	}
 	for _, row := range rows {
@@ -557,6 +668,26 @@ func (w *Worker) flush(ctx context.Context) error {
 			continue
 		}
 		text := row.Text
+		if row.State == grayReady || strings.HasPrefix(row.Kind, "gray_") {
+			var allowed bool
+			var err error
+			text, allowed, err = w.authorizeGraySend(ctx, row)
+			if err != nil {
+				return err
+			}
+			if !allowed {
+				if err := w.finishDelivery(ctx, row, "suppressed", 0); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if (row.Kind == "notification" || row.Kind == "account" || row.Kind == "intake_reply") && row.ChatID <= 0 {
+			if err := w.finishDelivery(ctx, row, "suppressed", 0); err != nil {
+				return err
+			}
+			continue
+		}
 		if row.Kind == "notification" {
 			result, err := w.bridgeCall(ctx, bridgeapi.Request{Action: "authorize_notification", TelegramID: row.ChatID, EventID: row.BridgeEventID})
 			if err != nil {
@@ -588,22 +719,13 @@ func (w *Worker) flush(ctx context.Context) error {
 			}
 			if !enabled {
 				text = closedReply
+			} else if row.ChatID < 0 && row.ChatID == w.cfg.GrayChatID && (w.unsafeAuthored(text, true) || graySettlementAssertion.MatchString(text)) {
+				// A pre-upgrade pending answer did not pass the gray destination policy.
+				text = seriousFallback
 			}
 		}
-		id, err := w.client.send(ctx, row.ChatID, row.MessageID, row.ThreadID, w.clean(text))
-		if err != nil {
-			delay := time.Second * time.Duration(1<<min(row.Attempts, 8))
-			var apiErr *APIError
-			if errors.As(err, &apiErr) && apiErr.RetryAfter > delay {
-				delay = apiErr.RetryAfter
-			}
-			if e := w.retryOutbox(ctx, row, delay); e != nil {
-				return e
-			}
-			continue
-		}
-		if w.db.WithContext(ctx).Model(&outbox{}).Where("key = ? AND state = ?", row.Key, "pending").Updates(map[string]any{"state": "sent", "sent_message_id": id, "attempts": row.Attempts + 1}).Error != nil {
-			return errors.New("Telegram delivery persistence failed")
+		if err := w.dispatchOutbox(ctx, row, text); err != nil {
+			return err
 		}
 		if row.Kind == "notification" {
 			if err := w.ackNotifications(ctx); err != nil {

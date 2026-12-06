@@ -87,9 +87,18 @@ func run() error {
 			return errors.New("invalid protected Telegram binding configuration")
 		}
 	}
-	worker, err := telegram.NewWorker(telegram.Config{BindingKey: bindingKey, Bridge: bridge, OwnerID: cfg.OwnerID, BotID: cfg.BotID, BotUsername: cfg.BotUsername, ChannelID: cfg.Provider.ChannelID, Model: cfg.Provider.Model, Supplier: cfg.Provider.Supplier, Environment: "telegram-production", VisionEnabled: cfg.Provider.VisionEnabled, AdmitWrite: storageAdmission(path), PollLog: func(event telegram.PollEvent) {
+	workerCfg := telegram.Config{BindingKey: bindingKey, Bridge: bridge, OwnerID: cfg.OwnerID, BotID: cfg.BotID, BotUsername: cfg.BotUsername, ChannelID: cfg.Provider.ChannelID, Model: cfg.Provider.Model, Supplier: cfg.Provider.Supplier, Environment: "telegram-production", VisionEnabled: cfg.Provider.VisionEnabled, AdmitWrite: storageAdmission(path), PollLog: func(event telegram.PollEvent) {
 		log.Printf("telegram_poll event=%s category=%s code=%d failures=%d incident=%d", event.Event, event.Category, event.Code, event.Failures, event.Incident)
-	}}, db, store, provider, public.PublicKnowledge, client)
+	}}
+	if cfg.Gray != nil {
+		workerCfg.GrayProvider, err = support.NewHTTPProvider(cfg.Gray.Provider, nil)
+		if err != nil {
+			return errors.New("Telegram gray provider unavailable")
+		}
+		workerCfg.GrayChatID, workerCfg.GrayChannelID = cfg.Gray.ChatID, cfg.Gray.Provider.ChannelID
+		workerCfg.LocalOCR = telegram.LocalTesseractOCR
+	}
+	worker, err := telegram.NewWorker(workerCfg, db, store, provider, public.PublicKnowledge, client)
 	if err != nil {
 		return errors.New("Telegram support worker initialization failed")
 	}

@@ -19,10 +19,11 @@ import (
 // Reader uses an already-open, SELECT-only connection to the main API database.
 // CatalogURL is the fixed, server-configured complete /api/pricing URL.
 type Reader struct {
-	DB         *gorm.DB
-	CatalogURL string
-	HTTPClient *http.Client
-	Now        func() time.Time
+	DB           *gorm.DB
+	CatalogURL   string
+	HTTPClient   *http.Client
+	Now          func() time.Time
+	publicBudget grayPublicBudget
 }
 
 var errSourceUnavailable = errors.New("support evidence unavailable")
@@ -50,6 +51,10 @@ func (r *Reader) Identity(ctx context.Context, userID int) (Identity, error) {
 }
 
 func (r *Reader) RecentRequests(ctx context.Context, userID int) ([]Diagnosis, error) {
+	return r.recentRequests(ctx, userID, 20)
+}
+
+func (r *Reader) recentRequests(ctx context.Context, userID, limit int) ([]Diagnosis, error) {
 	if userID <= 0 {
 		return nil, ErrNotFound
 	}
@@ -72,7 +77,7 @@ func (r *Reader) RecentRequests(ctx context.Context, userID int) ([]Diagnosis, e
 	err := r.DB.WithContext(ctx).Table("ztapi_health_requests").
 		Select("request_id, MAX(started_at) AS started_at").
 		Where("user_id = ? AND started_at >= ? AND started_at <= ?", userID, start.Unix(), now.Unix()).
-		Group("request_id").Order("started_at DESC, request_id DESC").Limit(20).Find(&health).Error
+		Group("request_id").Order("started_at DESC, request_id DESC").Limit(limit).Find(&health).Error
 	if err != nil {
 		return nil, sourceError(ctx, err)
 	}
@@ -84,7 +89,7 @@ func (r *Reader) RecentRequests(ctx context.Context, userID int) ([]Diagnosis, e
 		Where("s.user_id = ? AND s.created_at >= ? AND s.created_at <= ?", userID, start, now).
 		Where("NOT EXISTS (?)", r.DB.WithContext(ctx).Table("ztapi_health_requests").Select("1").
 			Where("user_id = ? AND request_id = s.request_id", userID)).
-		Order("s.created_at DESC, s.request_id DESC").Limit(20).Find(&settlements).Error
+		Order("s.created_at DESC, s.request_id DESC").Limit(limit).Find(&settlements).Error
 	if err != nil {
 		return nil, sourceError(ctx, err)
 	}
@@ -111,8 +116,8 @@ func (r *Reader) RecentRequests(ctx context.Context, userID int) ([]Diagnosis, e
 		}
 		return ordered[i].at.After(ordered[j].at)
 	})
-	if len(ordered) > 20 {
-		ordered = ordered[:20]
+	if len(ordered) > limit {
+		ordered = ordered[:limit]
 	}
 	result := make([]Diagnosis, 0, len(ordered))
 	for _, c := range ordered {
@@ -250,12 +255,16 @@ type sourceHealthRow struct {
 }
 
 type sourceSettlementRow struct {
-	ID                                         uint
-	RequestID, PublicModel, Status             string
-	ReservedQuota, ChargedQuota, RefundedQuota int64
-	Dispatched                                 bool
-	UsageJSON, MissingDimensionsJSON           string
-	CreatedAt                                  time.Time
+	ID                                                    uint
+	UserID                                                int
+	OperationID                                           string
+	InitialReservedQuota, TokenChargedQuota, LastLedgerID int64
+	AmountsKnown                                          bool
+	RequestID, PublicModel, Status                        string
+	ReservedQuota, ChargedQuota, RefundedQuota            int64
+	Dispatched                                            bool
+	UsageJSON, MissingDimensionsJSON                      string
+	CreatedAt                                             time.Time
 }
 
 type sourceChargeAnchor struct {
@@ -390,7 +399,14 @@ func sourceError(ctx context.Context, err error) error {
 }
 
 func sourceQuotaU(quota int64) string {
-	if quota < 0 || common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
+	if quota < 0 {
+		return ""
+	}
+	return sourceBalanceU(quota)
+}
+
+func sourceBalanceU(quota int64) string {
+	if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
 		return ""
 	}
 	return decimal.NewFromInt(quota).Div(decimal.NewFromFloat(common.QuotaPerUnit)).String()

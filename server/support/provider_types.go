@@ -5,6 +5,8 @@ import "context"
 
 const UnknownCacheUpperBoundSuffix = ";cache_scope=unknown;quote_basis=all_input_at_max_rate_upper_bound"
 
+const HaikuModel = "claude-haiku-5-5"
+
 type ImageInput struct {
 	MIMEType   string `json:"mime_type"`
 	DataBase64 string `json:"data_base64"`
@@ -21,6 +23,7 @@ type ProviderResult struct {
 	Content                                    string
 	Outcome                                    string
 	InputTokens, OutputTokens, CacheReadTokens *int64
+	CacheWrite5mTokens, CacheWrite1hTokens     *int64
 	QuoteCostU                                 *string
 	UpstreamCredit                             *string
 	QuoteEvidence, UpstreamRequestID           string

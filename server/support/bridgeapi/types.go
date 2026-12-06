@@ -15,6 +15,7 @@ type Request struct {
 	Username       string `json:"username,omitempty"`
 	DisplayName    string `json:"display_name,omitempty"`
 	RequestID      string `json:"request_id,omitempty"`
+	Model          string `json:"model,omitempty"`
 	Content        string `json:"content,omitempty"`
 	IdempotencyKey string `json:"idempotency_key,omitempty"`
 	EventID        string `json:"event_id,omitempty"`
@@ -36,6 +37,26 @@ type Diagnosis struct {
 	NeedsHuman    bool      `json:"needs_human"`
 }
 
+type PublicDiagnosis struct {
+	Model      string `json:"model"`
+	Time       string `json:"time"`
+	Settlement string `json:"settlement"`
+	HTTPStatus int    `json:"http_status"`
+}
+
+type PublicHealth struct {
+	Model    string `json:"model"`
+	Light    string `json:"light"`
+	Summary  string `json:"summary"`
+	Escalate bool   `json:"escalate"`
+}
+
+type AccountSnapshot struct {
+	UserID   int         `json:"user_id"`
+	BalanceU string      `json:"balance_u"`
+	Requests []Diagnosis `json:"requests"`
+}
+
 type Ticket struct {
 	ID             uint   `json:"id"`
 	Status         string `json:"status"`
@@ -54,14 +75,17 @@ type Notification struct {
 type Result struct {
 	Bound bool `json:"bound"`
 	// BindingGeneration is opaque authorization metadata, never prompt or reply content.
-	BindingGeneration string         `json:"binding_generation,omitempty"`
-	Pending           bool           `json:"pending,omitempty"`
-	ExpiresAt         *time.Time     `json:"expires_at,omitempty"`
-	Requests          []Diagnosis    `json:"requests,omitempty"`
-	Diagnosis         *Diagnosis     `json:"diagnosis,omitempty"`
-	Ticket            *Ticket        `json:"ticket,omitempty"`
-	Notifications     []Notification `json:"notifications,omitempty"`
-	Allowed           bool           `json:"allowed,omitempty"`
+	BindingGeneration string           `json:"binding_generation,omitempty"`
+	Pending           bool             `json:"pending,omitempty"`
+	ExpiresAt         *time.Time       `json:"expires_at,omitempty"`
+	Requests          []Diagnosis      `json:"requests,omitempty"`
+	Diagnosis         *Diagnosis       `json:"diagnosis,omitempty"`
+	Ticket            *Ticket          `json:"ticket,omitempty"`
+	Notifications     []Notification   `json:"notifications,omitempty"`
+	Allowed           bool             `json:"allowed,omitempty"`
+	PublicDiagnosis   *PublicDiagnosis `json:"public_diagnosis,omitempty"`
+	PublicHealth      *PublicHealth    `json:"public_health,omitempty"`
+	AccountSnapshot   *AccountSnapshot `json:"account_snapshot,omitempty"`
 }
 
 type Response struct {

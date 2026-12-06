@@ -17,13 +17,37 @@ const contextBatchWindow = 8 * time.Second
 
 var contextMentions = regexp.MustCompile(`@[A-Za-z][A-Za-z0-9_]{4,31}`)
 
+// Only the latest accepted turn by this actor in this topic may open the
+// image window. A greeting, account action or /forget does not open it.
+var grayTrouble = regexp.MustCompile(`(?i)用不了|发不出去|没反应|一直转圈|卡死|卡住|断流|连不上|怎么填|怎么配|不可用|接入|排障|帮.{0,4}看.{0,6}截图`)
+
+func (w *Worker) grayPrior(ctx context.Context, r inbox) (string, bool, error) {
+	var p struct {
+		Text            string
+		Date            int64
+		Troubleshooting bool
+	}
+	db := w.db.WithContext(ctx).Table("telegram_support_inbox AS i").Select("i.text, i.date, a.troubleshooting").
+		Joins("JOIN telegram_support_gray_admissions AS a ON a.update_id = i.update_id AND a.sender_id = i.sender_id").
+		Where("i.chat_id = ? AND i.thread_id = ? AND i.sender_id = ? AND i.update_id < ? AND a.approved = ?", r.ChatID, r.ThreadID, r.SenderID, r.UpdateID, true).
+		Order("i.update_id DESC").Limit(1).Find(&p)
+	if db.Error != nil || db.RowsAffected == 0 {
+		return "", false, db.Error
+	}
+	recent := p.Troubleshooting && p.Date <= r.Date && !time.Unix(p.Date, 0).Before(w.now().Add(-continuationWindow)) && !w.hasCredentials(p.Text) && !publicPrivateField.MatchString(p.Text)
+	if !recent {
+		return "", false, nil
+	}
+	return p.Text, true, nil
+}
+
 func (w *Worker) freshContext(row inbox) bool {
 	date := time.Unix(row.Date, 0)
 	return !date.Before(w.now().Add(-continuationWindow)) && !date.Before(w.startedAt.Add(-30*time.Second)) && !date.After(w.now().Add(30*time.Second))
 }
 
 func (w *Worker) activateFollowup(tx *gorm.DB, row *inbox) error {
-	if row.Directed || !row.IsGroup || row.OtherTarget || row.Command != "" || strings.HasPrefix(strings.TrimSpace(row.Text), "/") || !w.freshContext(*row) {
+	if w.isGray(*row) || row.Directed || !row.IsGroup || row.OtherTarget || row.Command != "" || strings.HasPrefix(strings.TrimSpace(row.Text), "/") || !w.freshContext(*row) {
 		return nil
 	}
 	var enabled group

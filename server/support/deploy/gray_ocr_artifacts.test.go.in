@@ -1,0 +1,145 @@
+package telegram
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/support"
+	"github.com/boombuler/barcode/qr"
+	"golang.org/x/image/font"
+	"golang.org/x/image/font/gofont/goregular"
+	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/math/fixed"
+)
+
+func artifactPNG(t *testing.T, im image.Image) *support.ImageInput {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, im); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("synthetic PNG sha256=%x", sha256.Sum256(b.Bytes()))
+	return &support.ImageInput{MIMEType: "image/png", DataBase64: base64.StdEncoding.EncodeToString(b.Bytes())}
+}
+
+func TestGrayArtifactRealOCR(t *testing.T) {
+	if os.Getuid() != 10001 {
+		t.Fatal("wrong runtime uid")
+	}
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  []string
+	}{
+		{"english", []string{"Model settings", "HTTP 403 Forbidden"}, []string{"modelsettings", "http403forbidden"}},
+		{"chinese", []string{"模型配置"}, []string{"模型配置"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, err := opentype.Parse(goregular.TTF)
+			if err != nil {
+				t.Fatal(err)
+			}
+			face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: 32, DPI: 96, Hinting: font.HintingFull})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer face.Close()
+			im := image.NewGray(image.Rect(0, 0, 640, 40+72*len(tc.lines)))
+			draw.Draw(im, im.Bounds(), image.White, image.Point{}, draw.Src)
+			for i, line := range tc.lines {
+				d := font.Drawer{Dst: im, Src: image.Black, Face: face, Dot: fixed.P(32, 64+i*72)}
+				d.DrawString(line)
+			}
+			input := artifactPNG(t, im)
+			if tc.name == "chinese" {
+				data, err := os.ReadFile("/checks/config-cn.png")
+				if err != nil {
+					t.Fatal(err)
+				}
+				input = &support.ImageInput{MIMEType: "image/png", DataBase64: base64.StdEncoding.EncodeToString(data)}
+				t.Logf("signed-font synthetic Chinese PNG sha256=%x", sha256.Sum256(data))
+			}
+			safe, err := canonicalGrayImage(context.Background(), input)
+			if err != nil {
+				t.Fatal("canonicalGrayImage rejected synthetic configuration")
+			}
+			artifactRealQR(t, safe, false)
+			got, err := LocalTesseractOCR(context.Background(), safe)
+			if err != nil {
+				t.Fatal("real LocalTesseractOCR rejected synthetic configuration")
+			}
+			normalized := strings.ToLower(strings.Join(strings.Fields(got), ""))
+			for _, s := range tc.want {
+				if !strings.Contains(normalized, s) {
+					t.Fatal("real OCR missed required synthetic configuration token")
+				}
+			}
+		})
+	}
+	t.Run("qr", func(t *testing.T) {
+		q, err := qr.Encode("public-ocr-unit-fixture", qr.M, qr.Auto)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const scale = 6
+		im := image.NewGray(image.Rect(0, 0, (q.Bounds().Dx()+8)*scale, (q.Bounds().Dy()+8)*scale))
+		draw.Draw(im, im.Bounds(), image.White, image.Point{}, draw.Src)
+		for y := 0; y < q.Bounds().Dy()*scale; y++ {
+			for x := 0; x < q.Bounds().Dx()*scale; x++ {
+				im.SetGray(x+4*scale, y+4*scale, color.GrayModel.Convert(q.At(x/scale, y/scale)).(color.Gray))
+			}
+		}
+		in := artifactPNG(t, im)
+		artifactRealQR(t, in, true)
+		if _, err = canonicalGrayImage(context.Background(), in); !errors.Is(err, errUnsafeImage) {
+			t.Fatal("QR passed canonical gate")
+		}
+		if _, err = LocalTesseractOCR(context.Background(), in); !errors.Is(err, errUnsafeImage) {
+			t.Fatal("QR passed independent runtime gate")
+		}
+	})
+}
+
+func artifactRealQR(t *testing.T, in *support.ImageInput, present bool) {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(in.DataBase64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdin, err := grayQRStdin(raw)
+	if err != nil {
+		t.Fatal("verified anonymous RAM stdin unavailable")
+	}
+	defer stdin.Close()
+	cmd := exec.Command("/usr/bin/prlimit", "--as=536870912", "--cpu=8", "--fsize=0", "--core=0", "--nofile=48", "--", "/usr/bin/zbarimg", "--quiet", "--nodbus", "--set", "disable", "--set", "qrcode.enable", "png:/proc/self/fd/0")
+	var stderr bytes.Buffer
+	cmd.Stdin, cmd.Stderr = stdin, &stderr
+	cmd.Env = []string{"LANG=C", "LC_ALL=C", "HOME=/nonexistent", "TMPDIR=/nonexistent", "OMP_THREAD_LIMIT=1", "MAGICK_THREAD_LIMIT=1"}
+	got, err := cmd.Output()
+	if stderr.Len() != 0 {
+		t.Fatalf("native QR emitted a diagnostic: %.300s", stderr.String())
+	}
+	var status *exec.ExitError
+	if present {
+		if err != nil || strings.TrimSpace(string(got)) != "QR-Code:public-ocr-unit-fixture" {
+			t.Fatal("zbar PNG coder failed positive control")
+		}
+		t.Log("native QR positive: exit 0, expected synthetic symbol")
+	} else {
+		if !errors.As(err, &status) || status.ExitCode() != 4 || len(got) != 0 {
+			t.Fatal("zbar PNG coder failed negative control")
+		}
+		t.Log("native QR negative: exit 4, no output")
+	}
+}

@@ -27,7 +27,12 @@ type BridgeClient struct {
 
 func NewBridgeClient(endpoint string, secret []byte, client *http.Client) (*BridgeClient, error) {
 	u, err := url.Parse(endpoint)
-	allowed := endpoint == bridgeEndpoint || endpoint == "http://ztapi-support-experience-20261102:3012"+bridgeapi.Path || endpoint == "http://ztapi-support-experience-20261102-candidate:3012"+bridgeapi.Path
+	allowed := false
+	switch endpoint {
+	case bridgeEndpoint, "http://ztapi-support-experience-20261102:3012" + bridgeapi.Path, "http://ztapi-support-experience-20261102-candidate:3012" + bridgeapi.Path,
+		"http://ztapi-support-gray-20261206:3012" + bridgeapi.Path, "http://ztapi-support-gray-20261206-candidate:3012" + bridgeapi.Path:
+		allowed = true
+	}
 	if err != nil || !allowed || u.User != nil || u.RawQuery != "" || u.Fragment != "" || len(secret) != 32 {
 		return nil, errors.New("invalid internal Telegram bridge configuration")
 	}
@@ -57,7 +62,8 @@ func (c *BridgeClient) Execute(ctx context.Context, request bridgeapi.Request) (
 		return result, err
 	}
 	switch request.Action {
-	case "claim_binding", "binding_status", "recent_requests", "diagnose", "create_ticket", "poll_notifications", "ack_notification", "authorize_notification":
+	case "claim_binding", "binding_status", "recent_requests", "diagnose", "create_ticket", "poll_notifications", "ack_notification", "authorize_notification",
+		"public_model_health", "public_diagnose_request", "private_account_snapshot":
 	default:
 		return result, errors.New("Telegram bridge action rejected")
 	}

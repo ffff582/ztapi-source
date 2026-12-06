@@ -1,6 +1,7 @@
 package finance
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -263,4 +264,62 @@ func TestSupportUsageCoverageComparesUnroundedInvoiceAmounts(t *testing.T) {
 	r := calculate(t, snapshotWithSupport(t, fixture(), "available", u), f)
 	require.NotNil(t, r.ActualCost, "round only for display, not when comparing covered receipts")
 	require.True(t, r.Confirmed)
+}
+
+func dedicatedHaikuUsage(t *testing.T) support.FinancialUsage {
+	t.Helper()
+	u := supportUsageFixture()
+	u.Model, u.Outcome = support.HaikuModel, "completed"
+	in, out, read := int64(28), int64(17), int64(3)
+	u.InputTokens, u.OutputTokens, u.CacheReadTokens = &in, &out, &read
+	credit, quote := "0.0001184", "0.00008288"
+	u.UpstreamCredit, u.QuoteCostU = &credit, &quote
+	q := support.HaikuQuoteEvidence{Schema: "haiku_quote_v1", Protocol: "messages", Group: "claude-max", CredentialScope: "dedicated", Source: "synthetic-sheet", UncachedInput: 13, Read: 3, Write5m: 5, Write1h: 7, Output: 17, InputRate: "2", ReadRate: "3", Write5mRate: "5", Write1hRate: "7", OutputRate: "11", GroupMultiplier: "0.4", CashPerCredit: "0.7"}
+	b, err := common.Marshal(q)
+	require.NoError(t, err)
+	u.QuoteEvidence = string(b)
+	return u
+}
+
+func TestSupportDedicatedHaikuRejectsConflictingQuote(t *testing.T) {
+	for _, change := range []func(*support.FinancialUsage){
+		func(u *support.FinancialUsage) {
+			u.QuoteEvidence = strings.Replace(u.QuoteEvidence, `"cache_write_1h_tokens":7,`, "", 1)
+		},
+		func(u *support.FinancialUsage) {
+			u.QuoteEvidence = strings.Replace(u.QuoteEvidence, `"cache_write_1h_tokens":7`, `"cache_write_1h_tokens":5`, 1)
+		},
+		func(u *support.FinancialUsage) {
+			u.QuoteEvidence = strings.Replace(u.QuoteEvidence, `"cache_write_1h_credit_per_million":"7"`, `"cache_write_1h_credit_per_million":"5"`, 1)
+		},
+		func(u *support.FinancialUsage) { quote := "0"; u.QuoteCostU = &quote },
+	} {
+		u := dedicatedHaikuUsage(t)
+		change(&u)
+		r := calculate(t, snapshotWithSupport(t, fixture(), "available", u), facts())
+		require.Equal(t, "unconfirmed", r.CustomerServiceCosts[0].Status)
+		require.Nil(t, r.EstimatedCost)
+	}
+}
+
+func TestSupportDedicatedHaikuNotIncludedByChannelAlone(t *testing.T) {
+	for _, debit := range []bool{false, true} {
+		u := dedicatedHaikuUsage(t)
+		if debit {
+			actual := "0.019"
+			u.ActualCostU, u.ActualEvidence = &actual, "synthetic debit receipt"
+		}
+		r := calculate(t, snapshotWithSupport(t, fixture(), "available", u), facts())
+		require.Len(t, r.CustomerServiceCosts, 1)
+		require.Equal(t, "unknown", r.CustomerServiceCosts[0].Coverage)
+		require.Empty(t, r.CustomerServiceCosts[0].CoverageEvidence)
+		require.EqualValues(t, 5, *r.CustomerServiceCosts[0].CacheWrite5mTokens)
+		require.EqualValues(t, 7, *r.CustomerServiceCosts[0].CacheWrite1hTokens)
+		require.Nil(t, r.ActualCost, "neither add nor swallow a possibly overlapping debit")
+		if debit {
+			require.Equal(t, "0.019000", r.CustomerServiceConfirmedTotal)
+		} else {
+			require.Equal(t, "0.000083", r.CustomerServiceEstimateTotal)
+		}
+	}
 }

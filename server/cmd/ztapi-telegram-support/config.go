@@ -15,12 +15,36 @@ import (
 )
 
 type runtimeConfig struct {
+	Gray        *grayConfig            `json:"gray,omitempty"`
 	BotToken    string                 `json:"bot_token"`
 	OwnerID     int64                  `json:"owner_id"`
 	BotID       int64                  `json:"bot_id"`
 	BotUsername string                 `json:"bot_username"`
 	Provider    support.ProviderConfig `json:"provider"`
 	Bridge      *bridgeConfig          `json:"bridge,omitempty"`
+}
+
+type grayConfig struct {
+	ChatID   int64                  `json:"chat_id"`
+	Provider support.ProviderConfig `json:"provider"`
+}
+
+func (runtimeConfig) String() string     { return "TelegramRuntimeConfig{protected}" }
+func (c runtimeConfig) GoString() string { return c.String() }
+func (grayConfig) String() string        { return "TelegramGrayConfig{protected}" }
+func (c grayConfig) GoString() string    { return c.String() }
+
+func (c runtimeConfig) validateGray() error {
+	if c.Gray == nil {
+		return nil
+	}
+	p := c.Gray.Provider
+	if c.Gray.ChatID >= 0 || c.Bridge == nil || !p.VisionEnabled || p.Supplier != "xcloud" || p.ChannelID != 4 ||
+		p.Endpoint != "https://www.xcloudtoken.com/v1/messages" ||
+		p.Model != "claude-haiku-5-5" || p.Group != "claude-max" || p.APIKey == "" || p.APIKey == c.Provider.APIKey {
+		return errors.New("invalid Telegram single-group canary configuration")
+	}
+	return nil
 }
 
 type bridgeConfig struct {
@@ -67,6 +91,14 @@ func readConfig(path string) (runtimeConfig, error) {
 	}
 	if _, err := newRuntimeBridge(cfg.Bridge); err != nil {
 		return runtimeConfig{}, err
+	}
+	if err := cfg.validateGray(); err != nil {
+		return runtimeConfig{}, err
+	}
+	if cfg.Gray != nil {
+		if _, err := support.NewHTTPProvider(cfg.Gray.Provider, nil); err != nil {
+			return runtimeConfig{}, errors.New("invalid gray provider or quote")
+		}
 	}
 	return cfg, nil
 }

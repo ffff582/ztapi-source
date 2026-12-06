@@ -26,30 +26,34 @@ const MaxImageBytes = 3 << 20
 var safeUpstreamID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
 
 type ProviderConfig struct {
-	Endpoint                  string `json:"endpoint"`
-	APIKey                    string `json:"api_key"`
-	Model                     string `json:"model"`
-	ChannelID                 int    `json:"channel_id"`
-	Supplier                  string `json:"supplier"`
-	Group                     string `json:"group"`
-	GroupMultiplier           string `json:"group_multiplier"`
-	CashPerCredit             string `json:"cash_per_credit"`
-	InputCreditPerMillion     string `json:"input_credit_per_million"`
-	OutputCreditPerMillion    string `json:"output_credit_per_million"`
-	CacheReadCreditPerMillion string `json:"cache_read_credit_per_million"`
-	QuoteEvidence             string `json:"quote_evidence"`
-	VisionEnabled             bool   `json:"vision_enabled"`
+	Endpoint                     string `json:"endpoint"`
+	APIKey                       string `json:"api_key"`
+	Model                        string `json:"model"`
+	ChannelID                    int    `json:"channel_id"`
+	Supplier                     string `json:"supplier"`
+	Group                        string `json:"group"`
+	GroupMultiplier              string `json:"group_multiplier"`
+	CashPerCredit                string `json:"cash_per_credit"`
+	InputCreditPerMillion        string `json:"input_credit_per_million"`
+	OutputCreditPerMillion       string `json:"output_credit_per_million"`
+	CacheReadCreditPerMillion    string `json:"cache_read_credit_per_million"`
+	CacheWrite5mCreditPerMillion string `json:"cache_write_5m_credit_per_million,omitempty"`
+	CacheWrite1hCreditPerMillion string `json:"cache_write_1h_credit_per_million,omitempty"`
+	QuoteEvidence                string `json:"quote_evidence"`
+	VisionEnabled                bool   `json:"vision_enabled"`
 }
 
 type HTTPProvider struct {
 	cfg                               ProviderConfig
 	client                            *http.Client
 	input, output, cache, group, cash decimal.Decimal
+	write5m, write1h                  decimal.Decimal
+	native                            bool
 }
 
 func NewHTTPProvider(cfg ProviderConfig, client *http.Client) (*HTTPProvider, error) {
 	u, err := url.Parse(cfg.Endpoint)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/v1/chat/completions" {
+	if err != nil || u.Scheme != "https" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "/v1/chat/completions" && !(cfg.Model == HaikuModel && u.Path == "/v1/messages")) {
 		return nil, errors.New("invalid support provider endpoint")
 	}
 	localTest := client != nil && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")
@@ -59,14 +63,25 @@ func NewHTTPProvider(cfg ProviderConfig, client *http.Client) (*HTTPProvider, er
 	if len(cfg.APIKey) < 16 || len(cfg.APIKey) > 256 || strings.ContainsAny(cfg.APIKey, " \r\n\x00") || cfg.ChannelID <= 0 || cfg.Supplier != "xcloud" || cfg.Group == "" || len(cfg.QuoteEvidence) < 3 || len(cfg.QuoteEvidence) > 8192 {
 		return nil, errors.New("invalid support provider identity")
 	}
-	if cfg.Model != "deepseek-v4.1-flash" && cfg.Model != "deepseek-flash" && cfg.Model != "deepseek-v4-flash" {
-		return nil, errors.New("support model must be approved Flash")
+	if cfg.Model != HaikuModel && cfg.Model != "deepseek-v4.1-flash" && cfg.Model != "deepseek-flash" && cfg.Model != "deepseek-v4-flash" {
+		return nil, errors.New("unapproved support model")
 	}
-	p := &HTTPProvider{cfg: cfg}
+	p := &HTTPProvider{cfg: cfg, native: u.Path == "/v1/messages"}
 	values := []*decimal.Decimal{&p.input, &p.output, &p.cache, &p.group, &p.cash}
-	for i, raw := range []string{cfg.InputCreditPerMillion, cfg.OutputCreditPerMillion, cfg.CacheReadCreditPerMillion, cfg.GroupMultiplier, cfg.CashPerCredit} {
+	rates := []string{cfg.InputCreditPerMillion, cfg.OutputCreditPerMillion, cfg.CacheReadCreditPerMillion, cfg.GroupMultiplier, cfg.CashPerCredit}
+	if cfg.Model == HaikuModel {
+		if cfg.Group != "claude-max" || !safeUpstreamID.MatchString(cfg.QuoteEvidence) || strings.Contains(cfg.QuoteEvidence, cfg.APIKey) {
+			return nil, errors.New("invalid Haiku quote identity")
+		}
+		values = append(values, &p.write5m, &p.write1h)
+		rates = append(rates, cfg.CacheWrite5mCreditPerMillion, cfg.CacheWrite1hCreditPerMillion)
+	}
+	for i, raw := range rates {
+		if cfg.Model == HaikuModel && !haikuRatePattern.MatchString(raw) {
+			return nil, errors.New("invalid Haiku quote rate")
+		}
 		value, e := decimal.NewFromString(raw)
-		if e != nil || value.IsNegative() || value.GreaterThan(decimal.NewFromInt(1_000_000)) || (i != 2 && !value.IsPositive()) {
+		if e != nil || value.IsNegative() || value.GreaterThan(decimal.NewFromInt(1_000_000)) || ((i != 2 || cfg.Model == HaikuModel) && !value.IsPositive()) {
 			return nil, errors.New("invalid support quote")
 		}
 		*values[i] = value
@@ -119,7 +134,11 @@ func (p *HTTPProvider) Complete(ctx context.Context, in ProviderInput) (Provider
 		if !ok {
 			return out, errors.New("invalid image message")
 		}
-		messages[len(messages)-1].Content = []any{map[string]any{"type": "text", "text": text}, map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + in.Image.MIMEType + ";base64," + in.Image.DataBase64}}}
+		var part any = map[string]any{"type": "image_url", "image_url": map[string]string{"url": "data:" + in.Image.MIMEType + ";base64," + in.Image.DataBase64}}
+		if p.native {
+			part = map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": in.Image.MIMEType, "data": in.Image.DataBase64}}
+		}
+		messages[len(messages)-1].Content = []any{map[string]any{"type": "text", "text": text}, part}
 	}
 	maxTokens := 1024
 	requestBody := struct {
@@ -127,8 +146,28 @@ func (p *HTTPProvider) Complete(ctx context.Context, in ProviderInput) (Provider
 		Messages  []PromptMessage   `json:"messages"`
 		Stream    *bool             `json:"stream,omitempty"`
 		MaxTokens *int              `json:"max_tokens,omitempty"`
-		Thinking  map[string]string `json:"thinking"`
-	}{Model: p.cfg.Model, Messages: messages, Stream: new(bool), MaxTokens: &maxTokens, Thinking: map[string]string{"type": "disabled"}}
+		System    string            `json:"system,omitempty"`
+		Thinking  map[string]string `json:"thinking,omitempty"`
+	}{Model: p.cfg.Model, Messages: messages, Stream: new(bool), MaxTokens: &maxTokens}
+	if p.cfg.Model != HaikuModel {
+		requestBody.Thinking = map[string]string{"type": "disabled"}
+	} else if p.native {
+		var system []string
+		for len(messages) > 0 && messages[0].Role == "system" {
+			s, ok := messages[0].Content.(string)
+			if !ok {
+				return out, errors.New("invalid native system prompt")
+			}
+			system = append(system, s)
+			messages = messages[1:]
+		}
+		for _, m := range messages {
+			if m.Role != "user" && m.Role != "assistant" {
+				return out, errors.New("invalid native message role")
+			}
+		}
+		requestBody.System, requestBody.Messages = strings.Join(system, "\n\n"), messages
+	}
 	raw, err := common.Marshal(requestBody)
 	if err != nil {
 		return out, errors.New("support request encoding failed")
@@ -137,7 +176,12 @@ func (p *HTTPProvider) Complete(ctx context.Context, in ProviderInput) (Provider
 	if err != nil {
 		return out, errors.New("support provider request failed")
 	}
-	req.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	if p.native {
+		req.Header.Set("x-api-key", p.cfg.APIKey)
+		req.Header.Set("anthropic-version", "2023-06-01")
+	} else {
+		req.Header.Set("Authorization", "Bearer "+p.cfg.APIKey)
+	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "ZTAPI-Support/1.0")
@@ -168,6 +212,9 @@ func (p *HTTPProvider) Complete(ctx context.Context, in ProviderInput) (Provider
 	if err != nil || len(body) > 2<<20 || common.RejectDuplicateJsonObjectMembers(bytes.NewReader(body)) != nil {
 		out.Outcome = "invalid_response"
 		return out, errors.New("invalid support upstream response")
+	}
+	if p.cfg.Model == HaikuModel {
+		return p.haikuResult(body, out)
 	}
 	var decoded struct {
 		ID      string `json:"id"`

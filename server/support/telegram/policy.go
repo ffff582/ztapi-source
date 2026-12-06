@@ -36,9 +36,30 @@ func (w *Worker) answerPolicy(row inbox) string {
 }
 
 func (w *Worker) safeAnswer(row inbox, text string) string {
-	if falseOperation.MatchString(text) || unsupportedClaim.MatchString(text) || keyCreation.MatchString(text) || customerMockery.MatchString(text) || personalFinancialAssertion.MatchString(text) ||
-		strings.Count(text, "?")+strings.Count(text, "？") > 1 || (serious(row.Text) || row.FileID != "") && jokingOutput.MatchString(text) {
+	if !w.grayScope(row) {
+		if falseOperation.MatchString(text) || unsupportedClaim.MatchString(text) || keyCreation.MatchString(text) ||
+			customerMockery.MatchString(text) || personalFinancialAssertion.MatchString(text) ||
+			strings.Count(text, "?")+strings.Count(text, "？") > 1 || (serious(row.Text) || row.FileID != "") && jokingOutput.MatchString(text) {
+			return seriousFallback
+		}
+		return w.safeReply(text)
+	}
+	if w.unsafeAuthored(text, row.IsGroup) || graySettlementAssertion.MatchString(text) || personalFinancialAssertion.MatchString(text) ||
+		(serious(row.Text) || row.FileID != "") && jokingOutput.MatchString(text) {
 		return seriousFallback
 	}
 	return w.safeReply(text)
+}
+
+var internalDisclosure = regexp.MustCompile(`(?i)供应商|上游(?:错误|成本|报价)|采购(?:价|成本)|进货价|渠道|内部(?:成本|价格|利润)|毛利|xcloud|supplier|vendor|provider[_ -]?(?:id|price|cost)|channel[_ -]?(?:id|cost|price|#|[0-9])|wholesale`)
+var balanceMutation = regexp.MustCompile(`(?i)余额.{0,5}(?:已|已经|成功)(?:增|减|调|改|补)|(?:已|已经)(?:补款|补发余额|充值成功)|balance.{0,12}(?:credited|adjusted|changed)`)
+var publicPrivateField = regexp.MustCompile(`(?i)(?:余额|扣费|金额|账单|扣款|账户|帐号|账号|用户\s*(?:id|编号)|balance|charged|user[_ -]?id|account[_ -]?id)[^\n]{0,16}[0-9]|[$¥￥]\s*[0-9]|[0-9]+(?:\.[0-9]+)?\s*(?:USDT|USD|CNY|RMB|U\b|元|美元)|[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}|\b1[3-9][0-9]{9}\b`)
+var bindingSecretOutput = regexp.MustCompile(`(?i)\bbind_[A-Za-z0-9_-]{16,128}`)
+var graySettlementAssertion = regexp.MustCompile(`(?i)(?:已|已经|尚未|并未|没有|完成|成功).{0,8}(?:结算|释放|入账|扣款|扣费|退款)|(?:结算|退款|释放|扣款)(?:状态)?\s*[:：]?\s*(?:完成|成功|失败|为零)|(?:charge|payment|reservation|request).{0,30}(?:settled|released|refunded|credited)`)
+var deliveryClaim = regexp.MustCompile(`(?i)(?:已|刚|已经|刚刚).{0,8}(?:私信|私聊|发.{0,8}(?:私聊|私信)|通知.{0,4}负责人)|(?:私聊|私信).{0,6}(?:已发|送达)|(?:sent|delivered).{0,15}\b(?:dm|private message)\b`)
+
+func (w *Worker) unsafeAuthored(s string, public bool) bool {
+	return w.hasCredentials(s) || bindingSecretOutput.MatchString(s) || grayCapabilityInText.MatchString(s) || deliveryClaim.MatchString(s) || falseOperation.MatchString(s) || unsupportedClaim.MatchString(s) ||
+		keyCreation.MatchString(s) || customerMockery.MatchString(s) || internalDisclosure.MatchString(s) || balanceMutation.MatchString(s) ||
+		public && (personalFinancialAssertion.MatchString(s) || publicPrivateField.MatchString(s))
 }

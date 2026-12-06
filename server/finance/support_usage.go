@@ -107,6 +107,16 @@ func (r *replay) buildSupportUsage(s Snapshot, totalCost *decimal.Decimal, compl
 			continue
 		}
 		valid := !conflicts[key] && validSupportUsage(u, r.end)
+		// This model is admitted only on a dedicated support credential.
+		// A channel-level statement does not attest to that token's scope.
+		dedicated := u.Model == support.HaikuModel
+		if dedicated && (u.QuoteCostU != nil || u.UpstreamCredit != nil) {
+			q, ok := support.ReadHaikuQuote(u)
+			valid = valid && ok
+			if valid {
+				row.CacheWrite5mTokens, row.CacheWrite1hTokens = &q.Write5m, &q.Write1h
+			}
+		}
 		actual, hasActual := supportAmount(u.ActualCostU)
 		quote, hasQuote := supportAmount(u.QuoteCostU)
 		hasActual = hasActual && strings.TrimSpace(u.ActualEvidence) != ""
@@ -131,7 +141,7 @@ func (r *replay) buildSupportUsage(s Snapshot, totalCost *decimal.Decimal, compl
 				row.NetCredit = credit.StringFixed(8)
 			}
 			for _, bill := range r.report.Costs {
-				if bill.ChannelID == u.ChannelID && bill.Complete && strings.TrimSpace(bill.Evidence) != "" {
+				if !dedicated && bill.ChannelID == u.ChannelID && bill.Complete && strings.TrimSpace(bill.Evidence) != "" {
 					row.Coverage, row.CoverageEvidence = "included", bill.Evidence
 					break
 				}

@@ -34,13 +34,14 @@ type inbox struct {
 	Credential                            bool
 	Username, DisplayName                 string
 	// BindToken contains AES-GCM ciphertext, never the plaintext challenge.
-	BindToken        string
-	BindingAttempt   bool
-	FileID, MIMEType string
-	FileSize         int64
-	State            string `gorm:"size:24;index"`
-	CallID           string `gorm:"size:64"`
-	CreatedAt        time.Time
+	BindToken          string
+	BindingAttempt     bool
+	FileID, MIMEType   string
+	FileSize           int64
+	State              string `gorm:"size:24;index"`
+	CallID             string `gorm:"size:64"`
+	GrayPublicEvidence string
+	CreatedAt          time.Time
 }
 
 func (inbox) TableName() string { return "telegram_support_inbox" }
@@ -60,6 +61,10 @@ type outbox struct {
 	BindingGeneration       string `gorm:"size:64"`
 	ActorID                 int64
 	Acknowledged            bool
+	// Only gray_ready rows use origin routing. Legacy runners only consume pending.
+	OriginChatID                    int64
+	OriginMessageID, OriginThreadID int
+	PrivateDetail                   string
 }
 
 func (outbox) TableName() string { return "telegram_support_outbox" }
@@ -84,9 +89,10 @@ func (preference) TableName() string { return "telegram_support_preferences" }
 type intake struct {
 	ID                   string `gorm:"primaryKey;size:96"`
 	SenderID, ChatID     int64
-	ThreadID             int
+	ThreadID, MessageID  int
 	Content              string `gorm:"type:text"`
 	Status               string `gorm:"size:16"`
+	EventKey, DedupKey   string `gorm:"index"`
 	CreatedAt, UpdatedAt time.Time
 }
 
