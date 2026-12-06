@@ -340,6 +340,23 @@ class EvidenceTests(unittest.TestCase):
         b["actual_cost"]="0"
         self.assertNotEqual(c.history_digest(a),c.history_digest(b))
 
+    def test_history_issue_order_is_not_evidence_but_each_occurrence_is(self):
+        a={"code":"pending","ref":"test:a","user_id":1}
+        b={"code":"pending","ref":"test:b","user_id":2}
+        before={"issues":[a,b,a],"customer_service_costs":[{"amount":"1"},{"amount":"2"}]}
+        reordered={**before,"issues":[b,a,a]}
+        self.assertEqual(c.history_digest(before),c.history_digest(reordered))
+        self.assertEqual(before["issues"],[a,b,a])
+        for changed in ([a,b], [a,b,b], [a,b,a,a], [a,b,{**a,"ref":"other"}],
+                        [a,b,{**a,"user_id":3}], [a,b,{**a,"code":"different"}]):
+            with self.subTest(changed=changed):
+                self.assertNotEqual(c.history_digest(before),c.history_digest({**before,"issues":changed}))
+        self.assertNotEqual(c.history_digest(before),c.history_digest(
+            {**before,"customer_service_costs":list(reversed(before["customer_service_costs"]))}))
+
+    def test_history_issue_order_does_not_coerce_null_missing_or_empty(self):
+        self.assertEqual(len({c.history_digest(r) for r in ({},{"issues":None},{"issues":[]})}),3)
+
     def test_verify_rejects_reader_restart_even_with_same_revision(self):
         from unittest.mock import Mock,patch
         h=object.__new__(f.Host)

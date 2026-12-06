@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "042bf9ecc494cab5d7c0575f34fc5526051174ef",
+  "release_commit": "f5c40e094f252dc6b9f2317d612871f5db2bad13",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-042bf9ecc494cab5d7c0575f34fc5526051174ef",
+  "source_tag": "production-f5c40e094f252dc6b9f2317d612871f5db2bad13",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "b5cac18eaff27ef5a519f78d876e841e40e37a6e1d11cc2a8cf2303b4e5cd79f",
+      "sha256": "f6a6376312dfbc67d660b46cc113a933f5cce831cbb06a89ea1b7dc331a7abe5",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "3944a701db97c5c464b609e1e3a4711bd90cbbe35e55f677b5314c23a6ffd885",
+      "sha256": "44c208b4d739cfdc16ba94f7f4b2c1317bd925470bb958c1b19720923874ccae",
       "size": 942
     },
     {
@@ -7686,8 +7686,8 @@
     },
     {
       "path": "server/support/deploy/gray_finance_cases.py",
-      "sha256": "56eb1f7d33e488971998949d6c79f403a817311fe181dcf2d6e5e49e0f954383",
-      "size": 12893
+      "sha256": "1b71da84b099a2f8159d62a92b89887c7c4547d474f8f4f4dfa8e6b5d47fdd97",
+      "size": 13080
     },
     {
       "path": "server/support/deploy/gray_finance_host_test.py",
@@ -7706,8 +7706,8 @@
     },
     {
       "path": "server/support/deploy/gray_finance_test.py",
-      "sha256": "e93060561fb484cc8a8e38ba19ed940c89c0c239a4a2cfc068ad07eb57514c3c",
-      "size": 18076
+      "sha256": "d35c1d324308a62e7535db6ba4bb68b99c483f37c72da83e0d66af3b90f1e17b",
+      "size": 19199
     },
     {
       "path": "server/support/deploy/gray_gates.py",

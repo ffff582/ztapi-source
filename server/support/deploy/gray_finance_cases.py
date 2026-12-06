@@ -167,9 +167,12 @@ def seed(copy, month, channel):
 
 
 def history_digest(report):
-    # Ignore only observation times and the intentionally different reader revision.
-    # A change to any amount, issue, historical call or other report field blocks release.
+    # Issue enumeration order is unstable even across two reads by the legacy binary.
+    # Sort a copy of that list only; every field and duplicate still contributes.
     keep = {k: v for k,v in report.items() if k not in ("as_of","source_commit")}
+    if isinstance(keep.get("issues"), list):
+        keep["issues"] = sorted(keep["issues"], key=lambda row: json.dumps(
+            row, sort_keys=True, separators=(",", ":"), allow_nan=False))
     if isinstance(keep.get("referral"),dict):
         keep["referral"] = {k:v for k,v in keep["referral"].items() if k != "as_of"}
     return fingerprint(keep)
