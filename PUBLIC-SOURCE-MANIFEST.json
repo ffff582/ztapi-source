@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "b7d7069fa3ab6f513c4568c57b522aa5f805cef0",
+  "release_commit": "042bf9ecc494cab5d7c0575f34fc5526051174ef",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-b7d7069fa3ab6f513c4568c57b522aa5f805cef0",
+  "source_tag": "production-042bf9ecc494cab5d7c0575f34fc5526051174ef",
   "files": [
     {
       "path": ".dockerignore",
@@ -31,8 +31,8 @@
     },
     {
       "path": ".github/workflows/ztapi-financial-ci.yml",
-      "sha256": "8f8102f19f3dd9909e453333497b173a4016af2e150dd3ea5d6bcb7e0a340fce",
-      "size": 18521
+      "sha256": "90565c0f79b7c90b7134428fa10696e3c1cf9e4633b9029f007453f860fc3f60",
+      "size": 19731
     },
     {
       "path": ".github/workflows/ztapi-production-alert-acceptance.yml",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "13cf90c4a9edbec6638c906f34e45046ed268cc32f43e179571b2878d433df25",
+      "sha256": "b5cac18eaff27ef5a519f78d876e841e40e37a6e1d11cc2a8cf2303b4e5cd79f",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "d57afc5c2719f7d40d6fb5eabb358cc493fa82059df5181f33f268b60141fd86",
+      "sha256": "3944a701db97c5c464b609e1e3a4711bd90cbbe35e55f677b5314c23a6ffd885",
       "size": 942
     },
     {
@@ -7681,8 +7681,8 @@
     },
     {
       "path": "server/support/deploy/gray_finance.py",
-      "sha256": "a167d0a2d4ddef94430327b455c51d7bbb31a379303767c308414420f21839d0",
-      "size": 31628
+      "sha256": "7fcdd3fc9963fbcb013715ac7a3a0fbb818d40bf86cf54ba63aef145a1135b1b",
+      "size": 48599
     },
     {
       "path": "server/support/deploy/gray_finance_cases.py",
@@ -7690,19 +7690,29 @@
       "size": 12893
     },
     {
+      "path": "server/support/deploy/gray_finance_host_test.py",
+      "sha256": "6eb7903934297f3b8d07273d3924a22bbc2f80b2799ee5e8d5d30c1afa580280",
+      "size": 19267
+    },
+    {
       "path": "server/support/deploy/gray_finance_smoke_test.py",
       "sha256": "e71409d47d7def944053677d781f78d6b4be5689306ce0dcd68c9a828fcad21b",
       "size": 7237
     },
     {
+      "path": "server/support/deploy/gray_finance_source.py",
+      "sha256": "cd6692486ec5f51c441c2126299b74d30fce195fab4f8e6fd4568aa0b20d86f9",
+      "size": 6953
+    },
+    {
       "path": "server/support/deploy/gray_finance_test.py",
-      "sha256": "f01f6dccd15197a10d1b000f3b5f01d51cb59509fe67e372f1b32eafa05f067f",
-      "size": 17109
+      "sha256": "e93060561fb484cc8a8e38ba19ed940c89c0c239a4a2cfc068ad07eb57514c3c",
+      "size": 18076
     },
     {
       "path": "server/support/deploy/gray_gates.py",
-      "sha256": "15aa7c98881c18db53460c1393be86109ae745b37aa25869916308ca3d196d49",
-      "size": 23632
+      "sha256": "e31806dbd238564110825e31b1b0e4ee0ecd4cbc7677b9a99826c2c70caf9d3d",
+      "size": 23695
     },
     {
       "path": "server/support/deploy/gray_ocr_artifacts.compile.ps1",
@@ -7750,19 +7760,24 @@
       "size": 2593
     },
     {
+      "path": "server/support/deploy/gray_paths.py",
+      "sha256": "b2ca0b5781b703272e9202c610f0befb95244394c8e2f01ed8824320ffa51df3",
+      "size": 4584
+    },
+    {
       "path": "server/support/deploy/gray_reader_probe.sql",
       "sha256": "55a1d490188eacfb65572243e77f7ba82b865c275a6f24a693951f96fadfb089",
       "size": 712
     },
     {
       "path": "server/support/deploy/gray_release.py",
-      "sha256": "ac631806e97ccc6c2005ac13b4d498dc3f9cda82cc301d99bce17ee4d00c8cf0",
-      "size": 29832
+      "sha256": "7b49cd3e80c0862fadc6ae91998fbcef69d46e997fcb6dc789dc64d2cf4c8341",
+      "size": 32249
     },
     {
       "path": "server/support/deploy/gray_stage.py",
-      "sha256": "25fc7f8af90fdbbdf8b6399f2ef1f2ac53503d336325f3f2ac5720c73a90d173",
-      "size": 25979
+      "sha256": "077b4b9938abddfc6b5f18976ae171601e5c4e1e9ffbd67ff772f0406d27b348",
+      "size": 25439
     },
     {
       "path": "server/support/deploy/gray_terms.py",
@@ -7790,14 +7805,24 @@
       "size": 1179
     },
     {
+      "path": "server/support/deploy/test_gray_finance_source.py",
+      "sha256": "41f06e57be916f4db8f220439a9fbf19e6800d0dc31c8227aecc990063d13b72",
+      "size": 8993
+    },
+    {
+      "path": "server/support/deploy/test_gray_paths.py",
+      "sha256": "217a1bf2e38052307260675bb4508c21f0592c1c4cd14d797dcbb6f39b118e13",
+      "size": 7196
+    },
+    {
       "path": "server/support/deploy/test_gray_release.py",
       "sha256": "dac5e2a4d7b1c4037fc8e35252b6d83e60cbf8fe29df64d3303782b83138af3d",
       "size": 25810
     },
     {
       "path": "server/support/deploy/test_gray_stage.py",
-      "sha256": "5139b4d6afcdfdad6b508ca5807b0250cf720d67ab5a92d8ac947c552faba51f",
-      "size": 19767
+      "sha256": "f4b594fa0f0079acb6306c67b268ff5a2710924987b52ce157053e7fdfe2b9a4",
+      "size": 24127
     },
     {
       "path": "server/support/deploy/test_release.py",

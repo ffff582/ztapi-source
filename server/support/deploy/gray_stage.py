@@ -14,7 +14,7 @@ import hmac
 import http.client
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import socket
 import sqlite3
@@ -28,11 +28,12 @@ from types import SimpleNamespace
 
 import gray_release as g
 import gray_gates
+import gray_paths
 from gray_release import need
 
 
 KEY = Path("/opt/ztapi-tg-gray-20261206/secrets/xcloud-129.key")
-NEW_CONFIG = KEY.with_name("bot-gray.json")
+NEW_CONFIG = Path(str(gray_paths.NEW_CONFIG))
 SOCKET = Path("/run/docker.sock")
 SERVICE = {"site":"ztapi-support", "bot":"ztapi-telegram-support"}
 NETS = {"site":("ztapi_app","ztapi_data","ztapi_egress"), "bot":("ztapi_app","ztapi_egress")}
@@ -251,12 +252,12 @@ def create_spec(role,old,image,rev,netids,bridge_host):
     src=g.bindings(old)
     need(set(src)-{"/tmp"}=={"/data",*SECRETS[role]} and
          ("/tmp" not in src or src["/tmp"]["Type"]=="tmpfs"),"old_mount_inventory")
+    physical=g.sidecar_binds(old,role)
     mounts=[]
     for dest in ("/data",*SECRETS[role]):
         m=src[dest]
-        need(m["Type"]=="bind" and m["RW"] is (dest=="/data") and m.get("Propagation")=="rprivate"
-             and PurePosixPath(m["Source"]).is_absolute(),"old_bind")
-        source=str(NEW_CONFIG) if dest==g.TG_CONFIG else m["Source"]
+        need(m.get("Propagation")=="rprivate","old_bind")
+        source=NEW_CONFIG.as_posix() if dest==g.TG_CONFIG else physical[dest].as_posix()
         mounts.append({"Type":"bind","Source":source,"Target":dest,"ReadOnly":not m["RW"],
                        "BindOptions":{"Propagation":"rprivate"}})
     env=g.envmap(old)
@@ -310,8 +311,7 @@ def old_topology(api,p):
         k=role+"_old"
         need(objs[k]["Image"]==p["images"][k],"old_image_drift")
     need(objs["nginx"]["Name"]=="/ztapi-nginx-1" and objs["main"]["Name"]=="/ztapi-server-1"
-         and objs["mysql"]["Name"]=="/ztapi-mysql-1" and
-         re.fullmatch(r"/ztapi-finance(?:-[a-z0-9-]+)?",objs["finance"]["Name"]),"core_identity")
+         and objs["mysql"]["Name"]=="/ztapi-mysql-1","core_identity")
     return objs
 
 
@@ -350,28 +350,21 @@ def network_state(api,objs,aliases,candidates=()):
     return ids
 
 
-def sources(objs):
-    fm=g.bindings(objs["finance"])
+def sources(objs,revision):
+    fm=g.finance_reader_binds(objs["finance"],revision)
     dirs={}
     for role,ro in (("site","/support"),("bot","/telegram-support")):
         o=objs[role+"_old"]
-        m=g.bindings(o)
-        dirs[role]=g.bind(fm[ro],False)
-        need(g.ROOT in dirs[role].parents and g.bind(m["/data"],True)==dirs[role],"writer_reader_mount")
-        pid=o["State"]["Pid"]
-        db=dirs[role]/"support.db"
-        need(db.is_file() and db.resolve()==db and Path("/proc",str(pid),"root/data/support.db").samefile(db),
-             "active_store_mount")
-        for dest in SECRETS[role]:
-            path=g.bind(m[dest],False)
-            trusted_dir(path.parent)
-            st=path.stat()
-            need(stat.S_ISREG(st.st_mode) and st.st_uid in (0,10001) and not st.st_mode & 0o077
-                 and st.st_nlink==1 and Path("/proc",str(pid),"root"+dest).samefile(path),"active_secret_mount")
+        need(g.live_state(o),"active_store_mount")
+        normalized=g.sidecar_binds(o,role)
+        dirs[role]=fm[ro]
+        need(normalized["/data"]==dirs[role],"writer_reader_mount")
+        if role=="bot":
+            old_config=normalized[g.TG_CONFIG]
     need(not dirs["site"].samefile(dirs["bot"]),"shared_store")
     db=dirs["bot"]/"support.db"
     g.local_lock(db.with_suffix(".db.runtime.lock"),objs["bot_old"]["State"]["Pid"])
-    return db,Path(g.bindings(objs["bot_old"])[g.TG_CONFIG]["Source"])
+    return db,old_config
 
 
 def check_created(obj,cid,role,body,rev):
@@ -389,12 +382,13 @@ def check_created(obj,cid,role,body,rev):
                                            "PidMode","UTSMode","UsernsMode","AutoRemove","Sysctls","Links")),
          "candidate_isolation_drift")
     mounts=g.bindings(obj)
+    physical=g.sidecar_binds(obj,role,candidate=True)
     planned=body["HostConfig"]["Mounts"]
     need(set(mounts)-{"/tmp"}=={m["Target"] for m in planned} and
          ("/tmp" not in mounts or mounts["/tmp"]["Type"]=="tmpfs"),"candidate_mount_inventory")
     for m in planned:
         observed=mounts[m["Target"]]
-        need(observed["Type"]=="bind" and observed["Source"]==m["Source"]
+        need(observed["Type"]=="bind" and physical[m["Target"]].as_posix()==m["Source"]
              and observed["RW"] is (not m["ReadOnly"]) and observed.get("Propagation")=="rprivate",
              "candidate_bind_drift")
     nets=obj["NetworkSettings"]["Networks"]
@@ -421,7 +415,7 @@ def stage(api,p,rev,io):
     scope=validate_evidence(p,release,io.evidence,time.time())
     objs=old_topology(api,p)
     before=topology_pin(objs)
-    db,old_path=io.sources(objs)
+    db,old_path=io.sources(objs,rev)
     chat=io.chat(db)
     oldcfg=io.config(old_path)
     key=io.key()
@@ -448,7 +442,7 @@ def stage(api,p,rev,io):
         current=old_topology(api,p)
         need(topology_pin(current)==before and network_state(api,current,aliases,created.values())==nets,
              "original_topology_changed")
-        need(io.sources(current)==(db,old_path) and io.chat(db)==chat and io.config(old_path)==oldcfg
+        need(io.sources(current,rev)==(db,old_path) and io.chat(db)==chat and io.config(old_path)==oldcfg
              and io.checked_config()==cfg and io.release_inputs()==release
              and validate_evidence(p,release,io.evidence,time.time())==scope,
              "stage_input_drift")

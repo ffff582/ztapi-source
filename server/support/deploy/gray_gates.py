@@ -93,7 +93,8 @@ def local_finance(h, cfg):
     prepared = g.protected_file(state/"prepared.json",{0},64*1024)
     need(fingerprint(prepared) == cfg["finance_prepared_sha256"], "finance_replay_not_pinned")
     scripts = cfg["finance_verifier_sha256"]
-    need(set(scripts) == {"gray_finance.py","gray_finance_cases.py","release.py"}, "finance_verifier_inputs")
+    need(set(scripts) == {"gray_finance.py","gray_finance_cases.py","release.py","gray_paths.py"},
+         "finance_verifier_inputs")
     for name, sha in scripts.items():
         need(digest(file_bytes(Path(__file__).resolve().with_name(name),1024**2)) == sha,
              "finance_verifier_changed")
@@ -106,8 +107,9 @@ def local_finance(h, cfg):
     finance_gate(obj,h.plan["revision"],prepared,result)
     need(result["main"]["container_id"] == h.ids["main"] and result["nginx"]["container_id"] == h.ids["nginx"],
          "finance_core_drift")
+    sources = g.finance_reader_binds(obj,h.plan["revision"])
     for role, dest in (("site","/support"),("bot","/telegram-support")):
-        need(g.bind(g.bindings(obj)[dest], False) == h.paths[role].parent, "finance_reader_mount_drift")
+        need(sources[dest] == h.paths[role].parent, "finance_reader_mount_drift")
 
 
 def systemctl(*args):

@@ -7,7 +7,14 @@ on:
       - main
       - feature/ztapi-phase1
       - feature/ganapi-phase1
+      - feat/telegram-support-gray-20261206
   workflow_dispatch:
+    inputs:
+      gray_finance_source:
+        description: Verify this ref as a release of the pinned gray finance reader
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -275,6 +282,24 @@ jobs:
       - name: Verify isolated Xcloud temporary credential operator
         working-directory: server
         run: go test ./cmd/ztapi-xcloud-acceptance-20261128 -count=1 -timeout=3m
+
+      - name: Verify public baseline and isolated gray finance reader
+        if: >-
+          github.ref == 'refs/heads/feat/telegram-support-gray-20261206' ||
+          (github.event_name == 'pull_request' && github.head_ref == 'feat/telegram-support-gray-20261206') ||
+          (github.event_name == 'workflow_dispatch' && inputs.gray_finance_source == true)
+        env:
+          GIT_CONFIG_NOSYSTEM: "1"
+          GIT_CONFIG_GLOBAL: /dev/null
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          set -euo pipefail
+          base="$(mktemp -d "$RUNNER_TEMP/gray-finance-source.XXXXXXXX")"
+          trap 'rm -rf -- "$base"' EXIT
+          git init --quiet --bare "$base"
+          git -C "$base" -c credential.helper= fetch --quiet --no-tags --depth=1 \
+            https://github.com/ffff582/ztapi-source.git a2a340f2802c62376d89d73c5e20427e87e43091
+          GRAY_FINANCE_BASELINE_REPO="$base" python3 -B server/support/deploy/test_gray_finance_source.py -v
 
       - name: Stop isolated cached MySQL
         if: always()

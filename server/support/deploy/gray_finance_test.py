@@ -60,6 +60,26 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(host.conf, CONF)
             self.assertEqual(host.serving, OLD)
 
+    def test_failed_rollback_reload_reinstates_active_reader(self):
+        host=FakeHost("")
+        f.transition(host,True)
+        active=host.conf
+        host.fail="test"
+        with self.assertRaises(RuntimeError): f.transition(host,False)
+        self.assertEqual((host.conf,host.serving),(active,NEW))
+
+    def test_reload_rejects_inode_replacement_after_nginx_test(self):
+        from unittest.mock import Mock,patch
+        host=object.__new__(f.Host)
+        host._conf_seen=(1,2,3,4)
+        host.p={"nginx_id":"n"}
+        host.config=Mock(return_value=CONF)
+        def raced(*args):
+            host._conf_seen=(1,5,3,4)
+        with patch.object(f,"docker",side_effect=raced) as docker:
+            with self.assertRaisesRegex(RuntimeError,"nginx_reload_drift"): host.reload()
+            docker.assert_called_once_with("exec","n","nginx","-t")
+
     def test_unknown_config_never_overwritten(self):
         host = FakeHost("concurrent")
         with self.assertRaises(RuntimeError):
@@ -71,6 +91,7 @@ class RouteTests(unittest.TestCase):
 class FakeHost:
     old, new = OLD, NEW
     witness = None
+    p = {"nginx_sha256":f.digest(CONF)}
 
     def __init__(self, fail):
         self.fail, self.conf, self.serving, self.writes = fail, CONF, OLD, 0
@@ -86,6 +107,9 @@ class FakeHost:
 
     def config(self):
         return self.conf
+
+    def owns_config(self,data):
+        return self.conf==data
 
     def replace(self, original, changed):
         self.assert_equal(original, self.conf)

@@ -3,14 +3,17 @@ import copy
 import hashlib
 import json
 import sqlite3
+import stat
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import gray_stage as s
 import gray_gates
+from test_gray_paths import FixtureFS, MOUNTS, PIDS, ROOT
 
 
 def sha(text):
@@ -28,7 +31,7 @@ def old(role):
     destinations = ["/data", *s.SECRETS[role]]
     return {
         "Id": sha(role), "Name": "/" + name, "Image": "sha256:" + sha(role+"0"),
-        "State": {"Status":"running","Running":True,"Pid":23,"StartedAt":"original","Paused":False,
+        "State": {"Status":"running","Running":True,"Pid":PIDS[role],"StartedAt":"original","Paused":False,
                   "Restarting":False,"Dead":False,"OOMKilled":False}, "RestartCount": 0,
         "Path": "/"+service, "Args": [],
         "Config":{"User":"10001:10001","Env":(["TELEGRAM_SUPPORT_STORE=/data/support.db",
@@ -40,7 +43,7 @@ def old(role):
                       "Memory":128 << 20,"PidsLimit":32,"NanoCpus":250000000,
                       "RestartPolicy":{"Name":"unless-stopped","MaximumRetryCount":0},
                       "Tmpfs":{"/tmp":"rw,noexec,nosuid,size=16m"}},
-        "Mounts":[{"Type":"bind","Source":"/fixture/"+role+d,"Destination":d,"RW":d=="/data",
+        "Mounts":[{"Type":"bind","Source":"/opt/"+"/".join(MOUNTS[role][d]),"Destination":d,"RW":d=="/data",
                    "Propagation":"rprivate"} for d in destinations],
         "NetworkSettings":{"Networks":{n:{"Aliases":[name],"IPAddress":"172.20.0.2",
                            "NetworkID":sha(n),"EndpointID":sha(n+role)} for n in s.NETS[role]}}}
@@ -50,6 +53,26 @@ def image(role):
     return {"Id":"sha256:"+sha(role+"1"),"Os":"linux","Config":{"User":"10001:10001",
             "Entrypoint":["/"+s.SERVICE[role]],"Labels":{s.LABEL:REV},
             "Env":["PATH=/usr/bin:/bin","OMP_THREAD_LIMIT=1"] if role=="bot" else []}}
+
+
+def finance_reader():
+    o=old("site")
+    o.update(Id=sha("finance"),Name="/ztapi-finance-gray-"+REV[:12],
+             Path="/ztapi-finance",Image="sha256:"+sha("finance-reader"))
+    o["State"]["Pid"]=PIDS["finance"]
+    o["Config"].update(Labels={s.LABEL:REV},Env=["FINANCE_SOURCE_COMMIT="+REV,
+        "FINANCE_REPORT_ONLY=true","FINANCE_STORE=file:/data/finance.db?mode=ro&_pragma=query_only(1)",
+        "FINANCE_SUPPORT_STORE=/support/support.db","FINANCE_TELEGRAM_SUPPORT_STORE=/telegram-support/support.db"])
+    o["Mounts"]=[dict(Type="bind",Destination=dst,Source=ROOT+"/".join(pair),RW=False)
+                 for dst,pair in MOUNTS["finance"].items()]
+    o["NetworkSettings"]["Networks"]={}
+    return o
+
+
+def proc_executable(path,*,follow_symlinks=True):
+    if (str(path),follow_symlinks) not in {("/proc/25/exe",True),("/proc/25/root/ztapi-finance",False)}:
+        raise AssertionError("unexpected executable probe")
+    return SimpleNamespace(st_mode=stat.S_IFREG|0o555,st_dev=7,st_ino=300)
 
 
 class StageTest(unittest.TestCase):
@@ -111,6 +134,7 @@ class StageTest(unittest.TestCase):
             with self.assertRaises(s.g.Blocked): s.enabled_chat(path)
 
     def test_create_spec_does_not_copy_active_endpoints(self):
+        self.addCleanup(FixtureFS().close)
         for role in ("site","bot"):
             obj=old(role)
             body=s.create_spec(role,obj,image(role),REV,{n:sha(n) for n in s.NETS[role]},
@@ -123,7 +147,23 @@ class StageTest(unittest.TestCase):
             self.assertFalse(mounts["/data"]["ReadOnly"])
             self.assertTrue(all(mounts[d]["ReadOnly"] for d in s.SECRETS[role]))
             self.assertEqual(body["HostConfig"]["Memory"],obj["HostConfig"]["Memory"])
-            if role=="bot": self.assertEqual(mounts[s.g.TG_CONFIG]["Source"],str(s.NEW_CONFIG))
+            for dest,m in mounts.items():
+                expected = s.NEW_CONFIG.as_posix() if dest == s.g.TG_CONFIG else ROOT+"/".join(MOUNTS[role][dest])
+                self.assertEqual(m["Source"],expected)
+
+    def test_stage_returns_physical_config_and_cross_checks_live_finance_reader(self):
+        finance=finance_reader()
+        objs={"finance":finance,"site_old":old("site"),"bot_old":old("bot")}
+        with FixtureFS() as fs, patch.object(s.g,"local_lock") as lock, \
+             patch.object(s.g,"_stat_exe",side_effect=proc_executable), \
+             patch.object(Path,"samefile",lambda a,b: fs.nodes[a.as_posix()] is fs.nodes[b.as_posix()]):
+            db,cfg=s.sources(objs,REV)
+            self.assertEqual(db.as_posix(),ROOT+"ztapi-telegram-support/data/support.db")
+            self.assertEqual(cfg.as_posix(),ROOT+"ztapi-support/experience-20261102/secrets/bot-production.json")
+            lock.assert_called_once_with(db.with_suffix(".db.runtime.lock"),PIDS["bot"])
+            fs.nodes["/proc/25/root/telegram-support"]=fs.nodes["/"]
+            with self.assertRaises(s.g.Blocked):
+                s.sources(objs,REV)
 
     def test_unsafe_source_blocked(self):
         for field,value in [("Privileged",True),("CapAdd",["SYS_ADMIN"]),("NetworkMode","host"),
@@ -162,8 +202,9 @@ class FakeEngine:
             im=image(role);self.images[im["Id"]]=im
         verify=copy.deepcopy(image("bot")); verify["Id"]="sha256:"+sha("verify")
         self.images[verify["Id"]]=verify
+        self.objects[sha("finance")]=finance_reader()
         for role,name in {"main":"ztapi-server-1","nginx":"ztapi-nginx-1",
-                          "mysql":"ztapi-mysql-1","finance":"ztapi-finance-test"}.items():
+                          "mysql":"ztapi-mysql-1"}.items():
             o=old("site");o.update(Id=sha(role),Name="/"+name)
             o["NetworkSettings"]["Networks"]={}
             self.objects[o["Id"]]=o
@@ -188,7 +229,8 @@ class FakeEngine:
         o=old(role)
         cid=sha("new-"+role)
         o.update(Id=cid,Name="/"+s.g.NAMES[role+"_new"],Image=b["Image"],HostConfig=b["HostConfig"],
-                 State=dict(Status="created",Running=False,StartedAt="0001-01-01T00:00:00Z",Pid=0))
+                 State=dict(Status="created",Running=False,StartedAt="0001-01-01T00:00:00Z",Pid=0,
+                            Paused=False,Restarting=False,Dead=False,OOMKilled=False))
         o["Mounts"]=[dict(Destination=m["Target"],Type="bind",Propagation="rprivate",Source=m["Source"],
                           RW=not m["ReadOnly"]) for m in b["HostConfig"]["Mounts"]]
         o["Config"]={k:b[k] for k in ("User","Entrypoint","Env","Image")}
@@ -243,7 +285,7 @@ class FakeFiles:
         s.need(s.digest(raw)==pin and len(raw)<=limit,"fixture_artifact_digest")
         return raw
 
-    def sources(self,objs): return "synthetic-db","synthetic-old-config"
+    sources=staticmethod(s.sources)
     def chat(self,path): return -43
     def config(self,path): return copy.deepcopy(self.old)
     def key(self): return "synthetic-dedicated-test-key"
@@ -258,11 +300,43 @@ class FakeFiles:
 
 class IntegrationTest(unittest.TestCase):
     def setup_pair(self):
+        fs=FixtureFS()
+        self.addCleanup(fs.close)
+        self.exe_stat=patch.object(s.g,"_stat_exe",side_effect=proc_executable).start()
+        patch.object(s.g,"local_lock").start()
+        patch.object(Path,"samefile",lambda a,b: fs.nodes[a.as_posix()] is fs.nodes[b.as_posix()]).start()
         a=FakeEngine(); f=FakeFiles(a)
         self.addCleanup(patch.stopall)
         self.assertEqual(s.digest(f.evidence("haiku-quote")),s.QUOTE_SHA)
         patch.object(gray_gates,"artifact",f.artifact).start()
         return a,f
+
+    def test_stage_requires_actual_upgraded_reader_before_config_or_create(self):
+        for case in ("writer_name","revision","not_report_only","wrong_store","writable_db","missing_db",
+                     "candidate_bind","extra_bind","tmp_bind","exe_overlay","different_exe"):
+            with self.subTest(case=case):
+                a,f=self.setup_pair()
+                o=finance_reader(); a.objects[o["Id"]]=o
+                if case=="writer_name": o["Name"]="/ztapi-finance-original"
+                elif case=="revision": o["Config"]["Labels"][s.LABEL]="b"*40
+                elif case=="not_report_only": o["Config"]["Env"].remove("FINANCE_REPORT_ONLY=true")
+                elif case=="wrong_store": o["Config"]["Env"][2]="FINANCE_STORE=/data/finance.db"
+                elif case=="writable_db": o["Mounts"][0]["RW"]=True
+                elif case=="missing_db": o["Mounts"].pop()
+                elif case in ("candidate_bind","extra_bind","tmp_bind"):
+                    dst={"candidate_bind":"/candidate","extra_bind":"/other","tmp_bind":"/tmp"}[case]
+                    o["Mounts"].append(dict(Type="bind",Destination=dst,Source="/synthetic",RW=False))
+                elif case=="exe_overlay": o["HostConfig"]["Tmpfs"]["/ztapi-finance"]="rw"
+                else:
+                    def different(path,**kw):
+                        st=proc_executable(path,**kw)
+                        if str(path).endswith("/exe"): st.st_ino+=1
+                        return st
+                    self.exe_stat.side_effect=different
+                with self.assertRaises(s.g.Blocked): s.stage(a,f.plan,REV,f)
+                self.assertIsNone(f.gray)
+                self.assertFalse(a.creates)
+                self.assertIsNone(f.result)
 
     def test_only_local_create_then_independent_readback(self):
         a,f=self.setup_pair()

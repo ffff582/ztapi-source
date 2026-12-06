@@ -6,6 +6,7 @@ import http.client
 import ipaddress
 import json
 import os
+from os import stat as _stat_exe
 from pathlib import Path
 import re
 import sqlite3
@@ -16,6 +17,7 @@ import tempfile
 import time
 
 from gray_terms import QUOTE_SHA, RATES
+import gray_paths
 
 
 OLD_SITE = "ztapi-support-experience-20261102"
@@ -240,11 +242,54 @@ def bindings(obj):
     return result
 
 
-def bind(m, write):
-    path = Path(m["Source"])
-    need(m["Type"] == "bind" and m["RW"] is write and path.is_absolute()
-         and path.resolve(strict=True) == path, "unexpected_bind")
-    return path
+def bind(m, write, *, role, pid=None, candidate=False):
+    need(m["Type"] == "bind" and type(write) is bool and m["RW"] is write, "unexpected_bind")
+    try:
+        return gray_paths.mount_source(m["Source"],role,m["Destination"],pid=pid,candidate=candidate)
+    except (gray_paths.PathViolation,OSError) as exc:
+        raise Blocked("unproven_sidecar_bind") from exc
+
+
+def sidecar_binds(obj, role, candidate=False):
+    mounts = bindings(obj)
+    allowed = {dest for service,dest in gray_paths.SLOTS if service == role}
+    need(set(mounts)-{"/tmp"} == allowed and ("/tmp" not in mounts or mounts["/tmp"]["Type"] == "tmpfs"),
+         "unexpected_mounts")
+    running = live_state(obj)
+    reported_pid = obj["State"]["Pid"]
+    need(type(reported_pid) is int and (reported_pid > 0 if running else reported_pid == 0),
+         "unproven_mount_pid")
+    pid = reported_pid if running else None
+    return {d:bind(mounts[d],d == "/data",role=role,pid=pid,candidate=candidate) for d in allowed}
+
+
+def finance_reader_binds(obj, revision):
+    pid = obj["State"]["Pid"]
+    need(live_state(obj) and type(pid) is int and pid > 0, "finance_mount_not_live")
+    env, host = envmap(obj), obj["HostConfig"]
+    need(re.fullmatch("[a-f0-9]{40}", revision) and obj["Name"] == "/ztapi-finance-gray-"+revision[:12]
+         and obj["Path"] == "/ztapi-finance" and obj["Args"] == [] and obj["Config"]["User"] == "10001:10001"
+         and obj["Config"]["Labels"].get("org.opencontainers.image.revision") == revision
+         and env.get("FINANCE_SOURCE_COMMIT") == revision and env.get("FINANCE_REPORT_ONLY") == "true"
+         and env.get("FINANCE_STORE") == "file:/data/finance.db?mode=ro&_pragma=query_only(1)"
+         and env.get("FINANCE_SUPPORT_STORE") == "/support/support.db"
+         and env.get("FINANCE_TELEGRAM_SUPPORT_STORE") == "/telegram-support/support.db"
+         and host["ReadonlyRootfs"] is True and host["Privileged"] is False, "finance_reader_identity")
+    mounts = bindings(obj)
+    required = {"/data","/support","/telegram-support"}
+    need(set(mounts)-{"/tmp"} == required and set(host.get("Tmpfs") or {}) <= {"/tmp"}
+         and ("/tmp" not in mounts or mounts["/tmp"]["Type"] == "tmpfs"),
+         "finance_mount_inventory")
+    paths = {d:bind(mounts[d],False,role="finance",pid=pid) for d in required}
+    # Docker's configured entrypoint does not identify the executable currently running.
+    try:
+        target = _stat_exe(f"/proc/{pid}/root/ztapi-finance",follow_symlinks=False)
+        running = _stat_exe(f"/proc/{pid}/exe")
+    except OSError as exc:
+        raise Blocked("finance_reader_executable") from exc
+    need(stat.S_ISREG(target.st_mode) and target.st_mode & 0o111 and os.path.samestat(target,running),
+         "finance_reader_executable")
+    return paths
 
 
 def envmap(obj):
@@ -298,11 +343,13 @@ class Host:
             need(re.fullmatch(r"/ztapi-finance(?:-[a-z0-9-]+)?", finance["Name"])
                  and nginx["Name"] == "/ztapi-nginx-1" and live_state(nginx) and live_state(finance),
                  "core_identity")
+        self.mount_sources = {k:sidecar_binds(objects[k],k.split("_")[0],k.endswith("_new")) for k in ROLES}
+        finance_paths = finance_reader_binds(finance,plan["revision"]) if not recovery else {}
         self.paths = {}
         for role, reader in (("site", "/support"), ("bot", "/telegram-support")):
-            data = bind(bindings(objects[role+"_old"])["/data"], True)
+            data = self.mount_sources[role+"_old"]["/data"]
             if not recovery:
-                need(bind(bindings(finance)[reader], False) == data, "different_reader_volume")
+                need(finance_paths[reader] == data, "different_reader_volume")
             db = data / "support.db"
             need(ROOT in data.parents and data.is_dir() and db.is_file() and db.resolve() == db,
                  "finance_data_path")
@@ -335,21 +382,8 @@ class Host:
             need(set(tmpfs) == {"/tmp"} and {"noexec","nosuid"} <= set(tmpfs["/tmp"].split(","))
                  and any(v in tmpfs["/tmp"].split(",") for v in ("size=16m","size=32m")),
                  "tmpfs_isolation")
-            mounts = bindings(obj)
-            allowed = {"/data", TG_CONFIG} if is_bot else {"/data", "/run/secrets/provider.json",
-                                                          "/run/secrets/bridge.json"}
-            need(set(mounts)-{"/tmp"} == allowed and ("/tmp" not in mounts or mounts["/tmp"]["Type"] == "tmpfs"),
-                 "unexpected_mounts")
             role_db = self.paths["bot" if is_bot else "site"]
-            need(bind(mounts["/data"], True) == role_db.parent, "different_writer_volume")
-            for dest in allowed-{"/data"}:
-                src = bind(mounts[dest], False)
-                st = src.stat()
-                need(src.is_file() and st.st_nlink == 1 and st.st_uid in (0, 10001)
-                     and st.st_mode & 0o077 == 0, "unprotected_secret_mount")
-                if live_state(obj):
-                    mounted = Path("/proc", str(obj["State"]["Pid"]), "root"+dest)
-                    need(mounted.samefile(src), "stale_protected_mount")
+            need(self.mount_sources[role]["/data"] == role_db.parent, "different_writer_volume")
             env = envmap(obj)
             prefix = "TELEGRAM_SUPPORT" if is_bot else "SUPPORT"
             need(env[prefix+"_STORE"] == "/data/support.db" and env[prefix+"_ENABLED"] == "true"
@@ -368,9 +402,10 @@ class Host:
                 need(b.pop("SUPPORT_SOURCE_COMMIT") == plan["revision"], "site_revision")
                 a.pop("SUPPORT_SOURCE_COMMIT", None)
                 for dest in ("/run/secrets/provider.json", "/run/secrets/bridge.json"):
-                    need(bindings(old)[dest]["Source"] == bindings(new)[dest]["Source"], "site_secret_changed")
+                    need(self.mount_sources["site_old"][dest] == self.mount_sources["site_new"][dest],
+                         "site_secret_changed")
             need(a == b, "legacy_environment_changed")
-        sources = [Path(bindings(objects["bot_"+v])[TG_CONFIG]["Source"]) for v in ("old","new")]
+        sources = [self.mount_sources["bot_"+v][TG_CONFIG] for v in ("old","new")]
         need(not sources[0].samefile(sources[1]), "old_config_would_be_replaced")
         a, b = (protected_file(path, {0,10001}, 16384) for path in sources)
         config_pair(a, b, plan["chat_id"], recovery=recovery)
@@ -487,12 +522,15 @@ class Host:
         if role == "bot":
             self.check_config_pins(old_only=version == "old")
             self.store(idle=True)
-        cid = self.ids[role+"_"+version]
+        key = role+"_"+version
+        cid = self.ids[key]
+        need(sidecar_binds(inspect(cid),role,version=="new") == self.mount_sources[key],"restart_bind_drift")
         try:
             docker(["start", cid], timeout=30)
         except (subprocess.TimeoutExpired, OSError, Blocked) as err:
             raise Indeterminate("start_result_unknown_manual_recheck") from err
         need(self.states(role) == (version,), "unexpected_start")
+        need(sidecar_binds(inspect(cid),role,version=="new") == self.mount_sources[key],"started_bind_drift")
 
     def gate(self, phase):
         self.check_config_pins(old_only=phase in ("recovery","restored"))
@@ -504,6 +542,9 @@ class Host:
             need(versions == allowed if allowed is not None else versions in ((), ("old",)),
                  "phase_topology_drift")
             for v in versions:
+                key = role+"_"+v
+                need(sidecar_binds(inspect(self.ids[key]),role,v=="new") == self.mount_sources[key],
+                     "live_bind_drift")
                 if role == "site":
                     self.alias_owner(self.ids[role+"_"+v])
                 self.health(role, v)
