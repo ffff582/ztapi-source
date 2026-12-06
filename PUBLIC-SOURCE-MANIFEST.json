@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "f5c40e094f252dc6b9f2317d612871f5db2bad13",
+  "release_commit": "4f54af1a491d5f0e03501f9c044ee942fa6137a7",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-f5c40e094f252dc6b9f2317d612871f5db2bad13",
+  "source_tag": "production-4f54af1a491d5f0e03501f9c044ee942fa6137a7",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "f6a6376312dfbc67d660b46cc113a933f5cce831cbb06a89ea1b7dc331a7abe5",
+      "sha256": "cf0090d3128f2e2eb30bc6fe82fa1a3e7f5d5ff401cd07acd894f7580b4d1bed",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "44c208b4d739cfdc16ba94f7f4b2c1317bd925470bb958c1b19720923874ccae",
+      "sha256": "0a29f00b3d909a660d1371068eacae8949cfcf70fe8b0b3d73c013d68e64cf9c",
       "size": 942
     },
     {
@@ -7681,8 +7681,8 @@
     },
     {
       "path": "server/support/deploy/gray_finance.py",
-      "sha256": "7fcdd3fc9963fbcb013715ac7a3a0fbb818d40bf86cf54ba63aef145a1135b1b",
-      "size": 48599
+      "sha256": "8798f48cc0633bebb87d9d0def8e3d56cd69ed0f181cb7e4e6402434b73dcd8b",
+      "size": 48624
     },
     {
       "path": "server/support/deploy/gray_finance_cases.py",
@@ -7706,13 +7706,13 @@
     },
     {
       "path": "server/support/deploy/gray_finance_test.py",
-      "sha256": "d35c1d324308a62e7535db6ba4bb68b99c483f37c72da83e0d66af3b90f1e17b",
-      "size": 19199
+      "sha256": "4f6b9f3ec1675ce02678ad0d8f7eece46492971e213e1b8a0651ed8d250281cd",
+      "size": 20356
     },
     {
       "path": "server/support/deploy/gray_gates.py",
-      "sha256": "e31806dbd238564110825e31b1b0e4ee0ecd4cbc7677b9a99826c2c70caf9d3d",
-      "size": 23695
+      "sha256": "a19ce2a98ceb2423c23ebf77d9e7dc8dbf4b91bb6d3be844459a05dfd73d67f5",
+      "size": 23956
     },
     {
       "path": "server/support/deploy/gray_ocr_artifacts.compile.ps1",
@@ -7816,8 +7816,8 @@
     },
     {
       "path": "server/support/deploy/test_gray_release.py",
-      "sha256": "dac5e2a4d7b1c4037fc8e35252b6d83e60cbf8fe29df64d3303782b83138af3d",
-      "size": 25810
+      "sha256": "271f1b5df5869988f715c2a70f8b102a5dfe4c7492750376bbf4359750e1b1ba",
+      "size": 28874
     },
     {
       "path": "server/support/deploy/test_gray_stage.py",

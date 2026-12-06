@@ -1,5 +1,4 @@
 """On-demand Linux probes. All live inputs are local read-only sources or anonymous HTTPS."""
-from collections import Counter
 from contextlib import closing
 from decimal import Decimal
 import hashlib
@@ -224,9 +223,13 @@ def public_gates(hosts, routed_host):
             raw = r.read(4*1024**2+1)
             need(r.status == 200 and len(raw) <= 4*1024**2, "public_pricing_unavailable")
             doc = g.parse(raw)
-            data = doc["data"]
-            need(doc["success"] is True and len({r["model_name"] for r in data}) == len(data)
-                 and Counter(r["connectivity_status"] for r in data) == {"green":10,"standby":19},
+            data = doc.get("data")
+            need(doc.get("success") is True and isinstance(data,list) and len(data) == 29
+                 and all(isinstance(r,dict) and isinstance(r.get("model_name"),str)
+                         and r["model_name"].strip() for r in data)
+                 and len({r["model_name"] for r in data}) == 29
+                 and all(r.get("connectivity_status") in ("green","standby","gray") for r in data)
+                 and any(r["connectivity_status"] == "green" for r in data),
                  "public_lights_changed")
         with closing(http.client.HTTPSConnection(host,timeout=6)) as conn:
             conn.request("POST","/internal/telegram-support",b"{}",{"Content-Type":"application/json"})

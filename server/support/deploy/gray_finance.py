@@ -190,7 +190,7 @@ def witness_text(witness):
     # Never disclose an internal address. Only echo an opaque caller-supplied
     # challenge when the actual response came from the exact expected IP:port.
     mapping=(f'map "$http_x_ztapi_gray_read_probe|$upstream_addr" $gray_finance_proof {{\n'
-             f'    default "";\n    "{nonce}|{ip}:3011" "{nonce}";\n}}\n').encode()
+             f'    default "";\n    ~^{nonce}[|]{ip.replace(".", "[.]")}:3011\\z "{nonce}";\n}}\n').encode()
     header=b"    add_header "+WITNESS_HEADER+b" $gray_finance_proof always;\n"
     return mapping,header
 

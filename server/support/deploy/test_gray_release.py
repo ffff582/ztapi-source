@@ -2,6 +2,7 @@
 import copy
 from contextlib import ExitStack, closing, redirect_stderr
 import io
+import json
 import secrets
 import sqlite3
 import tarfile
@@ -11,6 +12,71 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import gray_release as g
+
+
+class PublicGates(unittest.TestCase):
+    hosts = ("ztapi.vip", "www.ztapi.vip")
+
+    def check_pricing(self, snapshots, *, bridge_status=404, support_status=401):
+        import gray_gates as gates
+
+        def connect(host, *, timeout):
+            status, data = snapshots[host]
+            conn = Mock()
+
+            def request(method, path, *args, **kwargs):
+                routes = {
+                    ("GET", "/api/pricing"): (status, {"success": True, "data": data}),
+                    ("POST", "/internal/telegram-support"): (bridge_status, {}),
+                    ("GET", "/api/support/config"): (support_status, {}),
+                }
+                code, body = routes[method, path]
+                conn.getresponse.return_value = Mock(
+                    status=code, read=Mock(return_value=json.dumps(body).encode())
+                )
+
+            conn.request.side_effect = request
+            return conn
+
+        with patch.object(gates.http.client, "HTTPSConnection", side_effect=connect):
+            gates.public_gates(self.hosts, self.hosts[0])
+
+    @staticmethod
+    def models(statuses):
+        return [{"model_name": f"zt-test-{i}", "connectivity_status": status}
+                for i, status in enumerate(statuses)]
+
+    def test_healthy_lights_can_vary_by_host(self):
+        self.check_pricing({
+            self.hosts[0]: (200, self.models(["green"] * 8 + ["standby"] * 20 + ["gray"])),
+            self.hosts[1]: (200, self.models(["green"] + ["gray"] * 28)),
+        })
+
+    def test_unhealthy_lights_or_inventory_fail_on_either_host(self):
+        good = self.models(["green"] * 10 + ["standby"] * 19)
+        invalid = {
+            "red": self.models(["green"] * 28 + ["red"]),
+            "yellow": self.models(["green"] * 28 + ["yellow"]),
+            "unknown": self.models(["green"] * 28 + ["unknown"]),
+            "no green": self.models(["standby"] * 28 + ["gray"]),
+            "missing model": good[:-1],
+            "extra model": self.models(["green"] * 30),
+            "duplicate model": good[:-1] + [good[0]],
+            "empty model name": good[:-1] + [{"model_name": "", "connectivity_status": "standby"}],
+        }
+        for name, rows in invalid.items():
+            with self.subTest(case=name), self.assertRaisesRegex(g.Blocked, "public_lights_changed"):
+                self.check_pricing({self.hosts[0]: (200, good), self.hosts[1]: (200, rows)})
+        with self.assertRaisesRegex(g.Blocked, "public_pricing_unavailable"):
+            self.check_pricing({self.hosts[0]: (503, good), self.hosts[1]: (200, good)})
+
+    def test_bridge_and_site_checks_remain_required(self):
+        snapshots = {host: (200, self.models(["green"] * 10 + ["standby"] * 19))
+                     for host in self.hosts}
+        with self.assertRaisesRegex(g.Blocked, "internal_bridge_exposed"):
+            self.check_pricing(snapshots, bridge_status=200)
+        with self.assertRaisesRegex(g.Blocked, "original_site_route_unavailable"):
+            self.check_pricing(snapshots, support_status=200)
 
 
 class Contracts(unittest.TestCase):

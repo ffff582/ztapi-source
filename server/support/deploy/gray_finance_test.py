@@ -1,5 +1,6 @@
 """Offline: SQLite and fake release adapters only; no Docker, network or credentials."""
 import json
+import re
 from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
@@ -275,10 +276,30 @@ class EvidenceTests(unittest.TestCase):
         witness=("172.20.0.4","a"*32)
         active=f.render(conf,OLD,NEW,witness)
         self.assertIn(b"$upstream_addr",active)
-        self.assertIn(b"172.20.0.4:3011",active)
+        self.assertIn(b"172[.]20[.]0[.]4:3011",active)
         self.assertIn(b"    add_header X-Frame-Options DENY always;",active)
         self.assertEqual(f.restore(active,OLD,NEW,witness),conf)
         with self.assertRaises(RuntimeError): f.render(CONF,OLD,NEW,witness)
+
+    def test_upstream_map_uses_one_case_sensitive_exact_regex(self):
+        ip,nonce="192.168.100.200","ab"*16
+        mapping,_=f.witness_text((ip,nonce))
+        head,default,entry,end=mapping.decode("ascii").splitlines()
+        self.assertEqual(head,'map "$http_x_ztapi_gray_read_probe|$upstream_addr" $gray_finance_proof {')
+        self.assertEqual((default.strip(),end),('default "";',"}"))
+        key,value=entry.split()
+        self.assertEqual(value,f'"{nonce}";')
+        self.assertTrue(key.startswith("~^") and key.endswith(r"\z"))
+        # Python <3.14 spells PCRE's absolute end-of-subject anchor \Z.
+        pattern=re.compile(key[1:-2]+r"\Z")
+        addr=ip+":3011"
+        exact=nonce+"|"+addr
+        self.assertIsNotNone(pattern.search(exact))
+        for other in ("x"+exact,exact+"x",exact+"\n",exact.upper(),exact.replace("|","/"),
+                      exact.replace(".","x"),exact.replace(ip,"192.168.100.201"),
+                      exact.replace(":3011",":3012"),exact+"0",exact+", "+addr,exact+" : "+addr):
+            with self.subTest(other=other):
+                self.assertIsNone(pattern.search(other))
 
     def test_handoff_uses_both_replays_and_actual_identities(self):
         import gray_gates
