@@ -824,7 +824,7 @@ func ProcessZTAPIAttemptBilling(proofID uint, enqueue ZTAPIAttemptBillingLogEnqu
 			}
 			tokenCharged = -delta
 		}
-		if int64(user.UsedQuota) > maxBalanceLedgerQuota-actual {
+		if int64(user.UsedQuota) < 0 || int64(user.UsedQuota) > maxCumulativeUsedQuota-actual {
 			return ErrBalanceLedgerOverflow
 		}
 		if actual > 0 {

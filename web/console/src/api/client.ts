@@ -19,17 +19,20 @@ export type AuthErrorKind =
 
 export class AuthClientError extends Error {
   readonly kind: AuthErrorKind;
+  readonly status?: number;
 
-  constructor(kind: AuthErrorKind) {
+  constructor(kind: AuthErrorKind, status?: number) {
     super('Authentication request failed.');
     this.name = 'AuthClientError';
     this.kind = kind;
+    this.status = status;
   }
 }
 
 type AuthListener = (user: AuthUser | null) => void;
 
 let memorySession: AuthSessionData | null = null;
+let memorySessionIssuedAt = 0;
 let sessionGeneration = 0;
 let sessionLifecycle = 0;
 let refreshAttempt: {
@@ -59,6 +62,13 @@ export function getAuthSession() {
   return memorySession;
 }
 
+export function getAuthSessionExpiryMs(): number | null {
+  if (memorySession === null) {
+    return null;
+  }
+  return memorySessionIssuedAt + memorySession.expires_in * 1000;
+}
+
 // JWT refreshes retain this identity; explicit login/logout never do.
 export function getAuthSessionLifecycle() {
   return sessionLifecycle;
@@ -70,6 +80,7 @@ export function setAuthSession(session: AuthSessionData) {
   refreshAttempt?.controller.abort();
   refreshAttempt = null;
   memorySession = session;
+  memorySessionIssuedAt = Date.now();
   notifyAuthListeners();
 }
 
@@ -79,6 +90,7 @@ export function clearAuthSession() {
   refreshAttempt?.controller.abort();
   refreshAttempt = null;
   memorySession = null;
+  memorySessionIssuedAt = 0;
   notifyAuthListeners();
 }
 
@@ -168,7 +180,7 @@ async function readResponse<T>(
 
   if (!response.ok || body.success === false) {
     const message = body.success === false ? body.message : undefined;
-    throw new AuthClientError(classifyServerError(message, response.status));
+    throw new AuthClientError(classifyServerError(message, response.status), response.status);
   }
 
   return (returnFullResponse ? body : body.data) as T;
@@ -221,15 +233,16 @@ async function performRequest<T>(
   attachAccessToken: boolean,
   returnFullResponse = false,
 ): Promise<T> {
-  const tokenAtRequest = attachAccessToken
-    ? memorySession?.access_token
-    : undefined;
+  const sessionAtRequest = attachAccessToken ? memorySession : null;
+  const tokenAtRequest = sessionAtRequest?.access_token;
+  const userAtRequest = sessionAtRequest?.user.id;
+  const lifecycleAtRequest = sessionLifecycle;
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
 
-  if (tokenAtRequest !== undefined) {
+  if (tokenAtRequest !== undefined && userAtRequest !== undefined) {
     headers.set('Authorization', `Bearer ${tokenAtRequest}`);
-    headers.set('New-Api-User', String(memorySession?.user.id));
+    headers.set('New-Api-User', String(userAtRequest));
   }
 
   let response: Response;
@@ -248,27 +261,47 @@ async function performRequest<T>(
     throw new AuthClientError('unknown');
   }
 
+  const method = (init.method ?? 'GET').toUpperCase();
+  const canReplayOn401 =
+    method === 'GET' || method === 'HEAD' || headers.has('Idempotency-Key');
+
   if (
     response.status === 401 &&
     retryUnauthorized &&
-    tokenAtRequest !== undefined
+    canReplayOn401 &&
+    tokenAtRequest !== undefined &&
+    userAtRequest !== undefined
   ) {
-    const currentToken = memorySession?.access_token;
-
-    if (currentToken === undefined) {
-      throw new AuthClientError('unauthorized');
+    const currentSession = memorySession;
+    if (
+      currentSession === null ||
+      sessionLifecycle !== lifecycleAtRequest ||
+      currentSession.user.id !== userAtRequest
+    ) {
+      throw new AuthClientError('unauthorized', 401);
     }
 
     try {
-      if (currentToken === tokenAtRequest) {
+      if (currentSession.access_token === tokenAtRequest) {
         await refreshSession();
       }
     } catch {
-      if (memorySession?.access_token === tokenAtRequest) {
+      if (
+        sessionLifecycle === lifecycleAtRequest &&
+        memorySession?.access_token === tokenAtRequest
+      ) {
         clearAuthSession();
       }
 
-      throw new AuthClientError('unauthorized');
+      throw new AuthClientError('unauthorized', 401);
+    }
+
+    if (
+      memorySession === null ||
+      sessionLifecycle !== lifecycleAtRequest ||
+      memorySession.user.id !== userAtRequest
+    ) {
+      throw new AuthClientError('unauthorized', 401);
     }
 
     return performRequest<T>(path, init, false, true, returnFullResponse);
@@ -281,6 +314,7 @@ async function performRequest<T>(
       error instanceof AuthClientError &&
       error.kind === 'unauthorized' &&
       tokenAtRequest !== undefined &&
+      sessionLifecycle === lifecycleAtRequest &&
       memorySession?.access_token === tokenAtRequest
     ) {
       clearAuthSession();
@@ -388,16 +422,22 @@ export function refreshSession(): Promise<AuthSessionData> {
         sessionGeneration += 1;
         if (memorySession?.user.id !== session.user.id) sessionLifecycle += 1;
         memorySession = session;
+        memorySessionIssuedAt = Date.now();
         notifyAuthListeners();
       }
 
       return session;
     })
     .catch((error: unknown) => {
-      if (generation === sessionGeneration) {
+      if (
+        generation === sessionGeneration &&
+        (memorySession === null ||
+          (error instanceof AuthClientError && error.kind === 'unauthorized'))
+      ) {
         sessionGeneration += 1;
         sessionLifecycle += 1;
         memorySession = null;
+        memorySessionIssuedAt = 0;
         notifyAuthListeners();
       }
 

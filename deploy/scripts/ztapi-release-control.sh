@@ -80,6 +80,19 @@ stop_watchdog() {
   systemctl reset-failed "$watchdog_timer" "$watchdog_unit.service" >/dev/null 2>&1 || true
 }
 
+remove_rollback_tags() {
+  short_commit="${release_commit:0:12}"
+  for candidate in \
+    "ztapi-server:rollback-${short_commit}" \
+    "ztapi-nginx:rollback-${short_commit}" \
+    "ztapi-server:rollback-${release_execution_id}" \
+    "ztapi-nginx:rollback-${release_execution_id}"; do
+    if docker image inspect "$candidate" >/dev/null 2>&1; then
+      docker image rm "$candidate" >/dev/null 2>&1 || true
+    fi
+  done
+}
+
 restore_registration_options() {
   registration_restore_marker="$receipt_dir/registration-options-restored"
   if [ -s "$registration_restore_marker" ]; then

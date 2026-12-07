@@ -20,6 +20,8 @@ const (
 	BalanceLedgerSourceUsageSettlement   = "usage_settlement"
 	BalanceLedgerIdempotencyKeyMaxLength = 128
 	maxBalanceLedgerQuota                = int64(math.MaxInt32)
+	maxCumulativeUsedQuota               = int64(math.MaxInt)
+	maxChannelUsedQuota                  = int64(math.MaxInt64)
 	balanceLedgerUpdateGuardName         = "balance_ledger:reject_update"
 	balanceLedgerDeleteGuardName         = "balance_ledger:reject_delete"
 )

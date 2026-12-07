@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -538,6 +539,67 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 
 	formatUserLogs(logs, startIdx)
 	return logs, total, err
+}
+
+type ZTAPIUserLogOverview struct {
+	RequestCount  int64
+	SettledTokens int64
+	SettledQuota  int64
+	Recent        []*Log
+}
+
+func GetZTAPIUserLogOverview(userID int, startTimestamp int64, endTimestamp int64) (overview ZTAPIUserLogOverview, err error) {
+	run := func(tx *gorm.DB) error {
+		base := tx.Model(&Log{}).Where("logs.user_id = ? AND logs.type IN ?", userID, []int{LogTypeConsume, LogTypeError})
+		if startTimestamp != 0 {
+			base = base.Where("logs.created_at >= ?", startTimestamp)
+		}
+		if endTimestamp != 0 {
+			base = base.Where("logs.created_at <= ?", endTimestamp)
+		}
+		var agg struct {
+			RequestCount  int64 `gorm:"column:request_count"`
+			SettledTokens int64 `gorm:"column:settled_tokens"`
+			SettledQuota  int64 `gorm:"column:settled_quota"`
+		}
+		if err := base.Select(
+			"COUNT(*) AS request_count, " +
+				"COALESCE(SUM(CASE WHEN logs.type = ? THEN logs.prompt_tokens + logs.completion_tokens ELSE 0 END), 0) AS settled_tokens, " +
+				"COALESCE(SUM(CASE WHEN logs.type = ? THEN logs.quota ELSE 0 END), 0) AS settled_quota",
+			LogTypeConsume, LogTypeConsume,
+		).Scan(&agg).Error; err != nil {
+			return err
+		}
+		recentQuery := tx.Model(&Log{}).Where("logs.user_id = ? AND logs.type IN ?", userID, []int{LogTypeConsume, LogTypeError})
+		if startTimestamp != 0 {
+			recentQuery = recentQuery.Where("logs.created_at >= ?", startTimestamp)
+		}
+		if endTimestamp != 0 {
+			recentQuery = recentQuery.Where("logs.created_at <= ?", endTimestamp)
+		}
+		var recent []*Log
+		if err := recentQuery.Order("logs.id desc").Limit(5).Find(&recent).Error; err != nil {
+			return err
+		}
+		formatUserLogs(recent, 0)
+		overview = ZTAPIUserLogOverview{
+			RequestCount:  agg.RequestCount,
+			SettledTokens: agg.SettledTokens,
+			SettledQuota:  agg.SettledQuota,
+			Recent:        recent,
+		}
+		return nil
+	}
+	if LOG_DB.Dialector != nil && LOG_DB.Dialector.Name() != "sqlite" {
+		err = LOG_DB.Transaction(run, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	} else {
+		err = LOG_DB.Transaction(run)
+	}
+	if err != nil {
+		common.SysError("failed to query user log overview: " + err.Error())
+		return ZTAPIUserLogOverview{}, errors.New("查询日志统计失败")
+	}
+	return overview, nil
 }
 
 type Stat struct {

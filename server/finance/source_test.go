@@ -99,3 +99,31 @@ func TestReaderNativeUsageGenericMigratorDoesNotPanic(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundedSlicePaginatesWithoutDuplicatesAndEnforcesMaxRows(t *testing.T) {
+	db := readerSnapshotFixture(t)
+	for id := 1; id <= 10; id++ {
+		require.NoError(t, db.Exec(
+			"INSERT INTO balance_ledgers VALUES(?,1,10,?,?, 'admin_adjustment','','k', '2026-09-16 00:00:00')",
+			id, int64((id-1)*10), int64(id*10),
+		).Error)
+	}
+	var rows []Ledger
+	require.NoError(t, boundedSliceWithLimits(db, 3, 10, "balance_ledgers",
+		"id,user_id,delta,balance_before,balance_after,source_type,request_id,idempotency_key,created_at",
+		"id ASC", &rows, ""))
+	require.Len(t, rows, 10)
+	for i, row := range rows {
+		require.Equal(t, i+1, row.ID)
+	}
+	// Exact full-page ceiling (pageSize=5, maxRows=10) succeeds without duplicate/truncation.
+	require.NoError(t, boundedSliceWithLimits(db, 5, 10, "balance_ledgers",
+		"id,user_id,delta,balance_before,balance_after,source_type,request_id,idempotency_key,created_at",
+		"id ASC", &rows, ""))
+	require.Len(t, rows, 10)
+	// Exceeding maxRows fails closed.
+	err := boundedSliceWithLimits(db, 3, 9, "balance_ledgers",
+		"id,user_id,delta,balance_before,balance_after,source_type,request_id,idempotency_key,created_at",
+		"id ASC", &rows, "")
+	require.EqualError(t, err, "finance snapshot limit exceeded")
+}

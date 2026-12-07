@@ -8,21 +8,36 @@ function success(data: unknown) {
 }
 
 function logPage(url: URL, count = 3) {
-  const page = Number(url.searchParams.get('p'));
   const items = Array.from({ length: count }, (_, index) => ({
     timestamp: Number(url.searchParams.get('start_timestamp')) + 1,
     request_id: `req-${getAuthSession()?.user.id}-${index}`, model: 'zt-public-model', status: 'success', latency: 1,
     prompt_tokens: 10, completion_tokens: 5, total_tokens: 15, billed_amount: 0.1,
   }));
+  if (!url.searchParams.has('p')) {
+    return success({
+      request_count: count,
+      settled_tokens: count * 15,
+      settled_charge: Number((count * 0.1).toFixed(6)),
+      recent: items.slice(0, 5),
+    });
+  }
+  const page = Number(url.searchParams.get('p'));
   return success({ page, page_size: 2, total: count, items: items.slice((page - 1) * 2, page * 2) });
 }
 
-function installLogs(load: (url: URL, init?: RequestInit) => Promise<Response>) {
+function installLogs(load: (url: URL, init?: RequestInit) => Promise<Response>, forcePagination = false) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://ztapi.test');
     switch (url.pathname) {
       case '/api/auth/session': return success(getAuthSession()?.user);
       case '/api/log/self/stat': return success({ rpm: 9, tpm: 9999, quota: 12345 });
+      case '/api/log/self/overview':
+        return forcePagination
+          ? new Response(JSON.stringify({ success: false, message: 'not found' }), {
+              status: 404,
+              headers: { 'Content-Type': 'application/json' },
+            })
+          : load(url, init);
       case '/api/log/self': return load(url, init);
       case '/api/token/': return success({ page: 1, page_size: 1, total: 1, items: [] });
       case '/api/user/self': return success({ quota: 5000000 });
@@ -67,7 +82,7 @@ describe('period statistics presentation and failure boundaries', () => {
   it('never shows partial totals on a later-page failure and allows retry', async () => {
     let fail = true;
     installLogs(async (url) => fail && url.searchParams.get('p') === '2'
-      ? new Response('{}', { status: 503 }) : logPage(url));
+      ? new Response('{}', { status: 503 }) : logPage(url), true);
     render(<DashboardPage />);
     expect(screen.queryByRole('region', { name: '关键统计' })).not.toBeInTheDocument();
     expect(await screen.findByRole('alert')).toHaveTextContent('未展示部分合计');
@@ -122,7 +137,7 @@ describe('period statistics presentation and failure boundaries', () => {
     let release!: (response: Response) => void;
     let newURL!: URL;
     installLogs(async (url) => {
-      if (getAuthSession()?.user.id === 8 && url.searchParams.get('p') === '1' && !newURL) {
+      if (getAuthSession()?.user.id === 8 && (url.searchParams.get('p') === '1' || !url.searchParams.has('p')) && !newURL) {
         newURL = url;
         return new Promise<Response>((resolve) => { release = resolve; });
       }

@@ -697,6 +697,13 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 			} else {
 				pool.add(basis{quota: q})
 			}
+		case "affiliate_quota_transfer":
+			if l.Delta <= 0 {
+				pool.add(basis{quota: q, unverified: true})
+				r.issue("bonus_lineage_missing", fmt.Sprintf("ledger:%d", l.ID), l.UserID)
+			} else {
+				pool.add(basis{quota: q})
+			}
 		case "usage_reservation":
 			if l.Delta >= 0 {
 				r.issue("invalid_reservation", l.RequestID, l.UserID)

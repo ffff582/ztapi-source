@@ -282,29 +282,46 @@ func validSourceReferenceAt(s Snapshot, in Submission, now time.Time) bool {
 		}
 		return false
 	}
-	for _, l := range s.Ledgers {
-		q := l.Delta
-		isLedger := in.Ref == fmt.Sprintf("ledger:%d", l.ID)
-		isOpening := in.Ref == fmt.Sprintf("opening:%d", l.UserID)
-		if isOpening {
-			q = l.BalanceBefore
-			for _, other := range s.Ledgers {
-				if other.UserID == l.UserID && other.ID < l.ID {
-					isOpening = false
-					break
-				}
-			}
-		}
-		if !isLedger && !isOpening {
-			continue
-		}
-		if isLedger && l.SourceType != "admin_adjustment" {
+	if strings.HasPrefix(in.Ref, "ledger:") {
+		targetID, err := strconv.Atoi(strings.TrimPrefix(in.Ref, "ledger:"))
+		if err != nil || strconv.Itoa(targetID) != strings.TrimPrefix(in.Ref, "ledger:") {
 			return false
 		}
+		for _, l := range s.Ledgers {
+			if l.ID != targetID {
+				continue
+			}
+			if l.SourceType != "admin_adjustment" {
+				return false
+			}
+			q := l.Delta
+			if q > 0 && in.Funding.Kind == "correction" || q < 0 && in.Funding.Kind != "correction" || q == 0 {
+				return false
+			}
+			return in.Funding.Kind != "cash" || in.Funding.ReceivedAt <= l.CreatedAt.Unix()
+		}
+		return false
+	}
+	if strings.HasPrefix(in.Ref, "opening:") {
+		targetUserID, err := strconv.Atoi(strings.TrimPrefix(in.Ref, "opening:"))
+		if err != nil || strconv.Itoa(targetUserID) != strings.TrimPrefix(in.Ref, "opening:") {
+			return false
+		}
+		var first *Ledger
+		for i := range s.Ledgers {
+			l := &s.Ledgers[i]
+			if l.UserID == targetUserID && (first == nil || l.ID < first.ID) {
+				first = l
+			}
+		}
+		if first == nil {
+			return false
+		}
+		q := first.BalanceBefore
 		if q > 0 && in.Funding.Kind == "correction" || q < 0 && in.Funding.Kind != "correction" || q == 0 {
 			return false
 		}
-		return in.Funding.Kind != "cash" || in.Funding.ReceivedAt <= l.CreatedAt.Unix()
+		return in.Funding.Kind != "cash" || in.Funding.ReceivedAt <= first.CreatedAt.Unix()
 	}
 	return false
 }

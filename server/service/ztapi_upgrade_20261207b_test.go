@@ -37,8 +37,7 @@ func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestShouldLogZTAPIRejectedHoldWarnDeduplicatesRecordNotFound24h(t *testing.T) {
 	rejectedHoldWarnMu.Lock()
-	lastRejectedHoldWarnText = ""
-	lastRejectedHoldWarnAtUnix = 0
+	clear(rejectedHoldWarnAtByMsg)
 	rejectedHoldWarnMu.Unlock()
 
 	baseNow := time.Unix(1796646000, 0)
@@ -51,6 +50,7 @@ func TestShouldLogZTAPIRejectedHoldWarnDeduplicatesRecordNotFound24h(t *testing.
 
 	otherOrphan := fmt.Errorf("release hold 11111111111111111111111111111111: %w", gorm.ErrRecordNotFound)
 	require.True(t, shouldLogZTAPIRejectedHoldWarn(otherOrphan, baseNow.Add(25*time.Hour+time.Minute)), "different orphan ID must log immediately")
+	require.False(t, shouldLogZTAPIRejectedHoldWarn(orphanErr, baseNow.Add(25*time.Hour+2*time.Minute)), "second orphan must not evict first orphan cooldown")
 
 	dbErr := errors.New("deadlock found when trying to get lock")
 	require.True(t, shouldLogZTAPIRejectedHoldWarn(dbErr, baseNow.Add(25*time.Hour+2*time.Minute)), "non-ErrRecordNotFound must always log")

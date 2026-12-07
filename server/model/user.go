@@ -16,6 +16,7 @@ import (
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	gormlogger "gorm.io/gorm/logger"
 )
 
@@ -41,7 +42,7 @@ type User struct {
 	VerificationCode string         `json:"verification_code" gorm:"-:all"`                         // this field is only for Email verification, don't save it to database!
 	AccessToken      *string        `json:"-" gorm:"type:char(32);column:access_token;uniqueIndex"` // this token is for system management
 	Quota            int            `json:"quota" gorm:"type:int;default:0"`
-	UsedQuota        int            `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
+	UsedQuota        int            `json:"used_quota" gorm:"type:bigint;default:0;column:used_quota"` // used quota
 	RequestCount     int            `json:"request_count" gorm:"type:int;default:0;"`               // request number
 	Group            string         `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode          string         `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
@@ -355,40 +356,57 @@ func inviteUser(inviterId int) (err error) {
 }
 
 func (user *User) TransferAffQuotaToQuota(quota int) error {
-	// 检查quota是否小于最小额度
-	if float64(quota) < common.QuotaPerUnit {
+	if quota <= 0 || float64(quota) < common.QuotaPerUnit {
 		return fmt.Errorf("转移额度最小为%s！", logger.LogQuota(int(common.QuotaPerUnit)))
 	}
-
-	// 开始数据库事务
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return tx.Error
+	if DB.Dialector.Name() == "sqlite" {
+		balanceLedgerSQLiteMu.Lock()
+		defer balanceLedgerSQLiteMu.Unlock()
 	}
-	defer tx.Rollback() // 确保在函数退出时事务能回滚
-
-	// 加锁查询用户以确保数据一致性
-	err := tx.Set("gorm:query_option", "FOR UPDATE").First(&user, user.Id).Error
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var locked User
+		userQuery := tx.Where("id = ?", user.Id)
+		if tx.Dialector.Name() != "sqlite" {
+			userQuery = userQuery.Clauses(clause.Locking{Strength: "UPDATE"})
+		}
+		if err := userQuery.First(&locked).Error; err != nil {
+			return err
+		}
+		if locked.AffQuota < quota {
+			return errors.New("邀请额度不足！")
+		}
+		before := int64(locked.Quota)
+		after, err := checkedBalanceLedgerSum(before, int64(quota))
+		if err != nil {
+			return err
+		}
+		updates := balanceLedgerUserUpdates(locked, after, false)
+		updates["aff_quota"] = locked.AffQuota - quota
+		if err := tx.Model(&User{}).Where("id = ?", locked.Id).Updates(updates).Error; err != nil {
+			return err
+		}
+		entry := BalanceLedger{
+			UserID:         locked.Id,
+			OperatorID:     locked.Id,
+			Delta:          int64(quota),
+			BalanceBefore:  before,
+			BalanceAfter:   after,
+			Reason:         "affiliate quota transfer to wallet",
+			IdempotencyKey: fmt.Sprintf("aff-transfer:%d:%s", locked.Id, common.GetUUID()),
+			SourceType:     "affiliate_quota_transfer",
+			CreatedAt:      time.Now().UTC(),
+		}
+		if err := tx.Create(&entry).Error; err != nil {
+			return err
+		}
+		user.AffQuota = locked.AffQuota - quota
+		user.Quota = int(after)
+		return nil
+	})
 	if err != nil {
 		return err
 	}
-
-	// 再次检查用户的AffQuota是否足够
-	if user.AffQuota < quota {
-		return errors.New("邀请额度不足！")
-	}
-
-	// 更新用户额度
-	user.AffQuota -= quota
-	user.Quota += quota
-
-	// 保存用户状态
-	if err := tx.Save(user).Error; err != nil {
-		return err
-	}
-
-	// 提交事务
-	return tx.Commit().Error
+	return balanceLedgerCacheSync(user.Id)
 }
 
 func (user *User) Insert(inviterId int) error {
@@ -852,10 +870,12 @@ func (user *User) HardDelete() error {
 	if err != nil {
 		return err
 	}
-	if handled {
-		return nil
+	if !handled {
+		if err := DB.Unscoped().Delete(user).Error; err != nil {
+			return err
+		}
 	}
-	return DB.Unscoped().Delete(user).Error
+	return invalidateUserCache(user.Id)
 }
 
 // ValidateAndFill check password & user status

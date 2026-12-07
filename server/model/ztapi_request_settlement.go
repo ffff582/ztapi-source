@@ -179,6 +179,9 @@ func BeginZTAPIRequestSettlement(input ZTAPIRequestSettlement) (*ZTAPIRequestSet
 		if user.Status != common.UserStatusEnabled || user.DeletedAt.Valid || token.DeletedAt.Valid || token.Status != common.TokenStatusEnabled || (token.ExpiredTime != -1 && token.ExpiredTime < time.Now().Unix()) || token.UnlimitedQuota != input.TokenUnlimited {
 			return ErrZTAPISettlementInvalid
 		}
+		if int64(user.UsedQuota) < 0 || int64(user.UsedQuota) > maxCumulativeUsedQuota-row.ReservedQuota {
+			return ErrBalanceLedgerOverflow
+		}
 		if e = tx.Create(row).Error; e != nil {
 			return e
 		}
@@ -233,6 +236,9 @@ func ReserveZTAPIRequestSettlement(op string, target int64) (*ZTAPIRequestSettle
 		user, token, err := ztapiSettlementOwners(tx, row)
 		if err != nil {
 			return err
+		}
+		if int64(user.UsedQuota) < 0 || int64(user.UsedQuota) > maxCumulativeUsedQuota-target {
+			return ErrBalanceLedgerOverflow
 		}
 		delta := target - row.ReservedQuota
 		entry, err := ztapiSettlementWalletDeltaTx(tx, user, -delta, row.RequestID, fmt.Sprintf("ztapi:%s:reserve:%d", op, target), "managed request additional reservation", BalanceLedgerSourceUsageReservation, false)
@@ -589,7 +595,7 @@ func finalizeZTAPIRequestSettlementWithOptions(op string, actual int64, usage, d
 			}
 			tokenCharged = row.TokenReservedQuota - d
 		}
-		if int64(user.UsedQuota)+actual > maxBalanceLedgerQuota {
+		if int64(user.UsedQuota) < 0 || int64(user.UsedQuota) > maxCumulativeUsedQuota-actual {
 			return ErrBalanceLedgerOverflow
 		}
 		update := tx.Unscoped().Model(&User{}).Where("id = ?", row.UserID).Updates(map[string]any{"used_quota": gorm.Expr("used_quota + ?", actual), "request_count": gorm.Expr("request_count + 1")})
@@ -993,7 +999,7 @@ func ztapiSettlementTokenDeltaTx(tx *gorm.DB, token *Token, delta int64, allowDe
 		return 0, err
 	}
 	used := int64(token.UsedQuota) - delta
-	if used < 0 || used > maxBalanceLedgerQuota {
+	if used < 0 || used > maxCumulativeUsedQuota {
 		return 0, ErrBalanceLedgerOverflow
 	}
 	updates := map[string]any{"remain_quota": after, "used_quota": used}
@@ -1062,7 +1068,10 @@ func RetryZTAPISettlementCaches(limit int) error {
 
 // ZTAPIMissingUpstreamBillingUnconfirmed marks a reservation whose request
 // reached the supplier but whose billing outcome we could not establish.
-const ZTAPIMissingUpstreamBillingUnconfirmed = `["upstream_billing_unconfirmed"]`
+const (
+	ZTAPIMissingUpstreamBillingUnconfirmed = `["upstream_billing_unconfirmed"]`
+	ZTAPIMissingOrphanDeletedUserReview    = `["orphan_deleted_user_review"]`
+)
 
 // ztapiUpstreamRejectedBeforeInference reports whether an upstream status proves
 // the supplier answered without running a model, so it has nothing to bill.
@@ -1173,7 +1182,7 @@ func ReleaseZTAPIRejectedDispatchedHolds(limit int) (int, error) {
 	// Holds that can never be proven stay parked forever, so a single page from
 	// the start would eventually see nothing else. Walk every hold page by page.
 	released := 0
-	var firstErr error
+	var errs []error
 	lastID := uint(0)
 	for {
 		var rows []ZTAPIRequestSettlement
@@ -1191,15 +1200,81 @@ func ReleaseZTAPIRejectedDispatchedHolds(limit int) (int, error) {
 				// Not provable from the recorded attempts, or another writer owns the
 				// row. Either way it stays parked rather than guessing.
 			default:
-				// One broken row, such as an owner that no longer exists, must not
-				// stall every hold behind it. Report it and keep going.
-				if firstErr == nil {
-					firstErr = fmt.Errorf("release hold %s: %w", row.OperationID, err)
+				if errors.Is(err, gorm.ErrRecordNotFound) && parkZTAPIOrphanDeletedUserHold(row.OperationID) {
+					if len(errs) < 10 {
+						errs = append(errs, fmt.Errorf("parked orphan hold %s whose owner account was physically deleted", row.OperationID))
+					}
+					continue
+				}
+				// One broken row must neither stall holds behind it nor silence their errors.
+				if len(errs) < 10 {
+					errs = append(errs, fmt.Errorf("release hold %s: %w", row.OperationID, err))
 				}
 			}
 		}
 		if len(rows) < limit {
-			return released, firstErr
+			return released, errors.Join(errs...)
+		}
+	}
+}
+
+func parkZTAPIOrphanDeletedUserHold(op string) bool {
+	parked := false
+	err := ztapiSettlementTransaction(func(tx *gorm.DB) error {
+		row, err := ztapiSettlementLock(tx, op)
+		if err != nil {
+			return err
+		}
+		if row.Status != ZTAPISettlementPending || row.MissingDimensionsJSON != ZTAPIMissingUpstreamBillingUnconfirmed {
+			return nil
+		}
+		var user User
+		if err := tx.Unscoped().Select("id").First(&user, row.UserID).Error; !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		row.MissingDimensionsJSON = ZTAPIMissingOrphanDeletedUserReview
+		if err := tx.Save(row).Error; err != nil {
+			return err
+		}
+		parked = true
+		return nil
+	})
+	return err == nil && parked
+}
+
+// ParkZTAPIStaleDispatchedHolds moves crash-interrupted reservations that were
+// already marked dispatched (status='reserved' AND dispatched=true) into the
+// durable pending reconciliation queue once minAge has elapsed beyond any
+// possible active request lifetime.
+func ParkZTAPIStaleDispatchedHolds(limit int, minAge time.Duration) (int, error) {
+	if DB == nil || limit <= 0 || minAge <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-minAge)
+	parked := 0
+	var errs []error
+	lastID := uint(0)
+	for {
+		var rows []ZTAPIRequestSettlement
+		if err := DB.Where("status = ? AND dispatched = ? AND updated_at <= ? AND id > ?", ZTAPISettlementReserved, true, cutoff, lastID).
+			Order("id").Limit(limit).Find(&rows).Error; err != nil {
+			return parked, err
+		}
+		for _, row := range rows {
+			lastID = row.ID
+			_, err := PendZTAPIRequestSettlement(row.OperationID, "{}", ZTAPIMissingUpstreamBillingUnconfirmed)
+			switch {
+			case err == nil:
+				parked++
+			case errors.Is(err, ErrZTAPISettlementPending), errors.Is(err, ErrZTAPISettlementConflict):
+			default:
+				if len(errs) < 10 {
+					errs = append(errs, fmt.Errorf("park stale dispatched hold %s: %w", row.OperationID, err))
+				}
+			}
+		}
+		if len(rows) < limit {
+			return parked, errors.Join(errs...)
 		}
 	}
 }

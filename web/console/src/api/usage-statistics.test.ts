@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAuthSession } from './client';
-import { loadUsageStatistics, usageRangeTimestamps } from './usage-statistics';
+import { loadPaginatedUsageStatistics, loadUsageStatistics, usageRangeTimestamps } from './usage-statistics';
 
 const timestamps = { start: 1000, end: 2000 };
 
@@ -12,6 +12,10 @@ function item(index: number, overrides: Record<string, unknown> = {}) {
 function mockPages(makePage: (page: number) => unknown) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), 'http://ztapi.test');
+    if (url.pathname === '/api/log/self/overview') {
+      return new Response(JSON.stringify({ success: false, message: 'not found' }),
+        { status: 404, headers: { 'Content-Type': 'application/json' } });
+    }
     expect(url.pathname).toBe('/api/log/self');
     expect(url.searchParams.get('start_timestamp')).toBe('1000');
     expect(url.searchParams.get('end_timestamp')).toBe('2000');
@@ -55,7 +59,7 @@ describe('whole-period statistics', () => {
   it('refuses the server search-count ceiling rather than displaying a potentially capped total', async () => {
     const fetchMock = mockPages((page) => ({ page, page_size: 100, total: 10000,
       items: Array.from({ length: 100 }, (_, index) => item((page - 1) * 100 + index)) }));
-    await expect(loadUsageStatistics(timestamps, new AbortController().signal)).rejects.toThrow();
+    await expect(loadPaginatedUsageStatistics(timestamps, new AbortController().signal)).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -116,7 +120,7 @@ describe('whole-period statistics', () => {
       controller.abort();
       return { page, page_size: 2, total: 3, items: [item(1), item(2)] };
     });
-    await expect(loadUsageStatistics(timestamps, controller.signal)).rejects.toThrow();
+    await expect(loadPaginatedUsageStatistics(timestamps, controller.signal)).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -128,7 +132,34 @@ describe('whole-period statistics', () => {
         user: { id: 2, username: 'b', role: 1, group: 'default' } });
       return { page, page_size: 2, total: 3, items: page === 1 ? [item(1), item(2)] : [item(3)] };
     });
-    await expect(loadUsageStatistics(timestamps, new AbortController().signal)).rejects.toThrow();
+    await expect(loadPaginatedUsageStatistics(timestamps, new AbortController().signal)).rejects.toThrow();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('loads unbounded server-aggregated overview (>=10,000 requests) in a single snapshot request', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), 'http://ztapi.test');
+      expect(url.pathname).toBe('/api/log/self/overview');
+      expect(url.searchParams.get('start_timestamp')).toBe('1000');
+      expect(url.searchParams.get('end_timestamp')).toBe('2000');
+      return new Response(JSON.stringify({
+        success: true,
+        data: {
+          request_count: 25000,
+          settled_tokens: 375000,
+          settled_charge: 125.5,
+          recent: [item(1), item(2, { status: 'error', billed_amount: 0 })],
+        },
+      }), { headers: { 'Content-Type': 'application/json' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await loadUsageStatistics(timestamps, new AbortController().signal);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result).toEqual({
+      requestCount: 25000,
+      settledTokens: 375000,
+      settledCharge: 125.5,
+      recent: [item(1), item(2, { status: 'error', billed_amount: 0 })],
+    });
   });
 });

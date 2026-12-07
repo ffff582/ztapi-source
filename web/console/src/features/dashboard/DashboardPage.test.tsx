@@ -33,6 +33,23 @@ describe('DashboardPage usage log', () => {
           return success({ id: 7, username: 'alice', role: 1, group: 'default' });
         case '/api/log/self/stat':
           return success({ rpm: 2, tpm: 168, quota: 0 });
+        case '/api/log/self/overview':
+          return success({
+            request_count: 1,
+            settled_tokens: 168,
+            settled_charge: 0.004321,
+            recent: [{
+              timestamp: Number(url.searchParams.get('start_timestamp')) + 1,
+              request_id: 'req-usage-clear-001',
+              model: 'zt-claude-sonnet-5',
+              status: 'success',
+              latency: 2,
+              prompt_tokens: 120,
+              completion_tokens: 48,
+              total_tokens: 168,
+              billed_amount: 0.004321,
+            }],
+          });
         case '/api/log/self':
           return success({
             page: 1,
@@ -90,6 +107,11 @@ describe('DashboardPage usage log', () => {
       switch (url.pathname) {
         case '/api/auth/session': return success({ id: 7, username: 'alice', role: 1, group: 'default' });
         case '/api/log/self/stat': return success({ rpm: 9, tpm: 9999, quota: 750000 });
+        case '/api/log/self/overview':
+          return new Response(JSON.stringify({ success: false, message: 'not found' }), {
+            status: 404,
+            headers: { 'Content-Type': 'application/json' },
+          });
         case '/api/log/self': {
           logQueries.push(url.searchParams);
           const timestamp = Number(url.searchParams.get('start_timestamp')) + 1;

@@ -145,7 +145,7 @@ func EnqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log L
 				}
 				return err
 			}
-			if ch.UsedQuota < 0 || ch.UsedQuota > maxBalanceLedgerQuota-row.ChargedQuota {
+			if ch.UsedQuota < 0 || ch.UsedQuota > maxChannelUsedQuota-row.ChargedQuota {
 				return ErrZTAPISettlementLogConflict
 			}
 			shardID := int(crc32.ChecksumIEEE([]byte(row.OperationID)) % ztapiChannelQuotaShardCount)
@@ -157,7 +157,7 @@ func EnqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log L
 				return err
 			}
 		} else {
-			updated := tx.Model(&Channel{}).Where("id = ? AND used_quota >= 0 AND used_quota <= ?", log.ChannelId, maxBalanceLedgerQuota-row.ChargedQuota).
+			updated := tx.Model(&Channel{}).Where("id = ? AND used_quota >= 0 AND used_quota <= ?", log.ChannelId, maxChannelUsedQuota-row.ChargedQuota).
 				UpdateColumn("used_quota", gorm.Expr("used_quota + ?", row.ChargedQuota))
 			if updated.Error != nil {
 				return updated.Error
@@ -195,19 +195,31 @@ func FlushZTAPIChannelQuotaShardsNow(db *gorm.DB) error {
 			var total int64
 			for _, s := range shards {
 				if s.DeltaQuota > 0 {
+					if s.DeltaQuota > maxChannelUsedQuota-total {
+						return ErrZTAPISettlementLogConflict
+					}
 					total += s.DeltaQuota
 				}
 			}
 			if total <= 0 {
 				return nil
 			}
-			if err := tx.Model(&ZTAPIChannelQuotaShard{}).
-				Where("channel_id = ? AND delta_quota > 0", cid).
-				UpdateColumn("delta_quota", 0).Error; err != nil {
-				return err
+			for _, s := range shards {
+				if s.DeltaQuota <= 0 {
+					continue
+				}
+				sub := tx.Model(&ZTAPIChannelQuotaShard{}).
+					Where("channel_id = ? AND shard_id = ? AND delta_quota >= ?", cid, s.ShardID, s.DeltaQuota).
+					UpdateColumn("delta_quota", gorm.Expr("delta_quota - ?", s.DeltaQuota))
+				if sub.Error != nil {
+					return sub.Error
+				}
+				if sub.RowsAffected != 1 {
+					return ErrZTAPISettlementLogConflict
+				}
 			}
 			res := tx.Model(&Channel{}).
-				Where("id = ? AND used_quota >= 0 AND used_quota <= ?", cid, maxBalanceLedgerQuota-total).
+				Where("id = ? AND used_quota >= 0 AND used_quota <= ?", cid, maxChannelUsedQuota-total).
 				UpdateColumn("used_quota", gorm.Expr("used_quota + ?", total))
 			if res.Error != nil {
 				return res.Error

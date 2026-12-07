@@ -23,11 +23,10 @@ const (
 )
 
 var (
-	billingRefundRetryOnce     sync.Once
-	billingRefundRetryRunning  atomic.Bool
-	rejectedHoldWarnMu         sync.Mutex
-	lastRejectedHoldWarnText   string
-	lastRejectedHoldWarnAtUnix int64
+	billingRefundRetryOnce    sync.Once
+	billingRefundRetryRunning atomic.Bool
+	rejectedHoldWarnMu        sync.Mutex
+	rejectedHoldWarnAtByMsg   = map[string]int64{}
 )
 
 func shouldLogZTAPIRejectedHoldWarn(err error, now time.Time) bool {
@@ -38,14 +37,23 @@ func shouldLogZTAPIRejectedHoldWarn(err error, now time.Time) bool {
 		return true
 	}
 	msg := err.Error()
+	cooldownSec := int64(rejectedHoldNotFoundLogCooldown / time.Second)
 	rejectedHoldWarnMu.Lock()
 	defer rejectedHoldWarnMu.Unlock()
-	if msg == lastRejectedHoldWarnText && lastRejectedHoldWarnAtUnix > 0 &&
-		now.Unix()-lastRejectedHoldWarnAtUnix < int64(rejectedHoldNotFoundLogCooldown/time.Second) {
+	if lastUnix, ok := rejectedHoldWarnAtByMsg[msg]; ok && lastUnix > 0 && now.Unix()-lastUnix < cooldownSec {
 		return false
 	}
-	lastRejectedHoldWarnText = msg
-	lastRejectedHoldWarnAtUnix = now.Unix()
+	if len(rejectedHoldWarnAtByMsg) >= 256 {
+		for k, ts := range rejectedHoldWarnAtByMsg {
+			if now.Unix()-ts >= cooldownSec {
+				delete(rejectedHoldWarnAtByMsg, k)
+			}
+		}
+		if len(rejectedHoldWarnAtByMsg) >= 256 {
+			clear(rejectedHoldWarnAtByMsg)
+		}
+	}
+	rejectedHoldWarnAtByMsg[msg] = now.Unix()
 	return true
 }
 
@@ -104,6 +112,13 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	}
 	if err := model.RetryZTAPIAttemptBillings(billingRefundRetryBatch, EnqueueZTAPIAttemptBillingLogTx); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI verified attempt billing retry failed: %v", err))
+	}
+	staleParked, parkErr := model.ParkZTAPIStaleDispatchedHolds(billingRefundRetryBatch, 2*time.Hour)
+	if staleParked > 0 {
+		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI parked %d crash-interrupted dispatched reservations for reconciliation", staleParked))
+	}
+	if parkErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI stale dispatched hold park failed: %v", parkErr))
 	}
 	released, err := model.ReleaseZTAPIRejectedDispatchedHolds(billingRefundRetryBatch)
 	if released > 0 {

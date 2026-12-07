@@ -1236,6 +1236,45 @@ export function parseUserLogPage(value: unknown): PageEnvelope<UserLogItem> {
   return parsePageEnvelope(value, parseUserLogItem);
 }
 
+export interface UserLogOverview {
+  request_count: number;
+  settled_tokens: number;
+  settled_charge: number;
+  recent: UserLogItem[];
+}
+
+export function parseUserLogOverview(value: unknown): UserLogOverview {
+  if (
+    !isRecord(value) ||
+    !nonNegativeInteger(value.request_count) ||
+    !nonNegativeInteger(value.settled_tokens) ||
+    !finiteNumber(value.settled_charge) ||
+    value.settled_charge < 0 ||
+    !Array.isArray(value.recent) ||
+    value.recent.length > 5 ||
+    value.recent.length > value.request_count
+  ) {
+    throw new DataContractError();
+  }
+  const recent = value.recent.map(parseUserLogItem);
+  if (
+    recent.some(
+      (log) =>
+        log.status === 'info' ||
+        ![log.timestamp, log.prompt_tokens, log.completion_tokens, log.total_tokens].every(Number.isSafeInteger) ||
+        log.total_tokens !== log.prompt_tokens + log.completion_tokens,
+    )
+  ) {
+    throw new DataContractError();
+  }
+  return {
+    request_count: value.request_count,
+    settled_tokens: value.settled_tokens,
+    settled_charge: value.settled_charge,
+    recent,
+  };
+}
+
 export function parseUserLogStat(value: unknown): UserLogStat {
   if (
     !isRecord(value) ||

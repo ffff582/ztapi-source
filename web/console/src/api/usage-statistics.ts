@@ -1,5 +1,10 @@
-import { apiClient, getAuthSession } from './client';
-import { DataContractError, parseUserLogPage, type UserLogItem } from './contracts';
+import { apiClient, AuthClientError, getAuthSession } from './client';
+import {
+  DataContractError,
+  parseUserLogOverview,
+  parseUserLogPage,
+  type UserLogItem,
+} from './contracts';
 
 export type UsageRange = 'today' | 'yesterday' | '7d' | '30d';
 
@@ -23,6 +28,43 @@ export interface UsageStatistics {
 }
 
 export async function loadUsageStatistics(
+  timestamps: { start: number; end: number },
+  signal: AbortSignal,
+): Promise<UsageStatistics> {
+  const userID = getAuthSession()?.user.id;
+  signal.throwIfAborted();
+  const query = new URLSearchParams({
+    start_timestamp: String(timestamps.start),
+    end_timestamp: String(timestamps.end),
+  });
+  try {
+    const overview = parseUserLogOverview(
+      await apiClient.get<unknown>(`/log/self/overview?${query}`, { signal }),
+    );
+    signal.throwIfAborted();
+    if (getAuthSession()?.user.id !== userID) throw new DataContractError();
+    if (
+      overview.recent.some(
+        (log) => log.timestamp < timestamps.start || log.timestamp > timestamps.end,
+      )
+    ) {
+      throw new DataContractError();
+    }
+    return {
+      requestCount: overview.request_count,
+      settledTokens: overview.settled_tokens,
+      settledCharge: overview.settled_charge,
+      recent: overview.recent,
+    };
+  } catch (error) {
+    if (error instanceof AuthClientError && error.status === 404) {
+      return loadPaginatedUsageStatistics(timestamps, signal);
+    }
+    throw error;
+  }
+}
+
+export async function loadPaginatedUsageStatistics(
   timestamps: { start: number; end: number },
   signal: AbortSignal,
 ): Promise<UsageStatistics> {

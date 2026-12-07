@@ -3,6 +3,7 @@ import {
   clearAuthSession,
   getAuthSession,
   getAuthSessionLifecycle,
+  refreshSession,
 } from './client';
 
 export type Conversation = {
@@ -108,10 +109,17 @@ export class SupportError extends Error {
     super('客服请求失败');
   }
 }
-async function request<T>(path: string, body?: unknown): Promise<T> {
+async function request<T>(
+  path: string,
+  body?: unknown,
+  retryUnauthorized = body === undefined,
+  expectedSession = getAuthSession(),
+  lifecycle = getAuthSessionLifecycle(),
+): Promise<T> {
   const session = getAuthSession();
-  const lifecycle = getAuthSessionLifecycle();
-  if (!session) throw new SupportError(401);
+  if (!session || session !== expectedSession || lifecycle !== getAuthSessionLifecycle()) {
+    throw new SupportError(401);
+  }
   const headers = new Headers({
     Accept: 'application/json',
     Authorization: `Bearer ${session.access_token}`,
@@ -131,12 +139,34 @@ async function request<T>(path: string, body?: unknown): Promise<T> {
   } catch {
     throw new SupportError();
   }
-  if (lifecycle !== getAuthSessionLifecycle()) throw new SupportError(401);
+  if (lifecycle !== getAuthSessionLifecycle() || getAuthSession()?.user.id !== session.user.id) {
+    throw new SupportError(401);
+  }
+  if (response.status === 401 && body === undefined && retryUnauthorized) {
+    const current = getAuthSession();
+    if (!current || lifecycle !== getAuthSessionLifecycle() || current.user.id !== session.user.id) {
+      throw new SupportError(401);
+    }
+    try {
+      if (current.access_token === session.access_token) {
+        await refreshSession();
+      }
+    } catch {
+      throw new SupportError(401);
+    }
+    const refreshed = getAuthSession();
+    if (!refreshed || lifecycle !== getAuthSessionLifecycle() || refreshed.user.id !== session.user.id) {
+      throw new SupportError(401);
+    }
+    return request<T>(path, undefined, false, refreshed, lifecycle);
+  }
   if (
     response.status === 401 &&
+    body === undefined &&
     getAuthSession()?.access_token === session.access_token
-  )
+  ) {
     clearAuthSession();
+  }
   if (!response.ok) {
     let code: 'unknown' | 'image_storage_full' = 'unknown';
     if (response.status === 413) {

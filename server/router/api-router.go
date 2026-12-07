@@ -428,6 +428,7 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
 		logRoute.GET("/search", middleware.AdminPermissionAuth(common.PermissionLogRead), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.ZTAPIUserAuth(), controller.GetZTAPIUserLogs)
+		logRoute.GET("/self/overview", middleware.ZTAPIUserAuth(), controller.GetZTAPIUserLogOverview)
 		logRoute.GET("/self/search", middleware.ZTAPIUserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 
 		dataRoute := apiRouter.Group("/data")

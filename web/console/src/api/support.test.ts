@@ -187,4 +187,28 @@ describe('support HTTP contract', () => {
       '/api/support/tickets',
     ]);
   });
+
+  it('silently refreshes expired access_token on GET polling without logging out or losing session', async () => {
+    let supportReads = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (input === '/api/auth/refresh') {
+        return response({ ...session, access_token: 'refreshed-support-token' });
+      }
+      supportReads += 1;
+      if (supportReads === 1) {
+        expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer test-session');
+        return response(null, 401);
+      }
+      expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer refreshed-support-token');
+      return response([{ id: 'c1', title: '工单', created_at: '2026-12-08T00:00:00Z', updated_at: '2026-12-08T00:00:00Z' }]);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const items = await supportApi.conversations();
+    expect(items).toHaveLength(1);
+    expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
+      '/api/support/conversations',
+      '/api/auth/refresh',
+      '/api/support/conversations',
+    ]);
+  });
 });
