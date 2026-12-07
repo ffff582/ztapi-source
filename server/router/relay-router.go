@@ -1,6 +1,8 @@
 package router
 
 import (
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
@@ -22,31 +24,34 @@ func SetRelayRouter(router *gin.Engine) {
 	router.Use(middleware.BodyStorageCleanup()) // 清理请求体存储
 	router.Use(middleware.StatsMiddleware())
 	// https://platform.openai.com/docs/api-reference/introduction
-	modelsRouter := router.Group("/v1/models")
-	modelsRouter.Use(middleware.RouteTag("relay"))
-	modelsRouter.Use(middleware.TokenAuth())
-	{
-		modelsRouter.GET("", func(c *gin.Context) {
-			switch middleware.GetAuthenticatedProtocol(c) {
-			case middleware.AuthenticatedProtocolAnthropic:
-				controller.ListModels(c, constant.ChannelTypeAnthropic)
-			case middleware.AuthenticatedProtocolGemini:
-				controller.ListModels(c, constant.ChannelTypeGemini)
-			default:
-				controller.ListModels(c, constant.ChannelTypeOpenAI)
-			}
-		})
-
-		modelsRouter.GET("/:model", func(c *gin.Context) {
-			switch middleware.GetAuthenticatedProtocol(c) {
-			case middleware.AuthenticatedProtocolAnthropic:
-				controller.RetrieveModel(c, constant.ChannelTypeAnthropic)
-			case middleware.AuthenticatedProtocolGemini:
-				controller.RetrieveModel(c, constant.ChannelTypeGemini)
-			default:
-				controller.RetrieveModel(c, constant.ChannelTypeOpenAI)
-			}
-		})
+	listModelsHandler := func(c *gin.Context) {
+		switch middleware.GetAuthenticatedProtocol(c) {
+		case middleware.AuthenticatedProtocolAnthropic:
+			controller.ListModels(c, constant.ChannelTypeAnthropic)
+		case middleware.AuthenticatedProtocolGemini:
+			controller.ListModels(c, constant.ChannelTypeGemini)
+		default:
+			controller.ListModels(c, constant.ChannelTypeOpenAI)
+		}
+	}
+	retrieveModelHandler := func(c *gin.Context) {
+		switch middleware.GetAuthenticatedProtocol(c) {
+		case middleware.AuthenticatedProtocolAnthropic:
+			controller.RetrieveModel(c, constant.ChannelTypeAnthropic)
+		case middleware.AuthenticatedProtocolGemini:
+			controller.RetrieveModel(c, constant.ChannelTypeGemini)
+		default:
+			controller.RetrieveModel(c, constant.ChannelTypeOpenAI)
+		}
+	}
+	for _, modelsPrefix := range []string{"/v1/models", "/v1/v1/models", "/v1/anthropic/models", "/v1/anthropic/v1/models", "/v1/openai/models", "/v1/openai/v1/models"} {
+		modelsRouter := router.Group(modelsPrefix)
+		modelsRouter.Use(middleware.RouteTag("relay"))
+		modelsRouter.Use(middleware.TokenAuth())
+		{
+			modelsRouter.GET("", listModelsHandler)
+			modelsRouter.GET("/:model", retrieveModelHandler)
+		}
 	}
 
 	geminiRouter := router.Group("/v1beta/models")
@@ -81,6 +86,7 @@ func SetRelayRouter(router *gin.Engine) {
 	}
 	relayV1Router := router.Group("/v1")
 	relayV1Router.Use(middleware.RouteTag("relay"))
+	relayV1Router.Use(normalizeRelayAliasPathMiddleware())
 	relayV1Router.Use(middleware.SystemPerformanceCheck())
 	if hostedEnabled {
 		relayV1Router.Use(controller.CaptureHostedResponsesCredential())
@@ -106,29 +112,26 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 	}
 	// A local estimate: no channel is selected and nothing is billed.
-	relayV1Router.POST("/messages/count_tokens", controller.CountClaudeMessageTokens)
+	var hostedBridge gin.HandlerFunc
 	if hostedEnabled {
-		relayV1Router.POST("/responses", controller.HostedResponsesBridge(router, hostedOptions), middleware.Distribute(), func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAIResponses) })
+		hostedBridge = controller.HostedResponsesBridge(router, hostedOptions)
 	}
-	{
-		//http router
-		httpRouter := relayV1Router.Group("")
+	registerStandardRelayRoutes := func(grp *gin.RouterGroup) {
+		grp.POST("/messages/count_tokens", controller.CountClaudeMessageTokens)
+		if hostedEnabled {
+			grp.POST("/responses", hostedBridge, middleware.Distribute(), func(c *gin.Context) { controller.Relay(c, types.RelayFormatOpenAIResponses) })
+		}
+		httpRouter := grp.Group("")
 		httpRouter.Use(middleware.Distribute())
-
-		// claude related routes
 		httpRouter.POST("/messages", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatClaude)
 		})
-
-		// chat related routes
 		httpRouter.POST("/completions", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAI)
 		})
 		httpRouter.POST("/chat/completions", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAI)
 		})
-
-		// response related routes
 		if !hostedEnabled {
 			httpRouter.POST("/responses", func(c *gin.Context) {
 				controller.Relay(c, types.RelayFormatOpenAIResponses)
@@ -137,8 +140,6 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter.POST("/responses/compact", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIResponsesCompaction)
 		})
-
-		// image related routes
 		httpRouter.POST("/edits", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIImage)
 		})
@@ -148,13 +149,9 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter.POST("/images/edits", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIImage)
 		})
-
-		// embedding related routes
 		httpRouter.POST("/embeddings", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatEmbedding)
 		})
-
-		// audio related routes
 		httpRouter.POST("/audio/transcriptions", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIAudio)
 		})
@@ -164,6 +161,14 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter.POST("/audio/speech", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIAudio)
 		})
+	}
+	registerStandardRelayRoutes(relayV1Router)
+	for _, aliasPrefix := range []string{"/v1", "/anthropic", "/anthropic/v1", "/openai", "/openai/v1"} {
+		registerStandardRelayRoutes(relayV1Router.Group(aliasPrefix))
+	}
+	{
+		httpRouter := relayV1Router.Group("")
+		httpRouter.Use(middleware.Distribute())
 
 		// rerank related routes
 		httpRouter.POST("/rerank", func(c *gin.Context) {
@@ -253,5 +258,25 @@ func registerMjRouterGroup(relayMjRouter *gin.RouterGroup) {
 		relayMjRouter.POST("/task/list-by-condition", controller.RelayMidjourney)
 		relayMjRouter.POST("/insight-face/swap", controller.RelayMidjourney)
 		relayMjRouter.POST("/submit/upload-discord-images", controller.RelayMidjourney)
+	}
+}
+
+func normalizeRelayAliasPathMiddleware() gin.HandlerFunc {
+	aliasPrefixes := []string{
+		"/v1/anthropic/v1/",
+		"/v1/anthropic/",
+		"/v1/openai/v1/",
+		"/v1/openai/",
+		"/v1/v1/",
+	}
+	return func(c *gin.Context) {
+		p := c.Request.URL.Path
+		for _, prefix := range aliasPrefixes {
+			if strings.HasPrefix(p, prefix) {
+				c.Request.URL.Path = "/v1/" + strings.TrimPrefix(p, prefix)
+				break
+			}
+		}
+		c.Next()
 	}
 }

@@ -180,8 +180,11 @@ func TestUnsupportedRoutesMethodsVersionsQueriesAndBodiesNeverReachUpstream(t *t
 		{"OPTIONS", "/codex/models?client_version=0.165.0", "", 405},
 		{"GET", "/codex/models", "", 400},
 		{"GET", "/codex/models?client_version=", "", 400},
-		{"GET", "/codex/models?client_version=0.165.1", "", 400},
-		{"GET", "/codex/models?client_version=0.165.0-alpha.1.2", "", 400},
+		{"GET", "/codex/models?client_version=0.165", "", 400},
+		{"GET", "/codex/models?client_version=v0.165.0", "", 400},
+		{"GET", "/codex/models?client_version=01.165.0", "", 400},
+		{"GET", "/codex/models?client_version=0.165.0-", "", 400},
+		{"GET", "/codex/models?client_version=0.165.0..1", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0&client_version=0.165.0", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0&url=http://attacker.invalid/v1/responses", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0&api_key=SECRET", "", 400},
@@ -211,6 +214,22 @@ func TestUnsupportedRoutesMethodsVersionsQueriesAndBodiesNeverReachUpstream(t *t
 			}
 			assertSafeResponse(t, w)
 		})
+	}
+}
+
+func TestSupportedSemverClientVersionsReturnCatalog(t *testing.T) {
+	h := testCatalog(t, "", func(*http.Request) (*http.Response, error) {
+		return upstreamResponse(200, `{"data":[{"id":"zt-claude-opus-5"}]}`), nil
+	})
+	for _, ver := range []string{"0.116.0", "0.150.0", "0.165.0", "0.165.1", "0.165.0-alpha.1.2", "0.200.0", "1.0.0", "1.2.3-rc.1"} {
+		r := httptest.NewRequest(http.MethodGet, "/codex/models?client_version="+ver, nil)
+		r.RemoteAddr = "198.51.100.8:40000"
+		r.Header.Set("Authorization", "Bearer sk-TEST-ONLY")
+		w := serve(h, r)
+		if w.Code != 200 {
+			t.Fatalf("version %s rejected with status %d: %s", ver, w.Code, w.Body.String())
+		}
+		assertSafeResponse(t, w)
 	}
 }
 

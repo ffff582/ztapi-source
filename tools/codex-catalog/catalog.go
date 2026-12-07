@@ -102,7 +102,7 @@ func (c *catalog) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil || len(query) != 1 || len(query["client_version"]) != 1 || query.Get("client_version") != "0.165.0" {
+	if err != nil || len(query) != 1 || len(query["client_version"]) != 1 || !validClientVersion(query.Get("client_version")) {
 		writeError(w, http.StatusBadRequest, "unsupported_client_version_or_query")
 		return
 	}
@@ -194,6 +194,45 @@ func bearerAuthorization(values []string) (string, bool) {
 		return "", false
 	}
 	return "Bearer " + token, true
+}
+
+func validClientVersion(v string) bool {
+	if len(v) == 0 || len(v) > 64 {
+		return false
+	}
+	base, pre, hasPre := strings.Cut(v, "-")
+	parts := strings.Split(base, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if len(part) == 0 || len(part) > 9 || (len(part) > 1 && part[0] == '0') {
+			return false
+		}
+		for i := 0; i < len(part); i++ {
+			if part[i] < '0' || part[i] > '9' {
+				return false
+			}
+		}
+	}
+	if !hasPre {
+		return true
+	}
+	if len(pre) == 0 {
+		return false
+	}
+	for _, seg := range strings.Split(pre, ".") {
+		if len(seg) == 0 {
+			return false
+		}
+		for i := 0; i < len(seg); i++ {
+			ch := seg[i]
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func writeError(w http.ResponseWriter, status int, code string) {

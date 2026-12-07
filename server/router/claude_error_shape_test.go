@@ -25,7 +25,12 @@ func TestRelayRejectionsUseTheClientProtocolErrorShape(t *testing.T) {
 	}{
 		{"/v1/messages", true},
 		{"/v1/messages/count_tokens", true},
+		{"/v1/v1/messages", true},
+		{"/v1/anthropic/v1/messages", true},
+		{"/v1/anthropic/messages", true},
 		{"/v1/chat/completions", false},
+		{"/v1/v1/chat/completions", false},
+		{"/v1/openai/v1/chat/completions", false},
 	} {
 		t.Run(tc.path, func(t *testing.T) {
 			request := httptest.NewRequest(http.MethodPost, tc.path, strings.NewReader(`{}`))

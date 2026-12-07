@@ -2,9 +2,16 @@ package service
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -184,4 +191,35 @@ func TestSupplierBalanceMonitorAndQuotaExhaustedSilentAlerts(t *testing.T) {
 	sentHealthy, err := CheckZTAPISupplierBalancesOnce(context.Background(), nil, tvlyServer.Client(), cfg, now.Add(30*time.Minute), 20.0, 50.0, tvlySecret)
 	require.NoError(t, err)
 	require.Equal(t, 0, sentHealthy)
+
+	// TLS certificate expiry silent alert (< 20 days warns once per 24h; > 20 days stays silent)
+	ztapiTLSAlertLastSentUnix.Store(0)
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	writeCert := func(notAfter time.Time) string {
+		tpl := &x509.Certificate{
+			SerialNumber: big.NewInt(1),
+			Subject:      pkix.Name{CommonName: "ztapi.vip"},
+			NotBefore:    now.Add(-24 * time.Hour),
+			NotAfter:     notAfter,
+		}
+		der, certErr := x509.CreateCertificate(rand.Reader, tpl, tpl, &priv.PublicKey, priv)
+		require.NoError(t, certErr)
+		p := filepath.Join(t.TempDir(), "cert.pem")
+		require.NoError(t, os.WriteFile(p, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600))
+		return p
+	}
+	healthyCert := writeCert(now.Add(59 * 24 * time.Hour))
+	warned, err := CheckZTAPITLSCertificateExpiryOnce(context.Background(), cfg, now, 20, healthyCert, "", "ztapi.vip")
+	require.NoError(t, err)
+	require.False(t, warned)
+
+	expiringCert := writeCert(now.Add(12 * 24 * time.Hour))
+	warned, err = CheckZTAPITLSCertificateExpiryOnce(context.Background(), cfg, now, 20, expiringCert, "", "ztapi.vip")
+	require.NoError(t, err)
+	require.True(t, warned)
+
+	warnedDup, err := CheckZTAPITLSCertificateExpiryOnce(context.Background(), cfg, now.Add(2*time.Hour), 20, expiringCert, "", "ztapi.vip")
+	require.NoError(t, err)
+	require.False(t, warnedDup)
 }

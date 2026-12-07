@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "a527d5f4c0e28e06bf2473557a922bc6afe48854",
+  "release_commit": "d2a4ea4ccf24817b94b077986f50ed46e9c1b2a3",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-a527d5f4c0e28e06bf2473557a922bc6afe48854",
+  "source_tag": "production-d2a4ea4ccf24817b94b077986f50ed46e9c1b2a3",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "4f5653f2a7f15c991640fda41a4d4bfd773ac930a38aed026e25bfe77bc5ef56",
+      "sha256": "2d4fdc11d0f56360834fca866b07c24287a7107599c2016ac5576aec99257c05",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "42e6137b6feab6154e83e5b02a6292b16d33e6a9dfc0d587da5f23fcd8f94a5e",
+      "sha256": "e11c5f73577361a12b9058a39b274fe299bfc3a881a432dd6abeee1db8b0bdf3",
       "size": 942
     },
     {
@@ -166,8 +166,8 @@
     },
     {
       "path": "deploy/nginx/ztapi.conf",
-      "sha256": "b857a2e8f3b5babaca03c06eafa11b3e6f1d8993e052bda9e94fadbab7c1339e",
-      "size": 18977
+      "sha256": "b05a9c13805c67ffa90becc27adf7ee62818a86a91a784824508f17b84c58d50",
+      "size": 19374
     },
     {
       "path": "deploy/scripts/ztapi-database-backup.sh",
@@ -2961,8 +2961,13 @@
     },
     {
       "path": "server/middleware/cors.go",
-      "sha256": "414eec0484828a4b51a9e4c3eabea89b52271794a2e2b1ab77af824845b608c2",
-      "size": 527
+      "sha256": "8497311d6f5d88639d32e2130310a85027b5e1816d634cc68d3b12b66607aa54",
+      "size": 1987
+    },
+    {
+      "path": "server/middleware/cors_test.go",
+      "sha256": "b042a661870c0bd20a9762f78d302f5a46d8e723fc38442401b12a2de305c5ad",
+      "size": 1376
     },
     {
       "path": "server/middleware/disable-cache.go",
@@ -6391,8 +6396,8 @@
     },
     {
       "path": "server/router/claude_error_shape_test.go",
-      "sha256": "63ec602be51acadbb202c6d876f40a14e891b2eeea063940be52a22c0fe1f515",
-      "size": 1372
+      "sha256": "26a01ba679d8f65a5f472ee97b55cbe32d78a2c38816995d194c2559d7468358",
+      "size": 1559
     },
     {
       "path": "server/router/console_routes_test.go",
@@ -6421,8 +6426,8 @@
     },
     {
       "path": "server/router/relay-router.go",
-      "sha256": "1d3ca49c4fa934e449b1adf93c08e871961f4e8bb12980329495e281652f9d84",
-      "size": 10118
+      "sha256": "292611167e72cea0d862a750f1e9ef0da8accebda8d4331bb0c0e75922abe7b9",
+      "size": 11085
     },
     {
       "path": "server/router/task10_routes_test.go",
@@ -7256,8 +7261,8 @@
     },
     {
       "path": "server/service/ztapi_supplier_balance_monitor.go",
-      "sha256": "cec29837283e6f70a14c9fe991c866fd8852a46ad521921e173429c9ed4e856f",
-      "size": 19065
+      "sha256": "d877da479d15845a6b92b7cddd154f914430ae9b1746a60b6168396a20ef0ccf",
+      "size": 22799
     },
     {
       "path": "server/service/ztapi_supplier_reconciliation.go",
@@ -7286,8 +7291,8 @@
     },
     {
       "path": "server/service/ztapi_upgrade_20261207b_test.go",
-      "sha256": "c27cf5989c67d33903198d311b47536e2aeb72c9ca4a8ab220f0ae0ec657e8cf",
-      "size": 8094
+      "sha256": "45450177ffc609b1bde6fd9e41928b27aafc271919b12aae1c35e122ec5e5481",
+      "size": 9589
     },
     {
       "path": "server/service/ztapi_upstream_admission_error_test.go",
@@ -12951,8 +12956,8 @@
     },
     {
       "path": "tests/contracts/nginx-base-url.test.mjs",
-      "sha256": "3704f1654c93e76fa79a3f436a44028d5c80dbf7d66206b09ad60ca13830a13e",
-      "size": 1788
+      "sha256": "d526e58ab595d81a8bfda7d0a29575cd535b1eed8c953be9232e6ad2e68333da",
+      "size": 1843
     },
     {
       "path": "tests/contracts/production-alert-workflow.test.mjs",
@@ -13081,23 +13086,23 @@
     },
     {
       "path": "tools/codex-catalog/README.md",
-      "sha256": "48d3d7d8a9d702363fc5dbc3570817c0a87b58542d382fdbe5abfe7ba6160b9e",
-      "size": 6165
+      "sha256": "a9ca8ffff294dbba88b1a4f0b560eaa683a1ba57ba21695fc51b5d2c924598bb",
+      "size": 6239
     },
     {
       "path": "tools/codex-catalog/SHA256SUMS",
-      "sha256": "846eb4dedb8e480fd631cd06023e61dc196164203f2d3d2180c4732076f67756",
+      "sha256": "3ce3f8a351f6dd37f787a8eb0e5ced348dec434d6c20b5cfc4c30445b53815af",
       "size": 1098
     },
     {
       "path": "tools/codex-catalog/catalog.go",
-      "sha256": "99a79ff7d5ba0946bca4a62120dd9c71ad22b49774beb825e170b1ce30f50ffb",
-      "size": 6418
+      "sha256": "9248717c9c9febeb61388e975c9f94a6d09dfe5cd043ff5e6a050337e6d6573d",
+      "size": 7221
     },
     {
       "path": "tools/codex-catalog/catalog_test.go",
-      "sha256": "2e4b78991135fb175889353d5558e74580b2da6f7908fdb9e1f5ccf2773fc614",
-      "size": 17732
+      "sha256": "540ff6235cdff35c138d226980d1d2fbee6ab8557fb6778658525215243faf8b",
+      "size": 18595
     },
     {
       "path": "tools/codex-catalog/client_ip.go",

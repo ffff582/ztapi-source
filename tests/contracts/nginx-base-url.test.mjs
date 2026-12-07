@@ -12,7 +12,7 @@ test('public site serves API calls made without the /v1 prefix', () => {
   const location = publicServer.match(/location ~ \^\/\(([^)]*)\)\$ \{([\s\S]*?)\n    \}/);
   assert.ok(location, 'prefix-less API location');
   const paths = location[1].split('|');
-  for (const path of ['chat/completions', 'responses', 'messages', 'messages/count_tokens', 'embeddings', 'dashboard/billing/subscription']) {
+  for (const path of ['chat/completions', 'responses', 'messages', 'messages/count_tokens', 'embeddings', 'dashboard/billing/subscription', 'anthropic/v1/messages', 'openai/v1/chat/completions']) {
     assert.ok(paths.includes(path), `${path} must be served without /v1`);
   }
   assert.match(location[2], /rewrite \^\/\(\.\*\)\$ \/v1\/\$1 break;/);

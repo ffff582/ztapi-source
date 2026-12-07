@@ -6,7 +6,7 @@ inference, hosted tools, generation endpoints, or client-supplied upstream URLs.
 
 ## Contract
 
-- `GET /codex/models?client_version=0.165.0` requires one Bearer API key.
+- `GET /codex/models?client_version=<semver>` requires one Bearer API key and a valid SemVer `client_version` (e.g. `0.165.0`, `0.180.0`, `1.0.0`).
 - Only exact version `0.165.0` is supported; alpha suffixes, missing/duplicate
   versions, additional query parameters, and bodies are rejected with 400.
 - Every valid request forwards that key to the configured internal

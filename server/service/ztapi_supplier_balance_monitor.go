@@ -3,8 +3,13 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -30,7 +35,14 @@ const (
 	defaultZTAPISupplierLowBalanceUSD     = 20.0
 	defaultZTAPIDeepSeekLowBalanceCNY     = 50.0
 	defaultZTAPITavilyLowCredits          = 100
+	defaultZTAPITLSWarnDays               = 20
+	ztapiTLSMonitorCooldown               = 24 * time.Hour
 	defaultDeepSeekHostedSearchSecretPath = "/run/ztapi-secrets/deepseek-hosted-search.json"
+)
+
+var (
+	ztapiLastTLSCheckUnix     atomic.Int64
+	ztapiTLSAlertLastSentUnix atomic.Int64
 )
 
 var (
@@ -185,6 +197,7 @@ func runZTAPISupplierBalanceMonitorIfDue(ctx context.Context) {
 	} else if alerts > 0 {
 		logger.LogInfo(ctx, fmt.Sprintf("ZTAPI supplier balance monitor sent %d low-balance silent alert(s)", alerts))
 	}
+	checkZTAPITLSCertificateIfDue(ctx, cfg, now)
 }
 
 type deepSeekBalanceResponse struct {
@@ -554,4 +567,106 @@ func CheckZTAPISupplierBalancesOnce(
 		}
 	}
 	return sentCount, nil
+}
+
+func ztapiTLSWarnDaysThreshold() int {
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ZTAPI_TLS_WARN_DAYS"))); err == nil && v >= 1 && v <= 365 {
+		return v
+	}
+	return defaultZTAPITLSWarnDays
+}
+
+func checkZTAPITLSCertificateIfDue(ctx context.Context, cfg ZTAPIHealthWorkerConfig, now time.Time) {
+	last := ztapiLastTLSCheckUnix.Load()
+	if last > 0 && now.Unix()-last < int64((6*time.Hour)/time.Second) {
+		return
+	}
+	if !ztapiLastTLSCheckUnix.CompareAndSwap(last, now.Unix()) {
+		return
+	}
+	certPath := strings.TrimSpace(os.Getenv("ZTAPI_TLS_CERT_FILE"))
+	addr := strings.TrimSpace(os.Getenv("ZTAPI_TLS_MONITOR_ADDR"))
+	serverName := "ztapi.vip"
+	if pub := strings.TrimSpace(os.Getenv("ZTAPI_PUBLIC_ORIGIN")); pub != "" {
+		if u, err := url.Parse(pub); err == nil && u.Hostname() != "" {
+			serverName = u.Hostname()
+		}
+	}
+	if addr == "" && certPath == "" {
+		addr = "nginx:443"
+	}
+	_, _ = CheckZTAPITLSCertificateExpiryOnce(ctx, cfg, now, ztapiTLSWarnDaysThreshold(), certPath, addr, serverName)
+}
+
+// CheckZTAPITLSCertificateExpiryOnce inspects either a PEM certificate file or a
+// live TLS endpoint and sends at most one silent owner alert per 24h when the
+// leaf certificate expires within warnDays.
+func CheckZTAPITLSCertificateExpiryOnce(
+	ctx context.Context,
+	cfg ZTAPIHealthWorkerConfig,
+	now time.Time,
+	warnDays int,
+	certFile string,
+	tlsAddr string,
+	serverName string,
+) (bool, error) {
+	var leaf *x509.Certificate
+	if certFile != "" {
+		raw, err := os.ReadFile(certFile)
+		if err != nil {
+			return false, err
+		}
+		block, _ := pem.Decode(raw)
+		if block == nil {
+			return false, fmt.Errorf("no PEM block in %s", certFile)
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			return false, err
+		}
+		leaf = cert
+	} else if tlsAddr != "" {
+		dialer := &net.Dialer{Timeout: 6 * time.Second}
+		conn, err := tls.DialWithDialer(dialer, "tcp", tlsAddr, &tls.Config{
+			ServerName:         serverName,
+			MinVersion:         tls.VersionTLS12,
+			InsecureSkipVerify: true, // Reading NotAfter timestamp only; Nginx terminates public TLS.
+		})
+		if err != nil {
+			return false, err
+		}
+		peers := conn.ConnectionState().PeerCertificates
+		_ = conn.Close()
+		if len(peers) == 0 {
+			return false, fmt.Errorf("no peer certificates from %s", tlsAddr)
+		}
+		leaf = peers[0]
+	}
+	if leaf == nil {
+		return false, nil
+	}
+	daysLeft := int(math.Floor(leaf.NotAfter.Sub(now).Hours() / 24.0))
+	if daysLeft > warnDays {
+		ztapiTLSAlertLastSentUnix.Store(0)
+		return false, nil
+	}
+	prev := ztapiTLSAlertLastSentUnix.Load()
+	if prev > 0 && now.Unix()-prev < int64(ztapiTLSMonitorCooldown/time.Second) {
+		return false, nil
+	}
+	if !ztapiTLSAlertLastSentUnix.CompareAndSwap(prev, now.Unix()) {
+		return false, nil
+	}
+	label := serverName
+	if label == "" {
+		label = leaf.Subject.CommonName
+	}
+	text := fmt.Sprintf("【ZTAPI HTTPS 证书到期预警】\n域名：%s\n证书到期时间（北京时间）：%s\n当前剩余天数：%d 天（预警阈值：%d 天）\n\n建议处理：请检查宿主机 ztapi-tls-renew 定时续期任务状态，确保到期前完成自动续签与 Nginx 热重载（24 小时内静音防刷屏）。",
+		label, leaf.NotAfter.In(ztapiBeijingTime).Format("2006-01-02 15:04:05"), daysLeft, warnDays)
+	ok, _, _ := sendZTAPITelegramTextWithOptions(ctx, cfg, text, true)
+	if !ok {
+		ztapiTLSAlertLastSentUnix.CompareAndSwap(now.Unix(), prev)
+		return false, nil
+	}
+	return true, nil
 }
