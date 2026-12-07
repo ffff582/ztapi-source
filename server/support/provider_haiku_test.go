@@ -126,6 +126,10 @@ func TestGrayHaikuUnknownIsNotZero(t *testing.T) {
 		"wrapped_conflict":     `{"prompt_tokens":29,` + grayNative + `}`,
 		"unknown_ttl":          `{"cache_write_2h_tokens":1,` + grayInclusive[1:],
 		"native_without_scope": `{"input_tokens":13,"output_tokens":17,"cache_read_input_tokens":3,"cache_creation_input_tokens":12}`,
+		"paid_web_search":      `{"server_tool_use":{"web_search_requests":1},` + grayInclusive[1:],
+		"regional_geo":         `{"inference_geo":"us",` + grayInclusive[1:],
+		"priority_tier":        `{"service_tier":"priority",` + grayInclusive[1:],
+		"nonzero_null_cache":   `{"input_tokens":13,"output_tokens":17,"cache_read_input_tokens":3,"cache_creation_input_tokens":12,"cache_creation":null}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, _ := grayMock(t, wire, nil).Complete(context.Background(), ProviderInput{})
@@ -171,7 +175,7 @@ func TestGrayHaikuNativeMessages(t *testing.T) {
 		parts := msgs[0].(map[string]any)["content"].([]any)
 		require.Equal(t, map[string]any{"type": "text", "text": "synthetic OCR"}, parts[0])
 		require.Equal(t, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": "image/png", "data": img.DataBase64}}, parts[1])
-		body := `{"type":"message","role":"assistant","content":[{"type":"text","text":"native reply"}],"usage":{"input_tokens":13,"output_tokens":17,"cache_read_input_tokens":3,"cache_creation_input_tokens":12,` + graySplit + `}}`
+		body := `{"type":"message","role":"assistant","content":[{"type":"text","text":"native reply"}],"usage":{"input_tokens":13,"output_tokens":17,"cache_read_input_tokens":3,"cache_creation_input_tokens":12,"service_tier":"standard","inference_geo":"not_available","server_tool_use":null,` + graySplit + `}}`
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	p, err := NewHTTPProvider(cfg, &http.Client{Transport: rt})
@@ -181,6 +185,21 @@ func TestGrayHaikuNativeMessages(t *testing.T) {
 	require.Equal(t, "native reply", r.Content)
 	require.EqualValues(t, 28, *r.InputTokens)
 	require.Equal(t, "0.00008288", *r.QuoteCostU)
+
+	// Verify zero-cache native messages with null cache_creation and zero web_search_requests (exact live #129 shape)
+	rtZeroCache := grayTransport(func(req *http.Request) (*http.Response, error) {
+		body := `{"type":"message","role":"assistant","content":[{"type":"text","text":"native zero cache"}],"usage":{"input_tokens":1604,"output_tokens":695,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"cache_creation":null,"service_tier":"standard","inference_geo":"not_available","server_tool_use":{"web_search_requests":0}}}`
+		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	pZero, err := NewHTTPProvider(cfg, &http.Client{Transport: rtZeroCache})
+	require.NoError(t, err)
+	rZero, err := pZero.Complete(context.Background(), ProviderInput{[]PromptMessage{{"user", "ping"}}, nil})
+	require.NoError(t, err)
+	require.Equal(t, "completed", rZero.Outcome)
+	require.EqualValues(t, 1604, *rZero.InputTokens)
+	require.EqualValues(t, 695, *rZero.OutputTokens)
+	require.EqualValues(t, 0, *rZero.CacheReadTokens)
+
 	cfg.Model = "deepseek-flash"
 	_, err = NewHTTPProvider(cfg, nil)
 	require.Error(t, err)

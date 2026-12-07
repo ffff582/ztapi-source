@@ -185,12 +185,20 @@ func ValidateZTAPIUsageDimensions(c *gin.Context, info *RelayInfo, usage *dto.Us
 		if semantic != "anthropic" {
 			input -= cacheRead + cacheWrite
 		}
-		input -= int64(details.ImageTokens) + int64(details.AudioTokens)
+		imageTokens := int64(details.ImageTokens)
+		if imageTokens > 0 && info.ZTAPIPublicationSnapshot != nil &&
+			(info.ZTAPIPublicationSnapshot.SourceModel == "kimi-k2.5" || info.ZTAPIPublicationSnapshot.PublicName == "zt-kimi-k2.5") {
+			if qState, _ := ztapiFrozenUnitPrice(info.ZTAPIPublicationSnapshot, "image_input_tokens", "token"); qState == ZTAPIQuoteStateMissing {
+				// Moonshot Kimi K2.5 tokenizes vision inputs into standard prompt_tokens billed at the flat input_tokens rate.
+				imageTokens = 0
+			}
+		}
+		input -= imageTokens + int64(details.AudioTokens)
 		output -= int64(usage.CompletionTokenDetails.ImageTokens) + int64(usage.CompletionTokenDetails.AudioTokens)
 		add("input_tokens", "token", input)
 		add("output_tokens", "token", output)
 		// Image/audio unit quotations cannot authorize image/audio token usage.
-		add("image_input_tokens", "token", int64(details.ImageTokens))
+		add("image_input_tokens", "token", imageTokens)
 		add("image_output_tokens", "token", int64(usage.CompletionTokenDetails.ImageTokens))
 		add("audio_input_tokens", "token", int64(details.AudioTokens))
 		add("audio_output_tokens", "token", int64(usage.CompletionTokenDetails.AudioTokens))

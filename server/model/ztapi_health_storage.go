@@ -130,6 +130,7 @@ type ZTAPIHealthOutbox struct {
 	DeliveredAt        int64  `gorm:"not null"`
 	DeliveryReceipt    string `gorm:"type:text"`
 	Occurrences        int64  `gorm:"not null;default:0"`
+	EditedOccurrences  int64  `gorm:"not null;default:0"`
 }
 
 func (ZTAPIHealthOutbox) TableName() string { return "ztapi_health_outbox" }

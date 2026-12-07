@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -103,8 +104,13 @@ ORDER BY source_updated_at ASC, source_kind ASC, source_record_id ASC LIMIT ?`, 
 	for _, source := range sources {
 		reason := ztapiFinanceSourceReason(source.SourceKind, source.ReasonRaw)
 		key := fmt.Sprintf("%s:%d:%s", source.SourceKind, source.SourceRecordID, reason)
+		nextAttempt := now.Unix()
+		if os.Getenv("ZTAPI_ENV") == "production" && source.SourceKind != "refund" && reason != "stale_reserved_hold" {
+			// Allow the 3-minute automated reconciler to resolve transient holds before alerting.
+			nextAttempt = now.Add(4 * time.Minute).Unix()
+		}
 		job := ZTAPIFinanceAlertOutbox{DedupKey: fmt.Sprintf("%x", sha256.Sum256([]byte(key))), SourceKind: source.SourceKind, SourceRecordID: source.SourceRecordID,
-			SourceUpdatedAt: source.SourceUpdatedAt, Reason: reason, Status: "pending", NextAttemptAt: now.Unix(), CreatedAt: now.Unix(), ReceiptJSON: ""}
+			SourceUpdatedAt: source.SourceUpdatedAt, Reason: reason, Status: "pending", NextAttemptAt: nextAttempt, CreatedAt: now.Unix(), ReceiptJSON: ""}
 		if source.SourceKind == "attempt_review" {
 			job.SourceSettlementID, job.SourceAttempt = source.SourceSettlementID, source.SourceAttempt
 			job.RequestReference = ZTAPIFinanceAlertRequestReference(source.RequestRaw)
@@ -217,12 +223,16 @@ const (
 	ztapiFinanceAttemptBillingReason = "upstream_attempt_billing_unconfirmed"
 )
 
+func ztapiIsMergeableParentBillingReason(reason string) bool {
+	return reason == ztapiFinanceParentBillingReason || reason == "usage_zero_unconfirmed" || reason == "upstream_usage_missing"
+}
+
 // Keep both reconciliation sources. Only their notification jobs share a
 // delivery, with the settlement job owning the lease and retry.
 func ztapiFinanceMergeBillingAlert(tx *gorm.DB, job *ZTAPIFinanceAlertOutbox, now time.Time) (bool, error) {
 	settlementID := job.SourceRecordID
 	switch {
-	case job.SourceKind == "settlement" && job.Reason == ztapiFinanceParentBillingReason:
+	case job.SourceKind == "settlement" && ztapiIsMergeableParentBillingReason(job.Reason):
 	case job.SourceKind == "attempt_review" && job.Reason == ztapiFinanceAttemptBillingReason:
 		settlementID = job.SourceSettlementID
 	default:
@@ -243,11 +253,11 @@ func ztapiFinanceMergeBillingAlert(tx *gorm.DB, job *ZTAPIFinanceAlertOutbox, no
 	if err := tx.Where("settlement_id = ?", settlementID).Limit(2).Find(&reviews).Error; err != nil {
 		return false, err
 	}
+	parentReason := ztapiFinanceSourceReason("settlement", parent.MissingDimensionsJSON)
 	matches := len(reviews) == 1 && reviews[0].Status == "pending" &&
 		reviews[0].RequestID != "" && reviews[0].RequestID == parent.RequestID && reviews[0].Attempt > 0 &&
 		ztapiFinanceSourceReason("attempt_review", reviews[0].PendingReason) == ztapiFinanceAttemptBillingReason
-	parentMatches := parent.Status == ZTAPISettlementPending &&
-		ztapiFinanceSourceReason("settlement", parent.MissingDimensionsJSON) == ztapiFinanceParentBillingReason
+	parentMatches := parent.Status == ZTAPISettlementPending && ztapiIsMergeableParentBillingReason(parentReason)
 	if job.SourceKind == "settlement" {
 		job.SourceSettlementID, job.SourceAttempt, job.RequestReference = 0, 0, ""
 		if matches && parentMatches {
@@ -265,7 +275,7 @@ func ztapiFinanceMergeBillingAlert(tx *gorm.DB, job *ZTAPIFinanceAlertOutbox, no
 	}
 	var primary ZTAPIFinanceAlertOutbox
 	err = tx.Where("source_kind = ? AND source_record_id = ? AND reason = ?",
-		"settlement", settlementID, ztapiFinanceParentBillingReason).Take(&primary).Error
+		"settlement", settlementID, parentReason).Take(&primary).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return false, err
 	}

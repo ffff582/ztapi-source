@@ -187,7 +187,7 @@ func (s *ZTAPIHealthStore) FinishOutboxWithReceipt(ctx context.Context, id int64
 		if deliveryError != "" && retryAt <= now {
 			return errors.New("ztapi health retry must be scheduled in the future")
 		}
-		updates := map[string]any{"status": "done", "delivered_at": now, "lease_until": 0, "last_error": "", "delivery_receipt": receipt}
+		updates := map[string]any{"status": "done", "delivered_at": now, "lease_until": 0, "last_error": "", "delivery_receipt": receipt, "edited_occurrences": gorm.Expr("occurrences")}
 		if deliveryError != "" {
 			updates = map[string]any{"status": "pending", "next_attempt_at": retryAt, "lease_until": 0, "last_error": deliveryError, "delivery_receipt": ""}
 		}

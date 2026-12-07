@@ -240,7 +240,7 @@ func ztapiXcloudCostTransition20261128(old ZTAPIReferralCostAttestation, candida
 	var invalid ZTAPIReferralCostAttestation
 	if old.Version != 1 || !referralHex64(old.CatalogSHA256) || !referralHex64(candidate) || old.CatalogSHA256 == candidate ||
 		old.TransitionCatalogSHA256 != "" || old.TransitionPriceGate != nil || old.TransitionExpiresAt != 0 ||
-		old.VerifiedAt <= 0 || old.VerifiedAt > at.Unix() || at.Unix() >= old.ExpiresAt || old.ExpiresAt-old.VerifiedAt > 31*86400 ||
+		old.VerifiedAt <= 0 || old.VerifiedAt > at.Unix() || at.Unix() >= old.ExpiresAt || old.ExpiresAt-old.VerifiedAt > ZTAPIMaxCostAttestationWindowSeconds ||
 		!old.PlatformFeeKnown || strings.TrimSpace(old.PlatformFeeEvidence) == "" || old.FinanceCapability != "referral-v1" {
 		return invalid, errors.New("invalid live Xcloud cost attestation or candidate identity")
 	}

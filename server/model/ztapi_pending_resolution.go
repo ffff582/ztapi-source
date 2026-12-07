@@ -45,8 +45,12 @@ func ResolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargePro
 	return resolveZTAPIPendingNoCharge(id, operatorID, proof, true)
 }
 
+func ResolveZTAPIPendingNoChargeSystem(id uint, proof ZTAPINoChargeProof) (*ZTAPIRequestSettlement, error) {
+	return resolveZTAPIPendingNoCharge(id, 0, proof, false)
+}
+
 func resolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargeProof, requireCurrentAuthority bool) (*ZTAPIRequestSettlement, error) {
-	if id == 0 || operatorID <= 0 || strings.TrimSpace(proof.Source) == "" || len(proof.Source) > 128 || strings.TrimSpace(proof.ProofID) == "" || len(proof.ProofID) > 256 || strings.TrimSpace(proof.VerificationReference) == "" || len(proof.VerificationReference) > 512 || len(proof.Attempts) < 1 || len(proof.Attempts) > 2 {
+	if id == 0 || (requireCurrentAuthority && operatorID <= 0) || (!requireCurrentAuthority && operatorID < 0) || strings.TrimSpace(proof.Source) == "" || len(proof.Source) > 128 || strings.TrimSpace(proof.ProofID) == "" || len(proof.ProofID) > 256 || strings.TrimSpace(proof.VerificationReference) == "" || len(proof.VerificationReference) > 512 || len(proof.Attempts) < 1 || len(proof.Attempts) > 2 {
 		return nil, ErrZTAPISettlementInvalid
 	}
 	for _, a := range proof.Attempts {
@@ -66,12 +70,14 @@ func resolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargePro
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, id).Error; err != nil {
 			return err
 		}
-		var operator User
-		if err := tx.First(&operator, operatorID).Error; err != nil {
-			return err
-		}
-		if requireCurrentAuthority && (operator.Status != common.UserStatusEnabled || !common.HasAdminPermission(operator.Role, common.PermissionFinanceWrite)) {
-			return ErrZTAPISupplierRefundUnauthorized
+		if requireCurrentAuthority {
+			var operator User
+			if err := tx.First(&operator, operatorID).Error; err != nil {
+				return err
+			}
+			if operator.Status != common.UserStatusEnabled || !common.HasAdminPermission(operator.Role, common.PermissionFinanceWrite) {
+				return ErrZTAPISupplierRefundUnauthorized
+			}
 		}
 		var existing ZTAPIPendingResolution
 		if err := tx.Where("settlement_id = ?", id).Take(&existing).Error; err == nil {

@@ -504,6 +504,16 @@ func FinalizeZTAPIRequestSettlementWithEvidence(op string, actual int64, usage, 
 	return finalizeZTAPIRequestSettlement(op, actual, usage, dimensions, &evidence, false)
 }
 
+func FinalizeZTAPIPendingReconciledSettlement(op, allowedPendingMissing string, actual int64, usage, dimensions string, evidence ZTAPISettlementEvidence) (*ZTAPIRequestSettlement, error) {
+	if strings.TrimSpace(allowedPendingMissing) == "" {
+		return nil, ErrZTAPISettlementInvalid
+	}
+	return finalizeZTAPIRequestSettlementWithOptions(op, actual, usage, dimensions, &evidence, false, ztapiSettlementFinalizeOptions{
+		directEvidence:        true,
+		allowedPendingMissing: allowedPendingMissing,
+	})
+}
+
 func finalizeZTAPIRequestSettlement(op string, actual int64, usage, dimensions string, evidence *ZTAPISettlementEvidence, fromIntent bool) (*ZTAPIRequestSettlement, error) {
 	return finalizeZTAPIRequestSettlementWithOptions(op, actual, usage, dimensions, evidence, fromIntent, ztapiSettlementFinalizeOptions{})
 }
@@ -1185,6 +1195,52 @@ func ReleaseZTAPIRejectedDispatchedHolds(limit int) (int, error) {
 				// stall every hold behind it. Report it and keep going.
 				if firstErr == nil {
 					firstErr = fmt.Errorf("release hold %s: %w", row.OperationID, err)
+				}
+			}
+		}
+		if len(rows) < limit {
+			return released, firstErr
+		}
+	}
+}
+
+// ReleaseZTAPIStaleUndispatchedHolds releases orphan reservations that never
+// dispatched an upstream attempt (status='reserved' AND dispatched=false) after
+// minAge (e.g. 15 minutes), returning the reserved quota to the customer wallet.
+func ReleaseZTAPIStaleUndispatchedHolds(limit int, minAge time.Duration) (int, error) {
+	if DB == nil || limit <= 0 || minAge <= 0 {
+		return 0, nil
+	}
+	cutoff := time.Now().Add(-minAge)
+	released := 0
+	var firstErr error
+	lastID := uint(0)
+	for {
+		var rows []ZTAPIRequestSettlement
+		if err := DB.Where("status = ? AND dispatched = ? AND created_at <= ? AND id > ?", ZTAPISettlementReserved, false, cutoff, lastID).
+			Order("id").Limit(limit).Find(&rows).Error; err != nil {
+			return released, err
+		}
+		for _, row := range rows {
+			lastID = row.ID
+			var attemptCount int64
+			if err := DB.Model(&ZTAPIRequestAttempt{}).Where("settlement_id = ?", row.ID).Count(&attemptCount).Error; err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+				continue
+			}
+			if attemptCount > 0 {
+				continue
+			}
+			_, err := ReleaseZTAPIRequestSettlement(row.OperationID)
+			switch {
+			case err == nil:
+				released++
+			case errors.Is(err, ErrZTAPISettlementPending), errors.Is(err, ErrZTAPISettlementConflict):
+			default:
+				if firstErr == nil {
+					firstErr = fmt.Errorf("release stale undispatched hold %s: %w", row.OperationID, err)
 				}
 			}
 		}

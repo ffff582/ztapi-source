@@ -106,7 +106,7 @@ func (c haikuCounts) read(obj haikuObject, scope string) bool {
 		switch path {
 		case "prompt_tokens_details", "input_tokens_details", "completion_tokens_details", "output_tokens_details",
 			"cache_creation", "native.cache_creation", "prompt_tokens_details.cache_creation", "input_tokens_details.cache_creation":
-			if string(raw) == "null" && strings.HasSuffix(path, "_tokens_details") {
+			if string(raw) == "null" && (strings.HasSuffix(path, "_tokens_details") || strings.HasSuffix(path, "cache_creation")) {
 				continue
 			}
 			var nested haikuObject
@@ -114,8 +114,27 @@ func (c haikuCounts) read(obj haikuObject, scope string) bool {
 				return false
 			}
 			continue
-		case "native.service_tier":
-			if string(raw) != `"standard"` {
+		case "server_tool_use", "native.server_tool_use":
+			if string(raw) == "null" {
+				continue
+			}
+			var tools haikuObject
+			if common.Unmarshal(raw, &tools) != nil || tools == nil {
+				return false
+			}
+			for toolKey, toolVal := range tools {
+				if toolKey != "web_search_requests" || string(toolVal) != "0" {
+					return false
+				}
+			}
+			continue
+		case "service_tier", "native.service_tier", "speed", "native.speed":
+			if string(raw) != `"standard"` && string(raw) != "null" {
+				return false
+			}
+			continue
+		case "inference_geo", "native.inference_geo":
+			if string(raw) != `"not_available"` && string(raw) != `"global"` && string(raw) != `""` && string(raw) != "null" {
 				return false
 			}
 			continue

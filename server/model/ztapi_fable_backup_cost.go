@@ -85,7 +85,7 @@ func BuildZTAPIFableBackupCostTransition(old ZTAPIReferralCostAttestation, candi
 	validHash := func(s string) bool { _, err := hex.DecodeString(s); return len(s) == 64 && err == nil }
 	if old.Version != 1 || !validHash(old.CatalogSHA256) || !validHash(candidate) || old.CatalogSHA256 == candidate ||
 		old.TransitionCatalogSHA256 != "" || old.TransitionPriceGate != nil || old.TransitionExpiresAt != 0 ||
-		old.VerifiedAt <= 0 || old.VerifiedAt > at.Unix() || at.Unix() >= old.ExpiresAt || old.ExpiresAt-old.VerifiedAt > 31*86400 ||
+		old.VerifiedAt <= 0 || old.VerifiedAt > at.Unix() || at.Unix() >= old.ExpiresAt || old.ExpiresAt-old.VerifiedAt > ZTAPIMaxCostAttestationWindowSeconds ||
 		!old.PlatformFeeKnown || strings.TrimSpace(old.PlatformFeeEvidence) == "" || old.FinanceCapability != "referral-v1" {
 		return invalid, errors.New("invalid live cost attestation or candidate identity")
 	}

@@ -26,8 +26,8 @@ OVERLAY = {
     "server/finance/support_usage_test.go": "5184e212753d2b55307e1144f05aae5a734356cdad092293f74a6353b51603d4",
     "server/support/provider.go": "ce2378a1296e5e333c3925faaf2c4c6a5fc288705effb3f6d190992e7159e90e",
     "server/support/provider_types.go": "3a2b34251fff0ea96da240c11f797a4a42843952579d93d491a10e5be58d511e",
-    "server/support/provider_haiku.go": "021b446cc8c5868aaba39c069e75c2ed0fdfd19738255bf24cc7b03d6a2f8769",
-    "server/support/provider_haiku_test.go": "8f7c919c42d871a5867c28bef7c979d3ded54e59fa1a878285949101aedb36f4",
+    "server/support/provider_haiku.go": "4fcbafbf8dac4c470bd286476db75742033b96670d62a082b8424bf6c60ff4ba",
+    "server/support/provider_haiku_test.go": "0880d025b67191d3546fa9b9a46b02866091f28d4e3f759a43d2193cbdf6c09b",
     "server/support/provider_haiku_reader_test.go": "2e10c518cfb239da887eba861bc04feaecd00754529ebef9de7f3fb20e87e37f",
 }
 

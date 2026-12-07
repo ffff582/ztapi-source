@@ -139,7 +139,7 @@ func ProductionZTAPICNYReferralPolicy(ctx context.Context, at time.Time) (ZTAPIC
 	defer f.Close()
 	opened, err := f.Stat()
 	now := at.Unix()
-	if err != nil || !os.SameFile(info, opened) || common.DecodeJson(f, &policy) != nil || policy.Version != 2 || policy.EnabledAt < policy.VerifiedAt || policy.VerifiedAt <= 0 || policy.EnabledAt > now || policy.ExpiresAt <= now || policy.ExpiresAt-policy.VerifiedAt > 31*86400 || !ValidCNYPaymentID(policy.MerchantNo) || !ValidCNYPaymentID(policy.AppID) || strings.TrimSpace(policy.Evidence) == "" || !decimal.NewFromInt(policy.QuotaPerUnit).Equal(decimal.NewFromFloat(common.QuotaPerUnit)) {
+	if err != nil || !os.SameFile(info, opened) || common.DecodeJson(f, &policy) != nil || policy.Version != 2 || policy.EnabledAt < policy.VerifiedAt || policy.VerifiedAt <= 0 || policy.EnabledAt > now || policy.ExpiresAt <= now || policy.ExpiresAt-policy.VerifiedAt > ZTAPIMaxCostAttestationWindowSeconds || !ValidCNYPaymentID(policy.MerchantNo) || !ValidCNYPaymentID(policy.AppID) || strings.TrimSpace(policy.Evidence) == "" || !decimal.NewFromInt(policy.QuotaPerUnit).Equal(decimal.NewFromFloat(common.QuotaPerUnit)) {
 		return ZTAPICNYReferralPolicy{}, ErrZTAPIReferralNotReady
 	}
 	if policy.MerchantNo != os.Getenv("ZTAPI_CNY_TOPUP_MERCHANT") || policy.AppID != os.Getenv("ZTAPI_CNY_TOPUP_APP") || policy.CNYPerUnit != os.Getenv("ZTAPI_CNY_TOPUP_CNY_PER_U") || os.Getenv("ZTAPI_CNY_TOPUP_PUBLIC") != "true" || os.Getenv("ZTAPI_CNY_TOPUP_ENABLED") != "true" {

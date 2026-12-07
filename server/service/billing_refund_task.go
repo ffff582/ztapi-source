@@ -87,6 +87,14 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI rejected hold release failed: %v", err))
 	}
+	staleReleased, staleErr := model.ReleaseZTAPIStaleUndispatchedHolds(billingRefundRetryBatch, 15*time.Minute)
+	if staleReleased > 0 {
+		logger.LogInfo(ctx, fmt.Sprintf("ZTAPI returned %d stale undispatched reservations", staleReleased))
+	}
+	if staleErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI stale undispatched hold release failed: %v", staleErr))
+	}
+	runZTAPIXcloudAutoReconcileIfDue(ctx)
 	if err := model.RetryZTAPISettlementCaches(billingRefundRetryBatch); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI balance cache retry failed: %v", err))
 	}
@@ -95,6 +103,9 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	}
 	if _, err := model.ProcessPendingZTAPISettlementLogs(billingRefundRetryBatch); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI settlement log retry failed: %v", err))
+	}
+	if err := model.FlushZTAPIChannelQuotaShardsNow(model.DB); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI channel quota shard flush failed: %v", err))
 	}
 	if err := RunZTAPIFinanceMaintenance(ctx); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI finance alert retry failed: %v", err))

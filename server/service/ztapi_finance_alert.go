@@ -92,6 +92,7 @@ func RunZTAPIFinanceMaintenance(ctx context.Context) error {
 	config.TelegramBotToken = strings.TrimSpace(os.Getenv("ZTAPI_HEALTH_TELEGRAM_BOT_TOKEN"))
 	config.TelegramChatID = strings.TrimSpace(os.Getenv("ZTAPI_HEALTH_TELEGRAM_CHAT_ID"))
 	config.TelegramConfigured = true
+	_ = RefreshCoalescedZTAPICustomerAlertsOnce(ctx, model.DB, config)
 	return RunZTAPIFinanceAlertsOnce(ctx, model.DB, config)
 }
 
@@ -141,7 +142,8 @@ func RunZTAPIFinanceAlertsOnce(ctx context.Context, db *gorm.DB, config ZTAPIHea
 		}
 		text := fmt.Sprintf("【ZTAPI 账单待核对】\n类型：%s\n情况：%s%s\n时间（北京时间）：%s\n\n建议处理：%s\n重要：本通知不会自动修改客户余额，核验前不要手工改余额。\n\n记录编号：%d\n通知编号：%d",
 			label, meaning, identity, time.Unix(job.CreatedAt, 0).In(ztapiBeijingTime).Format("2006-01-02 15:04:05"), action, job.SourceRecordID, job.ID)
-		ok, reason, receipt := sendZTAPITelegramText(ctx, config, text)
+		silent := os.Getenv("ZTAPI_ENV") == "production" && !strings.Contains(job.Reason, "stale_reserved_hold")
+		ok, reason, receipt := sendZTAPITelegramTextWithOptions(ctx, config, text, silent)
 		// Invalid configuration and delivery failures remain quiet but durable.
 		if err := model.FinishZTAPIFinanceAlert(ctx, db, job, config.Now(), ok, reason, receipt); err != nil {
 			failures = append(failures, err)

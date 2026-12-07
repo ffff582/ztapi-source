@@ -452,7 +452,8 @@ func (a *ZTAPIHealthWireAttempt) chat(v gjson.Result) {
 
 func (a *ZTAPIHealthWireAttempt) responseOutput(v gjson.Result) {
 	for i, item := range v.Array() {
-		switch item.Get("type").String() {
+		typ := item.Get("type").String()
+		switch typ {
 		case "message":
 			a.content(item.Get("content"))
 		case "function_call":
@@ -462,6 +463,19 @@ func (a *ZTAPIHealthWireAttempt) responseOutput(v gjson.Result) {
 				key = strconv.Itoa(i)
 			}
 			a.tool("item:"+key, item.Get("name").String(), args, false, gjson.Valid(args))
+		case "custom_tool_call":
+			key := healthMetadata(item.Get("id").String())
+			if key == "" {
+				key = strconv.Itoa(i)
+			}
+			name := item.Get("name").String()
+			a.tool("item:"+key, name, "", false, name != "")
+		case "local_shell_call", "shell_call", "computer_call", "web_search_call", "file_search_call", "code_interpreter_call", "mcp_call", "mcp_list_tools", "mcp_approval_request":
+			key := healthMetadata(item.Get("id").String())
+			if key == "" {
+				key = strconv.Itoa(i)
+			}
+			a.tool("item:"+key, typ, "", false, true)
 		case "reasoning":
 			a.reasoning = true
 		case "image_generation_call":
@@ -480,12 +494,19 @@ func (a *ZTAPIHealthWireAttempt) responses(v gjson.Result) {
 		a.refusal = true
 	case "response.output_item.added":
 		item := v.Get("item")
-		if item.Get("type").String() == "function_call" {
-			key := healthMetadata(item.Get("id").String())
-			if key == "" {
-				key = v.Get("output_index").String()
-			}
+		itemType := item.Get("type").String()
+		key := healthMetadata(item.Get("id").String())
+		if key == "" {
+			key = v.Get("output_index").String()
+		}
+		switch itemType {
+		case "function_call":
 			a.tool("item:"+key, item.Get("name").String(), item.Get("arguments").String(), true, false)
+		case "custom_tool_call":
+			name := item.Get("name").String()
+			a.tool("item:"+key, name, "", false, name != "")
+		case "local_shell_call", "shell_call", "computer_call", "web_search_call", "file_search_call", "code_interpreter_call", "mcp_call", "mcp_list_tools", "mcp_approval_request":
+			a.tool("item:"+key, itemType, "", false, true)
 		}
 	case "response.function_call_arguments.delta":
 		key := healthMetadata(v.Get("item_id").String())
@@ -493,6 +514,14 @@ func (a *ZTAPIHealthWireAttempt) responses(v gjson.Result) {
 			key = v.Get("output_index").String()
 		}
 		a.tool("item:"+key, "", v.Get("delta").String(), true, false)
+	case "response.custom_tool_call_input.delta", "response.custom_tool_call_input.done":
+		key := healthMetadata(v.Get("item_id").String())
+		if key == "" {
+			key = v.Get("output_index").String()
+		}
+		if t := a.tools["item:"+key]; t != nil && t.name {
+			t.valid = true
+		}
 	case "response.output_item.done":
 		text, overflow := a.probeText, a.probeOverflow
 		a.responseOutput(gjson.Parse("[" + v.Get("item").Raw + "]"))

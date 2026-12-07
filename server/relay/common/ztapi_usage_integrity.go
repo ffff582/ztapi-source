@@ -52,9 +52,9 @@ func ztapiYunxinZeroCacheWriteDetails(info *RelayInfo, prefix string, fields map
 	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
 	yunxinVerified := snapshot.PublicName == "zt-gpt-6.1-sol" && snapshot.SourceModel == "gpt-6.1-sol" &&
 		info.ChannelId == 2 && info.UpstreamModelName == "gpt-6.1-sol-hc" && baseURL == "https://ai.yunxinapi.com/hub"
-	xcloudVerified := info.ChannelId == 7 && baseURL == "https://www.xcloudtoken.com" &&
+	xcloudVerified := (info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" &&
 		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel &&
-		(snapshot.SourceModel == "gpt-6.1-terra" || snapshot.SourceModel == "gpt-6.2-astra" || snapshot.SourceModel == "gpt-6.2-sol")
+		strings.HasPrefix(snapshot.SourceModel, "gpt-")
 	if !yunxinVerified && !xcloudVerified {
 		return false
 	}
@@ -168,7 +168,7 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 	var topInput int64
 	hasTopInput := false
 	zeroOutputAlias := false
-	verifiedZeroAlias := (channel.ChannelId == 4 || channel.ChannelId == 5 || channel.ChannelId == 6) && map[string]bool{
+	verifiedZeroAlias := (channel.ChannelId == 4 || channel.ChannelId == 5 || channel.ChannelId == 6 || channel.ChannelId == 8) && map[string]bool{
 		"claude-fable-5": true, "claude-fable-5-1": true, "claude-fable-5-2": true,
 		"claude-haiku-4-5-20251001": true, "claude-haiku-5-5": true,
 		"claude-opus-4-6": true, "claude-opus-4-7": true, "claude-opus-4-8": true, "claude-opus-5-5": true,

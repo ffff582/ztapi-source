@@ -46,4 +46,8 @@ RUN test "${#ZTAPI_RELEASE_VERSION}" -eq 40 \
     && case "$ZTAPI_RELEASE_VERSION" in *[!0-9a-f]*) exit 1 ;; esac \
     && sed -i "s|__ZTAPI_RELEASE_COMMIT__|${ZTAPI_RELEASE_VERSION}|g" /etc/nginx/conf.d/default.conf \
     && sed -i "s|__ZTAPI_SOURCE_COMMIT__|${ZTAPI_SOURCE_COMMIT}|g" /etc/nginx/conf.d/default.conf \
-    && ! grep -Eq '__ZTAPI_(RELEASE|SOURCE)_COMMIT__' /etc/nginx/conf.d/default.conf
+    && ! grep -Eq '__ZTAPI_(RELEASE|SOURCE)_COMMIT__' /etc/nginx/conf.d/default.conf \
+    && sed -i '/worker_processes  auto;/a worker_rlimit_nofile  65535;' /etc/nginx/nginx.conf \
+    && sed -i 's/worker_connections  1024;/worker_connections  8192;/' /etc/nginx/nginx.conf \
+    && grep -Fq 'worker_rlimit_nofile  65535;' /etc/nginx/nginx.conf \
+    && grep -Fq 'worker_connections  8192;' /etc/nginx/nginx.conf

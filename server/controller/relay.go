@@ -532,8 +532,9 @@ func ztapiRetryableError(err *types.NewAPIError) bool {
 	upstreamFault := false
 	switch strings.ToLower(strings.TrimSpace(fmt.Sprint(wire.Code))) {
 	case "invalid_api_key", "authentication_error", "unauthenticated", "invalid_key", "key_expired", "key_disabled",
-		"model_not_granted", "insufficient_quota", "resource_exhausted", "billing_hard_limit_reached",
-		"insufficient_balance", "credit_balance_too_low", "quota_exceeded", "rate_limit_exceeded", "rate_limit_error", "too_many_requests":
+		"model_not_granted", "insufficient_quota", "insufficient_user_quota", "pre_consume_token_quota_failed",
+		"resource_exhausted", "billing_hard_limit_reached", "insufficient_balance", "credit_balance_too_low",
+		"quota_exceeded", "rate_limit_exceeded", "rate_limit_error", "too_many_requests", "no_available_channel", "channel_error":
 		upstreamFault = true
 	}
 	for _, code := range []string{string(err.GetErrorCode()), fmt.Sprint(wire.Code), wire.Type} {
@@ -555,7 +556,7 @@ func ztapiRetryableError(err *types.NewAPIError) bool {
 		case 401, 402, 429:
 			return true
 		case 403:
-			return fmt.Sprint(wire.Code) == "model_not_granted"
+			return upstreamFault
 		default:
 			return false
 		}

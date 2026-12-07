@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 var ztapiTelegramTokenPattern = regexp.MustCompile(`^[0-9]{1,20}:[A-Za-z0-9_-]{10,128}$`)
@@ -170,10 +172,18 @@ func sendZTAPIHealthTelegram(ctx context.Context, c ZTAPIHealthWorkerConfig, ite
 }
 
 func sendZTAPITelegramText(ctx context.Context, c ZTAPIHealthWorkerConfig, text string) (bool, string, string) {
+	return sendZTAPITelegramTextWithOptions(ctx, c, text, false)
+}
+
+func sendZTAPITelegramTextWithOptions(ctx context.Context, c ZTAPIHealthWorkerConfig, text string, silent bool) (bool, string, string) {
 	if !ztapiTelegramTokenPattern.MatchString(c.TelegramBotToken) || !ztapiTelegramChatPattern.MatchString(c.TelegramChatID) {
 		return false, "alert_recipient_missing_or_invalid", ""
 	}
-	body, err := common.Marshal(map[string]any{"chat_id": c.TelegramChatID, "text": text})
+	payload := map[string]any{"chat_id": c.TelegramChatID, "text": text}
+	if silent {
+		payload["disable_notification"] = true
+	}
+	body, err := common.Marshal(payload)
 	if err != nil {
 		return false, "alert_payload_error", ""
 	}
@@ -213,4 +223,92 @@ func sendZTAPITelegramText(ctx context.Context, c ZTAPIHealthWorkerConfig, text 
 		return false, "alert_response_invalid", ""
 	}
 	return true, "telegram_accepted", string(safe)
+}
+
+func editZTAPITelegramText(ctx context.Context, c ZTAPIHealthWorkerConfig, messageID int64, text string) bool {
+	if messageID <= 0 || !ztapiTelegramTokenPattern.MatchString(c.TelegramBotToken) || !ztapiTelegramChatPattern.MatchString(c.TelegramChatID) {
+		return false
+	}
+	body, err := common.Marshal(map[string]any{
+		"chat_id":    c.TelegramChatID,
+		"message_id": messageID,
+		"text":       text,
+	})
+	if err != nil {
+		return false
+	}
+	timeout := c.AlertTimeout
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "https://api.telegram.org/bot"+c.TelegramBotToken+"/editMessageText", bytes.NewReader(body))
+	if err != nil {
+		return false
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := ztapiHealthHTTPClient(timeout, c.AlertTransport).Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 65536))
+	return resp.StatusCode >= 200 && resp.StatusCode < 300
+}
+
+// RefreshCoalescedZTAPICustomerAlertsOnce updates already-delivered customer
+// alert cards in-place via Telegram editMessageText when new occurrences arrive
+// within the coalescing window, preventing notification storms while keeping
+// live counts accurate.
+func RefreshCoalescedZTAPICustomerAlertsOnce(ctx context.Context, db *gorm.DB, c ZTAPIHealthWorkerConfig) error {
+	if ctx == nil || db == nil {
+		return nil
+	}
+	if !ztapiTelegramTokenPattern.MatchString(c.TelegramBotToken) || !ztapiTelegramChatPattern.MatchString(c.TelegramChatID) {
+		return nil
+	}
+	nowFn := c.Now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	var jobs []model.ZTAPIHealthOutbox
+	if err := db.WithContext(ctx).
+		Where("kind = ? AND status = ? AND occurrences > edited_occurrences AND delivered_at >= ? AND delivery_receipt <> ''",
+			"customer_alert", "done", now.Unix()-900).
+		Order("id ASC").Limit(10).Find(&jobs).Error; err != nil {
+		return err
+	}
+	if len(jobs) == 0 {
+		return nil
+	}
+	store := model.NewZTAPIHealthStore(db)
+	for _, job := range jobs {
+		var receipt struct {
+			OK     bool `json:"ok"`
+			Result struct {
+				MessageID int64 `json:"message_id"`
+			} `json:"result"`
+		}
+		if common.UnmarshalJsonStr(job.DeliveryReceipt, &receipt) != nil || !receipt.OK || receipt.Result.MessageID <= 0 {
+			continue
+		}
+		item := ZTAPIHealthWorkItem{
+			Kind:       job.Kind,
+			ID:         job.ID,
+			ModelID:    job.ModelID,
+			Generation: job.Generation,
+			EventID:    job.EventID,
+			DedupKey:   job.DedupKey,
+			Alert:      ztapiCustomerAlertMetadata(ctx, store, job),
+		}
+		text := ztapiCustomerAlertText(item, now)
+		if editZTAPITelegramText(ctx, c, receipt.Result.MessageID, text) {
+			_ = db.WithContext(ctx).Model(&model.ZTAPIHealthOutbox{}).
+				Where("id = ? AND edited_occurrences < ?", job.ID, job.Occurrences).
+				UpdateColumn("edited_occurrences", job.Occurrences).Error
+		}
+	}
+	return nil
 }

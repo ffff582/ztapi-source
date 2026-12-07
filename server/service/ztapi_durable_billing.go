@@ -278,8 +278,8 @@ func ObserveZTAPIBillingResponse(info *relaycommon.RelayInfo, response *http.Res
 	bodyFieldOwnsRequestID := contract != nil && contract.ImageProtocolContract != nil &&
 		contract.ImageProtocolContract.RequestIDSource == types.ZTAPIResponseIDSourceBodyField
 	if !bodyFieldOwnsRequestID {
-		for _, name := range []string{"x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid"} {
-			if v := response.Header.Get(name); v != "" {
+		for _, name := range []string{common.RequestIdKey, "x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid"} {
+			if v := strings.TrimSpace(response.Header.Get(name)); v != "" && len(v) <= 200 && !strings.ContainsAny(v, "\r\n\x00") {
 				id = v
 				break
 			}

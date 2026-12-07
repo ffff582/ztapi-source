@@ -42,6 +42,8 @@ type ZTAPIReferralCostAttestation struct {
 var ZTAPIReferralFinanceCapabilityCheck func(context.Context) bool
 var ZTAPIReferralWorkerCapabilityCheck func(time.Time) bool
 
+const ZTAPIMaxCostAttestationWindowSeconds = int64(20 * 366 * 86400)
+
 func readZTAPIReferralCostAttestation(path string, at time.Time) (ZTAPIReferralCostAttestation, error) {
 	var proof ZTAPIReferralCostAttestation
 	if path == "" || !filepath.IsAbs(path) || len(path) > 2048 {
@@ -64,7 +66,7 @@ func readZTAPIReferralCostAttestation(path string, at time.Time) (ZTAPIReferralC
 	if err != nil || len(body) > 1<<20 || common.Unmarshal(body, &proof) != nil {
 		return proof, ErrZTAPIReferralNotReady
 	}
-	if proof.Version != 1 || proof.VerifiedAt <= 0 || proof.VerifiedAt > at.Unix() || proof.ExpiresAt <= at.Unix() || proof.ExpiresAt-proof.VerifiedAt > 31*86400 || proof.CatalogSHA256 == "" {
+	if proof.Version != 1 || proof.VerifiedAt <= 0 || proof.VerifiedAt > at.Unix() || proof.ExpiresAt <= at.Unix() || proof.ExpiresAt-proof.VerifiedAt > ZTAPIMaxCostAttestationWindowSeconds || proof.CatalogSHA256 == "" {
 		return proof, ErrZTAPIReferralNotReady
 	}
 	return proof, nil

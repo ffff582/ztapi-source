@@ -97,7 +97,12 @@ func responsesViaChatCompletions(c *gin.Context, info *relaycommon.RelayInfo, ad
 	respIsEventStream := strings.HasPrefix(httpResp.Header.Get("Content-Type"), "text/event-stream")
 	if httpResp.StatusCode != http.StatusOK {
 		newAPIError := service.RelayErrorHandler(c.Request.Context(), httpResp, false)
-		if newAPIError != nil && model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) {
+		preStreamZeroCharge := httpResp.StatusCode == http.StatusUnauthorized ||
+			httpResp.StatusCode == http.StatusPaymentRequired ||
+			httpResp.StatusCode == http.StatusForbidden ||
+			httpResp.StatusCode == http.StatusTooManyRequests ||
+			httpResp.StatusCode == http.StatusServiceUnavailable
+		if newAPIError != nil && model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) && !preStreamZeroCharge {
 			types.ErrOptionWithSkipRetry()(newAPIError)
 		}
 		service.ResetStatusCode(newAPIError, statusCodeMappingStr)

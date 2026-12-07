@@ -4,7 +4,12 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"hash/crc32"
+	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -37,11 +42,26 @@ type ZTAPISettlementLogReceipt struct {
 
 func (ZTAPISettlementLogReceipt) TableName() string { return "ztapi_settlement_log_receipts" }
 
+const ztapiChannelQuotaShardCount = 64
+
+type ZTAPIChannelQuotaShard struct {
+	ChannelID  int   `gorm:"primaryKey;autoIncrement:false"`
+	ShardID    int   `gorm:"primaryKey;autoIncrement:false"`
+	DeltaQuota int64 `gorm:"type:bigint;not null;default:0"`
+}
+
+func (ZTAPIChannelQuotaShard) TableName() string { return "ztapi_channel_quota_shards" }
+
+var (
+	ztapiLastChannelShardFlushUnix atomic.Int64
+	ztapiChannelShardFlushMu       sync.Mutex
+)
+
 func MigrateZTAPISettlementLogOutbox(db *gorm.DB) error {
 	if db == nil {
 		return ErrZTAPISettlementLogInvalid
 	}
-	return db.AutoMigrate(&ZTAPISettlementLogOutbox{})
+	return db.AutoMigrate(&ZTAPISettlementLogOutbox{}, &ZTAPIChannelQuotaShard{})
 }
 
 func MigrateLogDBZTAPISettlementLogs(db *gorm.DB) error {
@@ -117,17 +137,105 @@ func EnqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log L
 		return nil
 	}
 	if row.ChargedQuota > 0 {
-		updated := tx.Model(&Channel{}).Where("id = ? AND used_quota >= 0 AND used_quota <= ?", log.ChannelId, maxBalanceLedgerQuota-row.ChargedQuota).
-			UpdateColumn("used_quota", gorm.Expr("used_quota + ?", row.ChargedQuota))
-		if updated.Error != nil {
-			return updated.Error
-		}
-		if updated.RowsAffected != 1 {
-			return ErrZTAPISettlementLogConflict
+		if os.Getenv("ZTAPI_CHANNEL_QUOTA_SHARDS") == "true" {
+			var ch Channel
+			if err := tx.Select("id", "used_quota").Where("id = ?", log.ChannelId).Take(&ch).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return ErrZTAPISettlementLogConflict
+				}
+				return err
+			}
+			if ch.UsedQuota < 0 || ch.UsedQuota > maxBalanceLedgerQuota-row.ChargedQuota {
+				return ErrZTAPISettlementLogConflict
+			}
+			shardID := int(crc32.ChecksumIEEE([]byte(row.OperationID)) % ztapiChannelQuotaShardCount)
+			shard := ZTAPIChannelQuotaShard{ChannelID: log.ChannelId, ShardID: shardID, DeltaQuota: row.ChargedQuota}
+			if err := tx.Clauses(clause.OnConflict{
+				Columns:   []clause.Column{{Name: "channel_id"}, {Name: "shard_id"}},
+				DoUpdates: clause.Assignments(map[string]any{"delta_quota": gorm.Expr("delta_quota + ?", row.ChargedQuota)}),
+			}).Create(&shard).Error; err != nil {
+				return err
+			}
+		} else {
+			updated := tx.Model(&Channel{}).Where("id = ? AND used_quota >= 0 AND used_quota <= ?", log.ChannelId, maxBalanceLedgerQuota-row.ChargedQuota).
+				UpdateColumn("used_quota", gorm.Expr("used_quota + ?", row.ChargedQuota))
+			if updated.Error != nil {
+				return updated.Error
+			}
+			if updated.RowsAffected != 1 {
+				return ErrZTAPISettlementLogConflict
+			}
 		}
 	}
 	return tx.Model(&ZTAPISettlementLogOutbox{}).Where("operation_id = ?", row.OperationID).
 		UpdateColumn("channel_stats_applied", true).Error
+}
+
+// FlushZTAPIChannelQuotaShardsNow folds accumulated sharded channel quota deltas
+// into channels.used_quota in one batched UPDATE per active channel.
+func FlushZTAPIChannelQuotaShardsNow(db *gorm.DB) error {
+	if db == nil {
+		return ErrZTAPISettlementLogInvalid
+	}
+	ztapiChannelShardFlushMu.Lock()
+	defer ztapiChannelShardFlushMu.Unlock()
+	var channelIDs []int
+	if err := db.Model(&ZTAPIChannelQuotaShard{}).
+		Where("delta_quota > 0").Distinct("channel_id").Pluck("channel_id", &channelIDs).Error; err != nil {
+		return err
+	}
+	var errs []error
+	for _, cid := range channelIDs {
+		err := db.Transaction(func(tx *gorm.DB) error {
+			var shards []ZTAPIChannelQuotaShard
+			if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+				Where("channel_id = ? AND delta_quota > 0", cid).Find(&shards).Error; err != nil {
+				return err
+			}
+			var total int64
+			for _, s := range shards {
+				if s.DeltaQuota > 0 {
+					total += s.DeltaQuota
+				}
+			}
+			if total <= 0 {
+				return nil
+			}
+			if err := tx.Model(&ZTAPIChannelQuotaShard{}).
+				Where("channel_id = ? AND delta_quota > 0", cid).
+				UpdateColumn("delta_quota", 0).Error; err != nil {
+				return err
+			}
+			res := tx.Model(&Channel{}).
+				Where("id = ? AND used_quota >= 0 AND used_quota <= ?", cid, maxBalanceLedgerQuota-total).
+				UpdateColumn("used_quota", gorm.Expr("used_quota + ?", total))
+			if res.Error != nil {
+				return res.Error
+			}
+			if res.RowsAffected != 1 {
+				return ErrZTAPISettlementLogConflict
+			}
+			return nil
+		})
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func flushZTAPIChannelQuotaShardsThrottled(db *gorm.DB) {
+	if os.Getenv("ZTAPI_CHANNEL_QUOTA_SHARDS") != "true" || db == nil {
+		return
+	}
+	now := time.Now().Unix()
+	last := ztapiLastChannelShardFlushUnix.Load()
+	if now-last < 1 {
+		return
+	}
+	if ztapiLastChannelShardFlushUnix.CompareAndSwap(last, now) {
+		_ = FlushZTAPIChannelQuotaShardsNow(db)
+	}
 }
 
 // ProcessPendingZTAPISettlementLogs returns newly acknowledged main-DB rows.
@@ -138,6 +246,7 @@ func ProcessPendingZTAPISettlementLogs(limit int) (int, error) {
 	if mainDB == nil || logDB == nil || limit <= 0 || limit > 1000 {
 		return 0, ErrZTAPISettlementLogInvalid
 	}
+	flushZTAPIChannelQuotaShardsThrottled(mainDB)
 	var jobs []ZTAPISettlementLogOutbox
 	if err := mainDB.Where("delivered_at = ? AND channel_stats_applied = ?", 0, true).
 		Order("created_at ASC, operation_id ASC").Limit(limit).Find(&jobs).Error; err != nil {
