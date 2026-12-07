@@ -33,6 +33,28 @@ func SetVideoRouter(router *gin.Engine) {
 		videoV1Router.GET("/videos/:task_id", controller.RelayTaskFetch)
 	}
 
+	videoAliasProxyRouter := router.Group("/v1/v1")
+	videoAliasProxyRouter.Use(middleware.RouteTag("relay"))
+	videoAliasProxyRouter.Use(normalizeRelayAliasPathMiddleware())
+	videoAliasProxyRouter.Use(middleware.TokenOrUserAuth())
+	{
+		videoAliasProxyRouter.GET("/videos/:task_id/content", controller.VideoProxy)
+	}
+
+	videoAliasV1Router := router.Group("/v1/v1")
+	videoAliasV1Router.Use(middleware.RouteTag("relay"))
+	videoAliasV1Router.Use(normalizeRelayAliasPathMiddleware())
+	videoAliasV1Router.Use(middleware.TokenAuth())
+	videoAliasV1Router.Use(middleware.ZTAPIHealthProbePin())
+	videoAliasV1Router.Use(middleware.Distribute())
+	{
+		videoAliasV1Router.POST("/video/generations", controller.RelayTask)
+		videoAliasV1Router.GET("/video/generations/:task_id", controller.RelayTaskFetch)
+		videoAliasV1Router.POST("/videos/:video_id/remix", controller.RelayTask)
+		videoAliasV1Router.POST("/videos", controller.RelayTask)
+		videoAliasV1Router.GET("/videos/:task_id", controller.RelayTaskFetch)
+	}
+
 	klingV1Router := router.Group("/kling/v1")
 	klingV1Router.Use(middleware.RouteTag("relay"))
 	klingV1Router.Use(middleware.KlingRequestConvert(), middleware.TokenAuth(), middleware.Distribute())

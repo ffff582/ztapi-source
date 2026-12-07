@@ -12,6 +12,7 @@ import { PriceCurrencyControl, usePriceDisplay } from './PriceCurrencyControl';
 import { OfficialPriceReference } from './OfficialPriceReference';
 import { UsageBillingNote } from '../../components/UsageBillingNote';
 import { useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { ModelConnectivityBadge } from './ModelConnectivityBadge';
 import { ImageSalePricing } from './ImageSalePricing';
 import { OrderRoundingNote } from './OrderRoundingNote';
@@ -230,10 +231,7 @@ export function SupportedModelsPage() {
     const attempt = ++copyAttempt.current;
     setCopyStatus(null);
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard unavailable');
-      }
-      await navigator.clipboard.writeText(modelName);
+      await copyTextToClipboard(modelName);
       if (attempt === copyAttempt.current) {
         setCopyStatus({ modelName, state: 'success' });
       }

@@ -13,6 +13,7 @@ import {
 import { QRCodeSVG } from 'qrcode.react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { apiClient } from '../../api/client';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { AccountBalance, formatAccountUnits } from './AccountBalance';
 import { CNYTopUp, type CNYPaymentMethod } from './CNYTopUp';
 import { PendingSettlements } from './PendingSettlements';
@@ -217,7 +218,7 @@ export function WalletPage() {
 
   async function copyValue(kind: 'amount' | 'address', value: string) {
     try {
-      await navigator.clipboard.writeText(value);
+      await copyTextToClipboard(value);
       setCopied(kind);
       window.setTimeout(() => setCopied(null), 1_500);
     } catch {

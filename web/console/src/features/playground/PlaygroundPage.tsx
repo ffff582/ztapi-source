@@ -12,6 +12,7 @@ import {
   type PlaygroundVideoTask,
 } from '../../api/playground';
 import { useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { markModelSelected } from '../onboarding/onboarding';
 import { useWorkbenchKeys } from './useWorkbenchKeys';
 import { useVideoTask } from './useVideoTask';
@@ -834,7 +835,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     if (example === '') return;
     setCopyState('idle');
     try {
-      await navigator.clipboard.writeText(example);
+      await copyTextToClipboard(example);
       setCopyState('success');
     } catch {
       setCopyState('error');

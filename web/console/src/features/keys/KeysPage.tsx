@@ -19,6 +19,7 @@ import {
 } from 'react';
 import { useBlocker } from 'react-router-dom';
 import { apiClient } from '../../api/client';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import {
   getPublicModelFamily,
   parseCreatedToken,
@@ -446,7 +447,7 @@ export function KeysPage() {
     setKeyActionError(null);
     try {
       const value = await apiClient.post<unknown>(`/token/${token.id}/key`);
-      await navigator.clipboard.writeText(parseRevealedTokenKey(value));
+      await copyTextToClipboard(parseRevealedTokenKey(value));
       setCopiedTokenID(token.id);
       window.clearTimeout(copiedTimer.current);
       copiedTimer.current = window.setTimeout(() => setCopiedTokenID(null), 2000);

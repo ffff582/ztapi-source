@@ -438,7 +438,7 @@ func extractZTAPICredential(c *gin.Context) (string, bool) {
 		}
 	}
 
-	if isAnthropicCredentialPath(c.Request) {
+	if isAnthropicCredentialPath(c.Request) || c.GetBool("ztapi_explicit_anthropic_alias") {
 		candidates = appendCredentialCandidates(
 			candidates,
 			nonEmptyHeaderValues(c.Request.Header, "x-api-key"),
@@ -522,6 +522,7 @@ func isGeminiCredentialPath(path string) bool {
 	return path == "/v1/models" ||
 		strings.HasPrefix(path, "/v1/models/") ||
 		strings.HasPrefix(path, "/v1beta/models") ||
+		strings.HasPrefix(path, "/v1beta/openai/") ||
 		strings.HasPrefix(path, "/v1beta/openai/models") ||
 		strings.HasPrefix(path, "/v1beta/models/")
 }

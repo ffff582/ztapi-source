@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { UsageBillingNote } from '../../components/UsageBillingNote';
 import { useLocale } from '../../i18n/locale';
 import { ClientSetupGuide } from './ClientSetupGuide';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 type GuideLanguage = 'curl' | 'python' | 'node';
 type GuideEndpoint = 'chat' | 'responses' | 'embeddings' | 'images' | 'video-tasks';
@@ -295,10 +296,7 @@ export function UsageGuidePage() {
     const attempt = ++copyAttempt.current;
     setCopyStatus('idle');
     try {
-      if (!navigator.clipboard?.writeText) {
-        throw new Error('Clipboard unavailable');
-      }
-      await navigator.clipboard.writeText(examples[language]);
+      await copyTextToClipboard(examples[language]);
       if (attempt === copyAttempt.current) {
         setCopyStatus('success');
       }

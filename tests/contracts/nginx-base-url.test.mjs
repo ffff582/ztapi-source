@@ -12,7 +12,7 @@ test('public site serves API calls made without the /v1 prefix', () => {
   const location = publicServer.match(/location ~ \^\/\(([^)]*)\)\$ \{([\s\S]*?)\n    \}/);
   assert.ok(location, 'prefix-less API location');
   const paths = location[1].split('|');
-  for (const path of ['chat/completions', 'responses', 'messages', 'messages/count_tokens', 'embeddings', 'dashboard/billing/subscription', 'anthropic/v1/messages', 'openai/v1/chat/completions']) {
+  for (const path of ['chat/completions', 'responses', 'messages', 'messages/count_tokens', 'embeddings', 'rerank', 'moderations', 'videos', 'video/generations', 'dashboard/billing/subscription', 'anthropic/v1/messages', 'openai/v1/chat/completions']) {
     assert.ok(paths.includes(path), `${path} must be served without /v1`);
   }
   assert.match(location[2], /rewrite \^\/\(\.\*\)\$ \/v1\/\$1 break;/);
@@ -20,8 +20,8 @@ test('public site serves API calls made without the /v1 prefix', () => {
   assert.match(location[2], /proxy_set_header X-ZTAPI-Internal-Acceptance "";/);
 });
 
-test('/models stays the catalog page unless an API key is sent', () => {
-  assert.match(nginx, /map "\$http_authorization\$http_x_api_key\$http_x_goog_api_key" \$ztapi_api_client \{\s*"" 0;\s*default 1;\s*\}/);
+test('/models stays the catalog page unless an API key or CORS preflight is sent', () => {
+  assert.match(nginx, /map "\$http_authorization\$http_x_api_key\$http_x_goog_api_key\$arg_key\$http_access_control_request_method" \$ztapi_api_client \{\s*"" 0;\s*default 1;\s*\}/);
   assert.match(publicServer, /location = \/models \{\s*if \(\$ztapi_api_client\) \{\s*rewrite \^ \/v1\/models last;\s*\}\s*try_files \/index\.html =404;\s*\}/);
 });
 

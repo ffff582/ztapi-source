@@ -47,6 +47,7 @@ func SetRelayRouter(router *gin.Engine) {
 	for _, modelsPrefix := range []string{"/v1/models", "/v1/v1/models", "/v1/anthropic/models", "/v1/anthropic/v1/models", "/v1/openai/models", "/v1/openai/v1/models"} {
 		modelsRouter := router.Group(modelsPrefix)
 		modelsRouter.Use(middleware.RouteTag("relay"))
+		modelsRouter.Use(normalizeRelayAliasPathMiddleware())
 		modelsRouter.Use(middleware.TokenAuth())
 		{
 			modelsRouter.GET("", listModelsHandler)
@@ -54,21 +55,27 @@ func SetRelayRouter(router *gin.Engine) {
 		}
 	}
 
-	geminiRouter := router.Group("/v1beta/models")
-	geminiRouter.Use(middleware.RouteTag("relay"))
-	geminiRouter.Use(middleware.TokenAuth())
-	{
-		geminiRouter.GET("", func(c *gin.Context) {
-			controller.ListModels(c, constant.ChannelTypeGemini)
-		})
+	for _, geminiModelsPrefix := range []string{"/v1beta/models", "/v1beta/v1beta/models", "/v1/v1beta/models"} {
+		geminiRouter := router.Group(geminiModelsPrefix)
+		geminiRouter.Use(middleware.RouteTag("relay"))
+		geminiRouter.Use(normalizeRelayAliasPathMiddleware())
+		geminiRouter.Use(middleware.TokenAuth())
+		{
+			geminiRouter.GET("", func(c *gin.Context) {
+				controller.ListModels(c, constant.ChannelTypeGemini)
+			})
+		}
 	}
 
-	geminiCompatibleRouter := router.Group("/v1beta/openai/models")
-	geminiCompatibleRouter.Use(middleware.RouteTag("relay"))
-	geminiCompatibleRouter.Use(middleware.TokenAuth())
+	geminiCompatibleModelsRouter := router.Group("/v1beta/openai/models")
+	geminiCompatibleModelsRouter.Use(middleware.RouteTag("relay"))
+	geminiCompatibleModelsRouter.Use(middleware.TokenAuth())
 	{
-		geminiCompatibleRouter.GET("", func(c *gin.Context) {
+		geminiCompatibleModelsRouter.GET("", func(c *gin.Context) {
 			controller.ListModels(c, constant.ChannelTypeOpenAI)
+		})
+		geminiCompatibleModelsRouter.GET("/:model", func(c *gin.Context) {
+			controller.RetrieveModel(c, constant.ChannelTypeOpenAI)
 		})
 	}
 
@@ -161,6 +168,12 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter.POST("/audio/speech", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatOpenAIAudio)
 		})
+		httpRouter.POST("/rerank", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatRerank)
+		})
+		httpRouter.POST("/moderations", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatOpenAI)
+		})
 	}
 	registerStandardRelayRoutes(relayV1Router)
 	for _, aliasPrefix := range []string{"/v1", "/anthropic", "/anthropic/v1", "/openai", "/openai/v1"} {
@@ -170,22 +183,12 @@ func SetRelayRouter(router *gin.Engine) {
 		httpRouter := relayV1Router.Group("")
 		httpRouter.Use(middleware.Distribute())
 
-		// rerank related routes
-		httpRouter.POST("/rerank", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatRerank)
-		})
-
 		// gemini relay routes
 		httpRouter.POST("/engines/:model/embeddings", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatGemini)
 		})
 		httpRouter.POST("/models/*path", func(c *gin.Context) {
 			controller.Relay(c, types.RelayFormatGemini)
-		})
-
-		// other relay routes
-		httpRouter.POST("/moderations", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatOpenAI)
 		})
 
 		// not implemented
@@ -224,16 +227,44 @@ func SetRelayRouter(router *gin.Engine) {
 		relaySunoRouter.GET("/fetch/:id", controller.RelayTaskFetch)
 	}
 
-	relayGeminiRouter := router.Group("/v1beta")
-	relayGeminiRouter.Use(middleware.RouteTag("relay"))
-	relayGeminiRouter.Use(middleware.SystemPerformanceCheck())
-	relayGeminiRouter.Use(middleware.TokenAuth())
-	relayGeminiRouter.Use(middleware.ModelRequestRateLimit())
-	relayGeminiRouter.Use(middleware.Distribute())
+	for _, geminiRelayPrefix := range []string{"/v1beta", "/v1beta/v1beta", "/v1/v1beta"} {
+		relayGeminiRouter := router.Group(geminiRelayPrefix)
+		relayGeminiRouter.Use(middleware.RouteTag("relay"))
+		relayGeminiRouter.Use(normalizeRelayAliasPathMiddleware())
+		relayGeminiRouter.Use(middleware.SystemPerformanceCheck())
+		relayGeminiRouter.Use(middleware.TokenAuth())
+		relayGeminiRouter.Use(middleware.ModelRequestRateLimit())
+		relayGeminiRouter.Use(middleware.Distribute())
+		{
+			// Gemini API 路径格式: /v1beta/models/{model_name}:{action}
+			relayGeminiRouter.POST("/models/*path", func(c *gin.Context) {
+				controller.Relay(c, types.RelayFormatGemini)
+			})
+		}
+	}
+
+	geminiOpenAIRelayRouter := router.Group("/v1beta/openai")
+	geminiOpenAIRelayRouter.Use(middleware.RouteTag("relay"))
+	geminiOpenAIRelayRouter.Use(middleware.SystemPerformanceCheck())
+	geminiOpenAIRelayRouter.Use(middleware.TokenAuth())
+	geminiOpenAIRelayRouter.Use(func(c *gin.Context) {
+		if strings.HasPrefix(c.Request.URL.Path, "/v1beta/openai/") {
+			c.Request.URL.Path = "/v1/" + strings.TrimPrefix(c.Request.URL.Path, "/v1beta/openai/")
+		}
+		c.Next()
+	})
+	geminiOpenAIRelayRouter.Use(middleware.ZTAPIHealthProbePin())
+	geminiOpenAIRelayRouter.Use(modelRequestLimit)
+	geminiOpenAIRelayRouter.Use(middleware.Distribute())
 	{
-		// Gemini API 路径格式: /v1beta/models/{model_name}:{action}
-		relayGeminiRouter.POST("/models/*path", func(c *gin.Context) {
-			controller.Relay(c, types.RelayFormatGemini)
+		geminiOpenAIRelayRouter.POST("/chat/completions", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatOpenAI)
+		})
+		geminiOpenAIRelayRouter.POST("/completions", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatOpenAI)
+		})
+		geminiOpenAIRelayRouter.POST("/embeddings", func(c *gin.Context) {
+			controller.Relay(c, types.RelayFormatEmbedding)
 		})
 	}
 }
@@ -262,19 +293,36 @@ func registerMjRouterGroup(relayMjRouter *gin.RouterGroup) {
 }
 
 func normalizeRelayAliasPathMiddleware() gin.HandlerFunc {
-	aliasPrefixes := []string{
+	v1AliasPrefixes := []string{
 		"/v1/anthropic/v1/",
 		"/v1/anthropic/",
 		"/v1/openai/v1/",
 		"/v1/openai/",
 		"/v1/v1/",
 	}
+	v1BetaAliasPrefixes := []string{
+		"/v1beta/v1beta/",
+		"/v1/v1beta/",
+	}
 	return func(c *gin.Context) {
 		p := c.Request.URL.Path
-		for _, prefix := range aliasPrefixes {
+		if strings.HasPrefix(p, "/v1/anthropic/") {
+			c.Set("ztapi_explicit_anthropic_alias", true)
+		}
+		replaced := false
+		for _, prefix := range v1BetaAliasPrefixes {
 			if strings.HasPrefix(p, prefix) {
-				c.Request.URL.Path = "/v1/" + strings.TrimPrefix(p, prefix)
+				c.Request.URL.Path = "/v1beta/" + strings.TrimPrefix(p, prefix)
+				replaced = true
 				break
+			}
+		}
+		if !replaced {
+			for _, prefix := range v1AliasPrefixes {
+				if strings.HasPrefix(p, prefix) {
+					c.Request.URL.Path = "/v1/" + strings.TrimPrefix(p, prefix)
+					break
+				}
 			}
 		}
 		c.Next()

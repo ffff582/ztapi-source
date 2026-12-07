@@ -5,6 +5,7 @@ import { apiClient, getAuthSession, subscribeAuthSession } from '../../api/clien
 import { parseUserModelCatalog, type UserModelCatalogItem } from '../../api/contracts';
 import { useLocale } from '../../i18n/locale';
 import { getClientSetup, guideClients, type GuideClient } from './client-setup';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 export function ClientSetupGuide() {
   const { t } = useLocale();
@@ -53,8 +54,7 @@ export function ClientSetupGuide() {
     const attempt = ++copyAttempt.current;
     setCopyStatus('idle');
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(setup.snippet);
+      await copyTextToClipboard(setup.snippet);
       if (attempt === copyAttempt.current) setCopyStatus('success');
     } catch {
       if (attempt === copyAttempt.current) setCopyStatus('error');

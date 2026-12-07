@@ -2,6 +2,7 @@ import { Check, Copy, ShieldAlert } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 interface KeyCreatedDialogProps {
   plaintextKey: string;
@@ -84,7 +85,7 @@ export function KeyCreatedDialog({
 
   async function copyKey() {
     try {
-      await navigator.clipboard.writeText(plaintextKey);
+      await copyTextToClipboard(plaintextKey);
       setCopied(true);
     } catch {
       setCopied(false);

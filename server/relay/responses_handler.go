@@ -155,6 +155,16 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 
 		if httpResp.StatusCode != http.StatusOK {
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+			if shouldFallbackResponsesToChat(c, info, request, httpResp.StatusCode, newAPIError) {
+				usage, apiErr := responsesViaChatCompletions(c, info, adaptor, request)
+				if usage != nil {
+					service.PostTextConsumeQuota(c, info, usage, nil)
+				}
+				if apiErr != nil {
+					return apiErr
+				}
+				return nil
+			}
 			// reset status code 重置状态码
 			service.ResetStatusCode(newAPIError, statusCodeMappingStr)
 			return newAPIError
@@ -195,4 +205,46 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		service.PostTextConsumeQuota(c, info, usageDto, nil)
 	}
 	return nil
+}
+
+func shouldFallbackResponsesToChat(
+	c *gin.Context,
+	info *relaycommon.RelayInfo,
+	request *dto.OpenAIResponsesRequest,
+	statusCode int,
+	apiErr *types.NewAPIError,
+) bool {
+	if c == nil || c.Writer.Written() || info == nil || info.ZTAPIPublicationSnapshot == nil || request == nil {
+		return false
+	}
+	if info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
+		return false
+	}
+	if strings.TrimSpace(request.PreviousResponseID) != "" {
+		return false
+	}
+	upstream := strings.ToLower(strings.TrimSpace(info.UpstreamModelName))
+	nonNativeCandidate := strings.HasPrefix(upstream, "glm-") ||
+		strings.HasPrefix(upstream, "deepseek-") ||
+		strings.HasPrefix(upstream, "qwen") ||
+		strings.HasPrefix(upstream, "minimax")
+	if !nonNativeCandidate {
+		return false
+	}
+	switch statusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	case http.StatusBadRequest, http.StatusServiceUnavailable:
+		if apiErr == nil {
+			return false
+		}
+		msg := strings.ToLower(apiErr.Error())
+		return strings.Contains(msg, "model_route_unavailable") ||
+			strings.Contains(msg, "no available channel") ||
+			strings.Contains(msg, "unsupported endpoint") ||
+			strings.Contains(msg, "not support responses") ||
+			strings.Contains(msg, "invalid url")
+	default:
+		return false
+	}
 }

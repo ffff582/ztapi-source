@@ -21,6 +21,7 @@ import { PublicHeader } from '../../components/layout/PublicHeader';
 import { useLocale } from '../../i18n/locale';
 import manifest from './docs-manifest.json';
 import { SourceOffer } from './SourceOffer';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { codexConfig, codexWindowsKey, codexPosixKey, codexWindowsDesktopKey, codexMacDesktopKey, codexPosixLauncher, codexWindowsLauncher } from '../guide/codex-setup';
 import './docs.css';
 
@@ -358,8 +359,7 @@ function CodeSample({ label, code }: { label: string; code: string }) {
     const attempt = ++copyAttempt.current;
     setCopyState('idle');
     try {
-      if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
-      await navigator.clipboard.writeText(localizedCode);
+      await copyTextToClipboard(localizedCode);
       if (attempt === copyAttempt.current) setCopyState('copied');
     } catch {
       if (attempt === copyAttempt.current) setCopyState('failed');

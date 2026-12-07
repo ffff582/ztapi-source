@@ -184,6 +184,7 @@ func TestUnsupportedRoutesMethodsVersionsQueriesAndBodiesNeverReachUpstream(t *t
 		{"GET", "/codex/models?client_version=v0.165.0", "", 400},
 		{"GET", "/codex/models?client_version=01.165.0", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0-", "", 400},
+		{"GET", "/codex/models?client_version=0.165.0%2B", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0..1", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0&client_version=0.165.0", "", 400},
 		{"GET", "/codex/models?client_version=0.165.0&url=http://attacker.invalid/v1/responses", "", 400},
@@ -221,7 +222,7 @@ func TestSupportedSemverClientVersionsReturnCatalog(t *testing.T) {
 	h := testCatalog(t, "", func(*http.Request) (*http.Response, error) {
 		return upstreamResponse(200, `{"data":[{"id":"zt-claude-opus-5"}]}`), nil
 	})
-	for _, ver := range []string{"0.116.0", "0.150.0", "0.165.0", "0.165.1", "0.165.0-alpha.1.2", "0.200.0", "1.0.0", "1.2.3-rc.1"} {
+	for _, ver := range []string{"0.116.0", "0.150.0", "0.165.0", "0.165.1", "0.165.0-alpha.1.2", "0.165.0%2Bbuild.20261208", "0.180.0-rc.1%2Bgit.9a8b7c", "0.200.0", "1.0.0", "1.2.3-rc.1"} {
 		r := httptest.NewRequest(http.MethodGet, "/codex/models?client_version="+ver, nil)
 		r.RemoteAddr = "198.51.100.8:40000"
 		r.Header.Set("Authorization", "Bearer sk-TEST-ONLY")

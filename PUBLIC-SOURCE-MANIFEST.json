@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "d2a4ea4ccf24817b94b077986f50ed46e9c1b2a3",
+  "release_commit": "ec6ac516dc5053c330bc0f5dc8bc81c4d26a4d52",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-d2a4ea4ccf24817b94b077986f50ed46e9c1b2a3",
+  "source_tag": "production-ec6ac516dc5053c330bc0f5dc8bc81c4d26a4d52",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "2d4fdc11d0f56360834fca866b07c24287a7107599c2016ac5576aec99257c05",
+      "sha256": "1ba43b34fe7e471de4d774e487bdc4bb48fe620bcf088c1ecc7a8c1755037d3b",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "e11c5f73577361a12b9058a39b274fe299bfc3a881a432dd6abeee1db8b0bdf3",
+      "sha256": "3647ba51170be4c8f3a51a126536f24d1f950f5ff3b2c7d2f10ff58c937dba0b",
       "size": 942
     },
     {
@@ -166,8 +166,8 @@
     },
     {
       "path": "deploy/nginx/ztapi.conf",
-      "sha256": "b05a9c13805c67ffa90becc27adf7ee62818a86a91a784824508f17b84c58d50",
-      "size": 19374
+      "sha256": "3e535a97576b6d9bafdbe24e060e440b49e784d5991ce2a164ff72c9f2a90388",
+      "size": 19673
     },
     {
       "path": "deploy/scripts/ztapi-database-backup.sh",
@@ -2386,13 +2386,13 @@
     },
     {
       "path": "server/dto/openai_request.go",
-      "sha256": "82e3df169977551fc7d4ef63eb2ff146ac696456b91d2ee2abcc4c96e4dc44b8",
-      "size": 33028
+      "sha256": "7fd1d34e63765651f5f8881fcb4c842863a38e88bbf406797dd195606a39bf3a",
+      "size": 33134
     },
     {
       "path": "server/dto/openai_request_zero_value_test.go",
-      "sha256": "b2e8e29f0285fb6657d077f400d8740ca244daa97e492d9725580d4730bcba90",
-      "size": 3067
+      "sha256": "b8352faa5a997f73c06cade32155eae0f35b374a75ed1e3bd87563fc1c0a10cf",
+      "size": 3149
     },
     {
       "path": "server/dto/openai_response.go",
@@ -2931,8 +2931,8 @@
     },
     {
       "path": "server/middleware/auth.go",
-      "sha256": "72ea766867c8c6727ae637ed0ea1b164275332d953b773c5d93bbb406d9dd075",
-      "size": 20934
+      "sha256": "338ff5d323845cdc09e32aac8f583e0b7c70ae85526437e52509e25129cc863d",
+      "size": 21029
     },
     {
       "path": "server/middleware/auth_contract_test.go",
@@ -4900,6 +4900,11 @@
       "size": 1176
     },
     {
+      "path": "server/relay/channel/claude/developer_role_test.go",
+      "sha256": "c810ffba42b31882b3eca4e89935342e70efb9c9d87d28bd55f8c0d7db16ee9c",
+      "size": 902
+    },
+    {
       "path": "server/relay/channel/claude/dto.go",
       "sha256": "471573b07860fe85381ccb8d6ff77cf62beff779c8561aeffa966307261d2a72",
       "size": 3592
@@ -4911,8 +4916,8 @@
     },
     {
       "path": "server/relay/channel/claude/relay-claude.go",
-      "sha256": "8b1324fea8b4457d628f2cc0b57e7817a78daf729e415f92ac6f031798003e35",
-      "size": 41801
+      "sha256": "72644b311e069de5a4eeb18f12c41be56b97af983c53b9d547f12be297231197",
+      "size": 41902
     },
     {
       "path": "server/relay/channel/claude/relay_claude_test.go",
@@ -5211,8 +5216,8 @@
     },
     {
       "path": "server/relay/channel/openai/adaptor.go",
-      "sha256": "f464eff03581fff187e8c7a2b0521142ebba07f88384bc317570d512366785f8",
-      "size": 24956
+      "sha256": "c060bb6265ce47cf81b2e54c7cc0b46d8636cd4c1a3eb459b70427d697be434b",
+      "size": 25099
     },
     {
       "path": "server/relay/channel/openai/audio.go",
@@ -6281,8 +6286,8 @@
     },
     {
       "path": "server/relay/responses_handler.go",
-      "sha256": "651fbb652aec759c796c243b0f1f4157cd5321f83a458677802108f055c9cf29",
-      "size": 7518
+      "sha256": "a8c159168f45f8dbe247cbc0749a4e2d527fdaeb9ca6af2bcd4f2d3ff9d2bb3d",
+      "size": 9189
     },
     {
       "path": "server/relay/responses_via_chat_completions.go",
@@ -6400,6 +6405,11 @@
       "size": 1559
     },
     {
+      "path": "server/router/compat_round5_test.go",
+      "sha256": "cd252935d98669fc37f222126d01a14a8249f69ef7a7f879c2bc6e66211b423c",
+      "size": 3441
+    },
+    {
       "path": "server/router/console_routes_test.go",
       "sha256": "d52cc33323177ad100aaae7e1906edee43bc3df7d1141d3559e9a532a7b8a0e1",
       "size": 1157
@@ -6426,8 +6436,8 @@
     },
     {
       "path": "server/router/relay-router.go",
-      "sha256": "292611167e72cea0d862a750f1e9ef0da8accebda8d4331bb0c0e75922abe7b9",
-      "size": 11085
+      "sha256": "d6d87b7ec3695b3babcc99e54dd8581f37f77c803d7c9245ec9922a71bb0f70a",
+      "size": 13025
     },
     {
       "path": "server/router/task10_routes_test.go",
@@ -6451,8 +6461,8 @@
     },
     {
       "path": "server/router/video-router.go",
-      "sha256": "f6a60a11062d5f6d6f8c0148769e96b41da8c0553dc98cbea7e6716b044d5dac",
-      "size": 2137
+      "sha256": "307c5b97eb07528a98b037700d1d8612779f8631b970c9f6f614c446b315bd6a",
+      "size": 3132
     },
     {
       "path": "server/router/video_router_health_probe_pin_test.go",
@@ -12956,8 +12966,8 @@
     },
     {
       "path": "tests/contracts/nginx-base-url.test.mjs",
-      "sha256": "d526e58ab595d81a8bfda7d0a29575cd535b1eed8c953be9232e6ad2e68333da",
-      "size": 1843
+      "sha256": "98d82b7552321b599a3467ff94bce8c0dc9d87b04e9eb5c3e4fb8652c6831249",
+      "size": 1962
     },
     {
       "path": "tests/contracts/production-alert-workflow.test.mjs",
@@ -13091,18 +13101,18 @@
     },
     {
       "path": "tools/codex-catalog/SHA256SUMS",
-      "sha256": "3ce3f8a351f6dd37f787a8eb0e5ced348dec434d6c20b5cfc4c30445b53815af",
+      "sha256": "85b3519975739e78b648f803f89e45548ec9ae0ccef289333ff72bcf48d0b66d",
       "size": 1098
     },
     {
       "path": "tools/codex-catalog/catalog.go",
-      "sha256": "9248717c9c9febeb61388e975c9f94a6d09dfe5cd043ff5e6a050337e6d6573d",
-      "size": 7221
+      "sha256": "16167143cb78a54a669314febbfc6696ec6e84d082a39a1c5cf9f555b54acda3",
+      "size": 7429
     },
     {
       "path": "tools/codex-catalog/catalog_test.go",
-      "sha256": "540ff6235cdff35c138d226980d1d2fbee6ab8557fb6778658525215243faf8b",
-      "size": 18595
+      "sha256": "10bbd78d60971bc232c9ea8218901226082156120398b19b16306d23e149e0b0",
+      "size": 18715
     },
     {
       "path": "tools/codex-catalog/client_ip.go",
@@ -13631,8 +13641,8 @@
     },
     {
       "path": "web/console/src/features/docs/PublicDocsPage.tsx",
-      "sha256": "fa2b6e21841952d38d0d486192ac42ad020994ba53aea9b6ea85abd4649b1f28",
-      "size": 25958
+      "sha256": "bc815c35fc2d3c9b1cd98a69df159c3d982a531e7c229afc3110739a9f14a199",
+      "size": 25924
     },
     {
       "path": "web/console/src/features/docs/SourceOffer.test.tsx",
@@ -13656,8 +13666,8 @@
     },
     {
       "path": "web/console/src/features/guide/ClientSetupGuide.tsx",
-      "sha256": "f806db0ad3093e99370ec9e6d666e856adff55a9be8906b9b0c34f35a3d976ac",
-      "size": 8183
+      "sha256": "c466c96faaf02e08f5d4ca746fe2959bac490f9dc2d54800e64fbc6f7e13185d",
+      "size": 8149
     },
     {
       "path": "web/console/src/features/guide/UsageGuidePage.test.tsx",
@@ -13666,8 +13676,8 @@
     },
     {
       "path": "web/console/src/features/guide/UsageGuidePage.tsx",
-      "sha256": "d8eb48e711a403d67959462572186a83c4cea98bb994be0cff54e441de7d8281",
-      "size": 16696
+      "sha256": "f86cb317499cd94a9552fe475f14f18d9b88d2544faf22259cb09570091697b7",
+      "size": 16644
     },
     {
       "path": "web/console/src/features/guide/client-setup.test.tsx",
@@ -13716,8 +13726,8 @@
     },
     {
       "path": "web/console/src/features/home/IntegrationWorkbench.tsx",
-      "sha256": "17a4056a33e7f5b8acdb9ff67af58e377e63b3db34f6d1b9bfae435cf73b1feb",
-      "size": 4891
+      "sha256": "e2bd4245fb9378f970ec1f9557244738aacc19ff83bdd80a49b13b10ec94e99d",
+      "size": 4824
     },
     {
       "path": "web/console/src/features/home/PublicModelProof.browser.mjs",
@@ -13751,13 +13761,13 @@
     },
     {
       "path": "web/console/src/features/keys/KeyCreatedDialog.tsx",
-      "sha256": "0d730ba47b8de40b51e82ff587fe5e9df310cc6a6b673927403864581e8330d3",
-      "size": 4290
+      "sha256": "dec86648e631f2c11ebb70f517aa399a6cff9a0499331b507a6234bbfb3b49e0",
+      "size": 4341
     },
     {
       "path": "web/console/src/features/keys/KeysPage.tsx",
-      "sha256": "2f1cd4b638fbcf6e0fdfffa46f03374c15c65e1e87c72c17ab23e76f6370d234",
-      "size": 32433
+      "sha256": "7941c74f844447f0a54dbfd388d3f49c455abeccc3f11a78e4312e9afb9acae2",
+      "size": 32484
     },
     {
       "path": "web/console/src/features/keys/OneTimeSecretProvider.tsx",
@@ -13856,8 +13866,8 @@
     },
     {
       "path": "web/console/src/features/models/SupportedModelsPage.tsx",
-      "sha256": "6b14cf7563ca157918b3399ee955ebf221d2a5d616285a4cba8afb0969d83d29",
-      "size": 20397
+      "sha256": "add1d40aa8deb7a49a91492b1137aa11c8c72fe3e448816304bf06a271cb5109",
+      "size": 20345
     },
     {
       "path": "web/console/src/features/models/catalog-order.test.ts",
@@ -13981,8 +13991,8 @@
     },
     {
       "path": "web/console/src/features/playground/PlaygroundPage.tsx",
-      "sha256": "791717c7b72e4a924f6524c30976bd5f6e9e6fe587fddf2266816b25e7a37099",
-      "size": 74428
+      "sha256": "ccf0770c0913b5287ac0705b13b614eeaf4961cd24891a8ba50a33f70f66e840",
+      "size": 74479
     },
     {
       "path": "web/console/src/features/playground/image-sale-policy.test.ts",
@@ -14031,8 +14041,8 @@
     },
     {
       "path": "web/console/src/features/referrals/ReferralPage.tsx",
-      "sha256": "20228268e1c444414fed787031690eac37f47c36db7391b9966a8806235a19b3",
-      "size": 15173
+      "sha256": "598b2d1a59e75cf179dcbea26750635de4c30835d129651f711640b9ea27ceeb",
+      "size": 15224
     },
     {
       "path": "web/console/src/features/referrals/ReferralRouting.test.tsx",
@@ -14231,8 +14241,8 @@
     },
     {
       "path": "web/console/src/features/wallet/WalletPage.tsx",
-      "sha256": "23a6ef1f33b82889de0c463ed952e9d2a63a9c4e18d31cd71026c9ce5517d024",
-      "size": 18227
+      "sha256": "16efba3d633ad5a0b46940909eee695de7a1efb135e02983d3b6db3295342011",
+      "size": 18278
     },
     {
       "path": "web/console/src/features/wallet/cny-topup.css",
@@ -14283,6 +14293,16 @@
       "path": "web/console/src/theme/theme.tsx",
       "sha256": "d1c119ed4ba460b848d09ad3d07a8ebe37209b0fb1d52bb85db6403a068c6308",
       "size": 1625
+    },
+    {
+      "path": "web/console/src/utils/clipboard.test.ts",
+      "sha256": "846c8a406c434a10249febb512edc81829248045dd1335f0e55faee050f967dc",
+      "size": 1496
+    },
+    {
+      "path": "web/console/src/utils/clipboard.ts",
+      "sha256": "3c30cf99795c017f541615885501627d4795addfcfd4768c6f63b683e8c96f2f",
+      "size": 1544
     },
     {
       "path": "web/console/tests/brand-contrast.test.mjs",

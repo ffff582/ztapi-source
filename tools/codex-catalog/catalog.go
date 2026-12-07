@@ -196,11 +196,33 @@ func bearerAuthorization(values []string) (string, bool) {
 	return "Bearer " + token, true
 }
 
+func validDotIdentifiers(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for _, seg := range strings.Split(s, ".") {
+		if len(seg) == 0 {
+			return false
+		}
+		for i := 0; i < len(seg); i++ {
+			ch := seg[i]
+			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validClientVersion(v string) bool {
 	if len(v) == 0 || len(v) > 64 {
 		return false
 	}
-	base, pre, hasPre := strings.Cut(v, "-")
+	coreAndPre, build, hasBuild := strings.Cut(v, "+")
+	if hasBuild && !validDotIdentifiers(build) {
+		return false
+	}
+	base, pre, hasPre := strings.Cut(coreAndPre, "-")
 	parts := strings.Split(base, ".")
 	if len(parts) != 3 {
 		return false
@@ -215,22 +237,8 @@ func validClientVersion(v string) bool {
 			}
 		}
 	}
-	if !hasPre {
-		return true
-	}
-	if len(pre) == 0 {
+	if hasPre && !validDotIdentifiers(pre) {
 		return false
-	}
-	for _, seg := range strings.Split(pre, ".") {
-		if len(seg) == 0 {
-			return false
-		}
-		for i := 0; i < len(seg); i++ {
-			ch := seg[i]
-			if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '-') {
-				return false
-			}
-		}
 	}
 	return true
 }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { getCodeExample, MODEL_FAMILIES, type ModelFamily } from './homeContent';
 import { useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
 
 type IntegrationWorkbenchProps = {
   selectedFamily: ModelFamily;
@@ -57,15 +58,8 @@ export function IntegrationWorkbench({
 
   const handleCopy = async () => {
     setCopyStatus('idle');
-    const clipboard = navigator.clipboard;
-
-    if (!clipboard?.writeText) {
-      setCopyStatus('error');
-      return;
-    }
-
     try {
-      await clipboard.writeText(example);
+      await copyTextToClipboard(example);
       setCopyStatus('success');
     } catch {
       setCopyStatus('error');

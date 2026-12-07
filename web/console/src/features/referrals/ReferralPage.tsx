@@ -4,6 +4,7 @@ import { getAuthSessionLifecycle, subscribeAuthSession } from '../../api/client'
 import type { ReferralCommission, ReferralOverview, ReferralPageData, ReferralWithdrawalInput } from '../../api/contracts';
 import { ReferralError, referralsApi } from '../../api/referrals';
 import { localeTag, useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
 import { WithdrawalForm } from './WithdrawalForm';
 import { WithdrawalRecords } from './WithdrawalRecords';
 import './referrals.css';
@@ -159,7 +160,7 @@ function Invitation({ data, enabled }: { data: ReferralOverview; enabled: boolea
     if ([window.location.origin, 'https://ztapi.vip'].includes(candidate.origin) && !candidate.username && !candidate.password && candidate.pathname === '/register' && candidate.searchParams.getAll('invite').length === 1 && candidate.searchParams.get('invite') === data.invite_code && data.invite_code !== '') url = candidate.href;
   } catch { /* Invalid server links cannot be shared. */ }
   async function copy() {
-    try { await navigator.clipboard.writeText(url); setResult('copied'); }
+    try { await copyTextToClipboard(url); setResult('copied'); }
     catch { setResult('error'); }
   }
   return <div className="referral-invitation">

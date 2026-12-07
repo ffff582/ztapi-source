@@ -293,9 +293,11 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 	for i, message := range textRequest.Messages {
 		if message.Role == "" {
 			textRequest.Messages[i].Role = "user"
+		} else if message.Role == "developer" {
+			textRequest.Messages[i].Role = "system"
 		}
 		fmtMessage := dto.Message{
-			Role:    message.Role,
+			Role:    textRequest.Messages[i].Role,
 			Content: message.Content,
 		}
 		if message.Role == "tool" {
