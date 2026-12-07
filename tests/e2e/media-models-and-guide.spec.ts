@@ -306,6 +306,25 @@ async function installConsoleAPI(
       await fulfill(route, { rpm: 2, tpm: 168, quota: 0 });
       return;
     }
+    if (url.pathname === '/api/log/self/overview') {
+      await fulfill(route, {
+        request_count: 1,
+        settled_tokens: 168,
+        settled_charge: 0.004321,
+        recent: [{
+          timestamp: usageTimestamp,
+          request_id: 'req-browser-usage-001',
+          model: 'zt-claude-sonnet-5',
+          status: 'success',
+          latency: 2,
+          prompt_tokens: 120,
+          completion_tokens: 48,
+          total_tokens: 168,
+          billed_amount: 0.004321,
+        }],
+      });
+      return;
+    }
     if (url.pathname === '/api/log/self') {
       await fulfill(route, {
         page: 1,

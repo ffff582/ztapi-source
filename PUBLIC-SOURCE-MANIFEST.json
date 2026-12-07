@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "09333511482c9b60c0fe61da427fd5bfc4d603d9",
+  "release_commit": "c44ff29e3e3403093bc72eeb88b4e2ee624c0ff8",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-09333511482c9b60c0fe61da427fd5bfc4d603d9",
+  "source_tag": "production-c44ff29e3e3403093bc72eeb88b4e2ee624c0ff8",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "8e14f1c24bb6d24994d1b5f05729872d994ccd9885ba344b382476a460c945ee",
+      "sha256": "2f84a4823336fccd52075ade4e36c829f5463f8c978547c6f7fdd9375a86e9d6",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "0a019efbaab617b4049dd2cf1768071d36c45ce7560d716ba09d752e0610efd5",
+      "sha256": "7051cebd9851a524fad82ffd4105f932b7f75776ff964ffa1f490160ec82348f",
       "size": 942
     },
     {
@@ -13006,8 +13006,8 @@
     },
     {
       "path": "tests/e2e/media-models-and-guide.spec.ts",
-      "sha256": "49d3779438ed26186a919a60a71420f0e2698acbfc8256011c4d5cdbd4a95eb5",
-      "size": 27725
+      "sha256": "55bb3790e4ae94dd5d3d6b82beddf22a5bb641774258e4140d3ce39efd100b5c",
+      "size": 28258
     },
     {
       "path": "tests/e2e/public-pages.spec.ts",
