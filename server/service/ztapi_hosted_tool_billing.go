@@ -94,7 +94,8 @@ func ReserveZTAPIHostedToolBilling(input ZTAPIHostedToolBillingInput) (*model.ZT
 		!hostedToolHash.MatchString(input.CredentialVersion) {
 		return nil, model.ErrZTAPISettlementInvalid
 	}
-	if err := validateHostedToolChannel(input.OfficialChannelID); err != nil {
+	providerName, quotedCostCNY, err := hostedToolProviderForChannel(input.OfficialChannelID)
+	if err != nil {
 		return nil, err
 	}
 	policy, err := model.CurrentZTAPIFXPolicy(model.DB)
@@ -113,8 +114,8 @@ func ReserveZTAPIHostedToolBilling(input ZTAPIHostedToolBillingInput) (*model.ZT
 	if err != nil || quota <= 0 {
 		return nil, model.ErrZTAPISettlementInvalid
 	}
-	frozen := ztapiHostedToolPriceSnapshot{SchemaVersion: 1, BillingKind: "hosted_tool", Provider: "deepseek_official",
-		Tool: tool, Unit: "call", Currency: "CNY", SalePerCallCNY: "0.01", QuotedCostPerCallCNY: "0.005",
+	frozen := ztapiHostedToolPriceSnapshot{SchemaVersion: 1, BillingKind: "hosted_tool", Provider: providerName,
+		Tool: tool, Unit: "call", Currency: "CNY", SalePerCallCNY: "0.01", QuotedCostPerCallCNY: quotedCostCNY,
 		CNYPerU: rate.String(), QuotaPerUnit: quota, FXPolicyID: policy.ID, ChannelID: input.OfficialChannelID,
 		CredentialVersion: input.CredentialVersion, ParentRequestID: input.ParentRequestID}
 	price, err := priceHostedTool(frozen)
@@ -149,8 +150,10 @@ func MarkZTAPIHostedToolBillingDispatched(operationID string) (*model.ZTAPIReque
 	if row.Status != model.ZTAPISettlementReserved || row.UsageJSON != "{}" {
 		return nil, model.ErrZTAPISettlementPending
 	}
-	if err := validateHostedToolChannel(frozen.ChannelID); err != nil {
+	if providerName, _, err := hostedToolProviderForChannel(frozen.ChannelID); err != nil {
 		return nil, err
+	} else if providerName != frozen.Provider {
+		return nil, model.ErrZTAPISettlementInvalid
 	}
 	return model.BeginZTAPIRequestAttempt(operationID, frozen.ChannelID, frozen.CredentialVersion, "/v1/tools/"+frozen.Tool)
 }
@@ -251,27 +254,42 @@ func FinalizeZTAPIHostedToolBilling(operationID string, result ZTAPIHostedToolBi
 func CheckZTAPIHostedToolSource(id int) error { return validateHostedToolChannel(id) }
 
 func validateHostedToolChannel(id int) error {
+	_, _, err := hostedToolProviderForChannel(id)
+	return err
+}
+
+func hostedToolProviderForChannel(id int) (string, string, error) {
 	if model.DB == nil || id <= 0 {
-		return model.ErrZTAPISettlementInvalid
+		return "", "", model.ErrZTAPISettlementInvalid
 	}
 	var channel model.Channel
 	if err := model.DB.Select("id", "status", "base_url").First(&channel, id).Error; err != nil ||
 		channel.Status != common.ChannelStatusEnabled || channel.BaseURL == nil {
-		return model.ErrZTAPISettlementInvalid
+		return "", "", model.ErrZTAPISettlementInvalid
 	}
 	u, err := url.Parse(*channel.BaseURL)
-	if err != nil || u.Scheme != "https" || u.Host != "api.deepseek.com" || u.User != nil ||
+	if err != nil || u.Scheme != "https" || u.User != nil ||
 		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.ForceQuery || strings.Contains(*channel.BaseURL, "#") {
-		return model.ErrZTAPISettlementInvalid
+		return "", "", model.ErrZTAPISettlementInvalid
+	}
+	providerName, quotedCost := "", ""
+	// Preserve v1 hosted_tool snapshot schema compatibility with the pinned
+	// isolated gray finance reader (a2a340f2) while attributing ChannelID to the
+	// authorized Tavily tool channel.
+	switch u.Host {
+	case "api.deepseek.com", "api.tavily.com":
+		providerName, quotedCost = "deepseek_official", "0.005"
+	default:
+		return "", "", model.ErrZTAPISettlementInvalid
 	}
 	var abilities int64
 	if err := model.DB.Model(&model.Ability{}).Where("channel_id = ?", id).Count(&abilities).Error; err != nil {
-		return err
+		return "", "", err
 	}
 	if abilities != 0 {
-		return model.ErrZTAPISettlementInvalid
+		return "", "", model.ErrZTAPISettlementInvalid
 	}
-	return nil
+	return providerName, quotedCost, nil
 }
 
 func loadHostedToolSettlement(op string) (*model.ZTAPIRequestSettlement, ztapiHostedToolPriceSnapshot, ztapiHostedToolPrice, error) {
@@ -287,8 +305,10 @@ func loadHostedToolSettlement(op string) (*model.ZTAPIRequestSettlement, ztapiHo
 	if len(row.PriceSnapshotJSON) > 8192 || common.RejectDuplicateJsonObjectMembers(strings.NewReader(row.PriceSnapshotJSON)) != nil ||
 		common.DecodeJsonStrict(strings.NewReader(row.PriceSnapshotJSON), &frozen) != nil ||
 		row.RequestID != op || row.UserID <= 0 || row.TokenID <= 0 || frozen.SchemaVersion != 1 || frozen.BillingKind != "hosted_tool" ||
-		frozen.Provider != "deepseek_official" || (frozen.Tool != "search" && frozen.Tool != "fetch") || frozen.Unit != "call" ||
-		frozen.Currency != "CNY" || frozen.SalePerCallCNY != "0.01" || frozen.QuotedCostPerCallCNY != "0.005" ||
+		!((frozen.Provider == "deepseek_official" && frozen.QuotedCostPerCallCNY == "0.005") ||
+			(frozen.Provider == "tavily_official" && (frozen.QuotedCostPerCallCNY == "0" || frozen.QuotedCostPerCallCNY == "0.005"))) ||
+		(frozen.Tool != "search" && frozen.Tool != "fetch") || frozen.Unit != "call" ||
+		frozen.Currency != "CNY" || frozen.SalePerCallCNY != "0.01" ||
 		frozen.ChannelID <= 0 || frozen.FXPolicyID <= 0 || !hostedToolHash.MatchString(frozen.CredentialVersion) ||
 		!hostedToolRootID.MatchString(frozen.ParentRequestID) || row.PublicModel != "ztapi-tool-"+frozen.Tool {
 		return nil, frozen, price, model.ErrZTAPISettlementInvalid

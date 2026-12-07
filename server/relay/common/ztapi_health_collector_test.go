@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
 )
 
@@ -403,5 +404,46 @@ func TestZTAPIHealthResponsesToolKeepsCanonicalIdentity(t *testing.T) {
 	out, _ := c.Seal(false, false)
 	if out.Result != "success" || !out.HasTool {
 		t.Fatalf("canonical tool lost: %+v", out)
+	}
+}
+
+func TestZTAPIHealthGatewayRequestIDPrecedenceMatchesDurableBilling(t *testing.T) {
+	wire := `{"id":"chatcmpl-1","request_id":"downstream-body-req-99","choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`
+
+	// 1. Gateway X-Oneapi-Request-Id must win over X-Request-Id and downstream JSON request_id.
+	c1 := NewZTAPIHealthCollector("real")
+	a1 := c1.BeginAttempt(8, "chat")
+	a1.Dispatched()
+	r1 := &http.Response{
+		StatusCode: 200,
+		Header: http.Header{
+			common.RequestIdKey: {"202612071449412557518568268d9d6iXC0hatz"},
+			"X-Request-Id":      {"provider-header-req-88"},
+		},
+		Body: io.NopCloser(strings.NewReader(wire)),
+	}
+	a1.WrapResponse(r1)
+	_, _ = io.Copy(io.Discard, r1.Body)
+	_ = r1.Body.Close()
+	out1, _ := c1.Seal(false, false)
+	if out1.UpstreamRequestID != "202612071449412557518568268d9d6iXC0hatz" {
+		t.Fatalf("expected X-Oneapi-Request-Id preserved, got %q", out1.UpstreamRequestID)
+	}
+
+	// 2. When headers carry no request ID, top-level JSON request_id is still captured.
+	c2 := NewZTAPIHealthCollector("real")
+	a2 := c2.BeginAttempt(8, "chat")
+	a2.Dispatched()
+	r2 := &http.Response{
+		StatusCode: 200,
+		Header:     http.Header{},
+		Body:       io.NopCloser(strings.NewReader(wire)),
+	}
+	a2.WrapResponse(r2)
+	_, _ = io.Copy(io.Discard, r2.Body)
+	_ = r2.Body.Close()
+	out2, _ := c2.Seal(false, false)
+	if out2.UpstreamRequestID != "downstream-body-req-99" {
+		t.Fatalf("expected JSON body request_id fallback, got %q", out2.UpstreamRequestID)
 	}
 }

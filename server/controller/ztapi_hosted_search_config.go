@@ -53,10 +53,18 @@ func HostedResponsesOptionsFromEnvironment() (HostedResponsesOptions, bool, erro
 	}
 	var apiKey string
 	var endpoints []string
-	if json.Unmarshal(configuration["api_key"], &apiKey) != nil || json.Unmarshal(configuration["allowed_endpoints"], &endpoints) != nil || len(endpoints) != 2 || endpoints[0] != "https://api.deepseek.com/v1/tools/search" || endpoints[1] != "https://api.deepseek.com/v1/tools/fetch" {
+	if json.Unmarshal(configuration["api_key"], &apiKey) != nil || json.Unmarshal(configuration["allowed_endpoints"], &endpoints) != nil || len(endpoints) != 2 {
 		return options, true, errHostedSearchConfiguration
 	}
-	provider, err := hostedsearch.NewDeepSeekProvider(apiKey, nil)
+	var provider hostedsearch.Provider
+	switch {
+	case endpoints[0] == "https://api.deepseek.com/v1/tools/search" && endpoints[1] == "https://api.deepseek.com/v1/tools/fetch":
+		provider, err = hostedsearch.NewDeepSeekProvider(apiKey, nil)
+	case endpoints[0] == hostedsearch.TavilySearchURL && endpoints[1] == hostedsearch.TavilyExtractURL:
+		provider, err = hostedsearch.NewTavilyProvider(apiKey, nil)
+	default:
+		return options, true, errHostedSearchConfiguration
+	}
 	if err != nil {
 		return options, true, errHostedSearchConfiguration
 	}

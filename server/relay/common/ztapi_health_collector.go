@@ -56,6 +56,7 @@ type ZTAPIHealthWireAttempt struct {
 	readBytes, toolBytes                                  int
 	responseTextDeltas                                    bool
 	eofCancelled, deliveryComplete, deliveryFailed        bool
+	gatewayRequestIDLocked                                bool
 }
 
 func NewZTAPIHealthCollector(source string) *ZTAPIHealthCollector {
@@ -103,9 +104,10 @@ func (a *ZTAPIHealthWireAttempt) WrapResponse(resp *http.Response) {
 	a.update(func() {
 		a.summary.HTTPStatus = resp.StatusCode
 		a.stream = strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "text/event-stream")
-		for _, key := range []string{"x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid"} {
+		for _, key := range []string{common.RequestIdKey, "x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid"} {
 			if id := healthMetadata(resp.Header.Get(key)); id != "" {
 				a.summary.UpstreamRequestID = id
+				a.gatewayRequestIDLocked = strings.EqualFold(key, common.RequestIdKey)
 				break
 			}
 		}
@@ -334,8 +336,10 @@ func (a *ZTAPIHealthWireAttempt) parseError(v gjson.Result) {
 	} else if code := healthMetadata(v.Get("type").String()); code != "" {
 		a.summary.ProviderErrorCode = code
 	}
-	if id := healthMetadata(v.Get("request_id").String()); id != "" {
-		a.summary.UpstreamRequestID = id
+	if !a.gatewayRequestIDLocked {
+		if id := healthMetadata(v.Get("request_id").String()); id != "" {
+			a.summary.UpstreamRequestID = id
+		}
 	}
 	fields := v.Get("provider_specific_fields")
 	if fields.Exists() {
@@ -345,8 +349,10 @@ func (a *ZTAPIHealthWireAttempt) parseError(v gjson.Result) {
 				break
 			}
 		}
-		if id := healthMetadata(fields.Get("request_id").String()); id != "" {
-			a.summary.UpstreamRequestID = id
+		if !a.gatewayRequestIDLocked {
+			if id := healthMetadata(fields.Get("request_id").String()); id != "" {
+				a.summary.UpstreamRequestID = id
+			}
 		}
 		if code := healthMetadata(fields.Get("code").String()); code != "" {
 			a.summary.ProviderErrorCode = code
@@ -371,8 +377,10 @@ func (a *ZTAPIHealthWireAttempt) parse(data []byte) {
 		return
 	}
 	a.parseError(v.Get("error"))
-	if id := healthMetadata(v.Get("request_id").String()); id != "" {
-		a.summary.UpstreamRequestID = id
+	if a.summary.UpstreamRequestID == "" {
+		if id := healthMetadata(v.Get("request_id").String()); id != "" {
+			a.summary.UpstreamRequestID = id
+		}
 	}
 	switch a.summary.Protocol {
 	case "embeddings":

@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -162,4 +164,24 @@ func TestSupplierBalanceMonitorAndQuotaExhaustedSilentAlerts(t *testing.T) {
 		Code:    "server_overloaded",
 	}, http.StatusServiceUnavailable)
 	require.False(t, NotifyZTAPISupplierQuotaExhaustedWithConfig(context.Background(), cfg, 2, "Yunxin pool", transient503, now, false))
+
+	// Tavily hosted-search low credit monitor
+	var tvlyUsed atomic.Int64
+	tvlyUsed.Store(940) // 60 remaining <= 100 threshold
+	tvlyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/usage", r.URL.Path)
+		_, _ = fmt.Fprintf(w, `{"key":{"usage":%d,"limit":null},"account":{"current_plan":"Researcher","plan_usage":%d,"plan_limit":1000}}`, tvlyUsed.Load(), tvlyUsed.Load())
+	}))
+	defer tvlyServer.Close()
+
+	tvlySecret := filepath.Join(t.TempDir(), "tavily.json")
+	require.NoError(t, os.WriteFile(tvlySecret, []byte(fmt.Sprintf(`{"api_key":"tvly-synthetic-test","allowed_endpoints":["%s/search","%s/extract"]}`, tvlyServer.URL, tvlyServer.URL)), 0600))
+	sentTvly, err := CheckZTAPISupplierBalancesOnce(context.Background(), nil, tvlyServer.Client(), cfg, now, 20.0, 50.0, tvlySecret)
+	require.NoError(t, err)
+	require.Equal(t, 1, sentTvly)
+
+	tvlyUsed.Store(10) // monthly reset: 990 remaining > 100 threshold
+	sentHealthy, err := CheckZTAPISupplierBalancesOnce(context.Background(), nil, tvlyServer.Client(), cfg, now.Add(30*time.Minute), 20.0, 50.0, tvlySecret)
+	require.NoError(t, err)
+	require.Equal(t, 0, sentHealthy)
 }

@@ -104,6 +104,18 @@ func TestHostedToolReportSeparatesCashRevenueAndQuoteFromSupplierDebit(t *testin
 			require.Nil(t, r.EstimatedCost, "tool quote cannot replace the model estimate")
 		})
 	}
+	t.Run("tavily_zero_cost_free_tier", func(t *testing.T) {
+		s, f := hostedToolFixture("search")
+		s.Settlements[0].PriceSnapshotJSON = `{"schema_version":1,"billing_kind":"hosted_tool","provider":"tavily_official","tool":"search","unit":"call","currency":"CNY","sale_per_call_cny":"0.01","quoted_cost_per_call_cny":"0","cny_per_u":"5","quota_per_unit":500000,"fx_policy_id":4,"channel_id":2,"credential_version":"tavily-v1","parent_request_id":"model-parent"}`
+		r := calculate(t, s, f)
+		row := hostedToolRows(t, r)[0]
+		require.Equal(t, 1, row.SuccessfulCalls)
+		require.Zero(t, row.UnknownCalls)
+		require.Equal(t, "0.010000", row.CustomerQuotedSaleCNY)
+		require.Equal(t, "0.000000", row.QuotedCostCNY)
+		require.Equal(t, "0.000000", row.QuotedCostUSDT)
+		require.True(t, row.QuoteEstimateComplete)
+	})
 }
 
 func TestHostedToolReportUnknownAndConfirmedZeroAreNotSuccess(t *testing.T) {

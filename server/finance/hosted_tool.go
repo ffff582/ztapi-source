@@ -86,7 +86,7 @@ func parseHostedToolQuote(s Settlement, channel int) (hostedToolQuote, error) {
 			}
 		}
 	}
-	if version != 1 || kind != "hosted_tool" || provider != "deepseek_official" || tool != hostedToolName(s) || unit != "call" || currency != "CNY" ||
+	if version != 1 || kind != "hosted_tool" || (provider != "deepseek_official" && provider != "tavily_official") || tool != hostedToolName(s) || unit != "call" || currency != "CNY" ||
 		channelID <= 0 || (channel > 0 && channelID != channel) || fxPolicyID <= 0 || quotaPerUnit <= 0 || strings.TrimSpace(credential) == "" || strings.TrimSpace(parent) == "" {
 		return hostedToolQuote{}, invalid
 	}
@@ -94,7 +94,9 @@ func parseHostedToolQuote(s Settlement, channel int) (hostedToolQuote, error) {
 	quotedCost, costErr := money(cost, "CNY", "1")
 	_, fxErr := money("1", "CNY", fx)
 	cnyPerU, _ := decimal.NewFromString(fx)
-	if saleErr != nil || costErr != nil || fxErr != nil || !quotedSale.Equal(decimal.RequireFromString("0.01")) || !quotedCost.Equal(decimal.RequireFromString("0.005")) {
+	validCost := (provider == "deepseek_official" && quotedCost.Equal(decimal.RequireFromString("0.005"))) ||
+		(provider == "tavily_official" && (quotedCost.Equal(decimal.Zero) || quotedCost.Equal(decimal.RequireFromString("0.005"))))
+	if saleErr != nil || costErr != nil || fxErr != nil || !quotedSale.Equal(decimal.RequireFromString("0.01")) || !validCost {
 		return hostedToolQuote{}, invalid
 	}
 	return hostedToolQuote{channel: channelID, sale: quotedSale, cost: quotedCost, cnyPerU: cnyPerU}, nil

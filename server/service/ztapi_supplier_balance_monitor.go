@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -28,6 +29,7 @@ const (
 	ztapiSupplierUnlimitedCacheTTL        = 6 * time.Hour
 	defaultZTAPISupplierLowBalanceUSD     = 20.0
 	defaultZTAPIDeepSeekLowBalanceCNY     = 50.0
+	defaultZTAPITavilyLowCredits          = 100
 	defaultDeepSeekHostedSearchSecretPath = "/run/ztapi-secrets/deepseek-hosted-search.json"
 )
 
@@ -172,8 +174,11 @@ func runZTAPISupplierBalanceMonitorIfDue(ctx context.Context) {
 	}
 	usdThreshold, cnyThreshold := ztapiSupplierLowBalanceThresholds()
 	secretPath := strings.TrimSpace(os.Getenv("ZTAPI_DEEPSEEK_HOSTED_SEARCH_SECRET_FILE"))
-	if secretPath == "" {
-		secretPath = defaultDeepSeekHostedSearchSecretPath
+	if secretPath == "" && os.Getenv("ZTAPI_HOSTED_SEARCH_ENABLED") == "1" {
+		secretPath = strings.TrimSpace(os.Getenv("ZTAPI_HOSTED_SEARCH_KEY_FILE"))
+		if secretPath == "" {
+			secretPath = defaultDeepSeekHostedSearchSecretPath
+		}
 	}
 	if alerts, err := CheckZTAPISupplierBalancesOnce(ctx, model.DB, client, cfg, now, usdThreshold, cnyThreshold, secretPath); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI supplier balance check warning: %v", err))
@@ -190,21 +195,64 @@ type deepSeekBalanceResponse struct {
 	} `json:"balance_infos"`
 }
 
-func readDeepSeekHostedSearchKey(path string) string {
+type tavilyUsageResponse struct {
+	Key struct {
+		Usage int64  `json:"usage"`
+		Limit *int64 `json:"limit"`
+	} `json:"key"`
+	Account struct {
+		CurrentPlan string `json:"current_plan"`
+		PlanUsage   int64  `json:"plan_usage"`
+		PlanLimit   *int64 `json:"plan_limit"`
+		PaygoUsage  int64  `json:"paygo_usage"`
+		PaygoLimit  *int64 `json:"paygo_limit"`
+	} `json:"account"`
+}
+
+func ztapiTavilyLowCreditsThreshold() int64 {
+	if v, err := strconv.ParseInt(strings.TrimSpace(os.Getenv("ZTAPI_TAVILY_LOW_CREDITS")), 10, 64); err == nil && v >= 0 && v <= 1000000 {
+		return v
+	}
+	return defaultZTAPITavilyLowCredits
+}
+
+func readHostedSearchSecret(path string) (apiKey string, origin string, isTavily bool) {
 	if strings.TrimSpace(path) == "" {
-		return ""
+		return "", "", false
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil || len(raw) == 0 || len(raw) > 65536 {
-		return ""
+		return "", "", false
 	}
 	var doc struct {
-		APIKey string `json:"api_key"`
+		APIKey           string   `json:"api_key"`
+		AllowedEndpoints []string `json:"allowed_endpoints"`
 	}
 	if common.Unmarshal(raw, &doc) != nil {
-		return ""
+		return "", "", false
 	}
-	return strings.TrimSpace(doc.APIKey)
+	apiKey = strings.TrimSpace(doc.APIKey)
+	if apiKey == "" {
+		return "", "", false
+	}
+	for _, ep := range doc.AllowedEndpoints {
+		if u, parseErr := url.Parse(strings.TrimSpace(ep)); parseErr == nil && u.Scheme != "" && u.Host != "" {
+			origin = u.Scheme + "://" + u.Host
+			if strings.Contains(strings.ToLower(u.Host), "tavily.com") || strings.Contains(strings.ToLower(u.Path), "/extract") {
+				isTavily = true
+			}
+			break
+		}
+	}
+	if strings.HasPrefix(apiKey, "tvly-") {
+		isTavily = true
+		if origin == "" {
+			origin = "https://api.tavily.com"
+		}
+	} else if origin == "" {
+		origin = "https://api.deepseek.com"
+	}
+	return apiKey, origin, isTavily
 }
 
 func shouldSendSupplierLowAlert(dedupKey string, now time.Time) bool {
@@ -326,8 +374,79 @@ func CheckZTAPISupplierBalancesOnce(
 		}
 	}
 
-	if dsKey := readDeepSeekHostedSearchKey(deepSeekSecretFile); dsKey != "" {
-		checkDeepSeek("DeepSeek 官方托管工具密钥", "https://api.deepseek.com", dsKey)
+	checkTavily := func(label, baseOrigin, apiKey string) {
+		apiKey = strings.TrimSpace(apiKey)
+		if apiKey == "" {
+			return
+		}
+		sum := sha256.Sum256([]byte("tavily:" + baseOrigin + ":" + apiKey))
+		dedupKey := fmt.Sprintf("tavily:%x", sum[:8])
+		if seenKeyHashes[dedupKey] {
+			return
+		}
+		seenKeyHashes[dedupKey] = true
+
+		reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, strings.TrimRight(baseOrigin, "/")+"/usage", nil)
+		if err != nil {
+			return
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+		resp, err := client.Do(req)
+		if err != nil {
+			return
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		resp.Body.Close()
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			return
+		}
+		var doc tavilyUsageResponse
+		if common.Unmarshal(raw, &doc) != nil || doc.Account.PlanLimit == nil {
+			return
+		}
+		totalLimit := *doc.Account.PlanLimit
+		totalUsed := doc.Account.PlanUsage
+		if doc.Account.PaygoLimit != nil && *doc.Account.PaygoLimit > 0 {
+			totalLimit += *doc.Account.PaygoLimit
+			totalUsed += doc.Account.PaygoUsage
+		}
+		remaining := totalLimit - totalUsed
+		if doc.Key.Limit != nil {
+			if keyRem := *doc.Key.Limit - doc.Key.Usage; keyRem < remaining {
+				remaining = keyRem
+			}
+		}
+		lowCredits := ztapiTavilyLowCreditsThreshold()
+		if remaining > lowCredits {
+			clearSupplierLowAlertIfHealthy(dedupKey)
+			return
+		}
+		if !shouldSendSupplierLowAlert(dedupKey, now) {
+			return
+		}
+		planName := strings.TrimSpace(doc.Account.CurrentPlan)
+		if planName == "" {
+			planName = "Default"
+		}
+		text := fmt.Sprintf("【ZTAPI 上游余额低水位提醒】\n通道：%s\n当前剩余额度：%d / %d 次（套餐：%s）\n预警阈值：%d 次\n时间（北京时间）：%s\n\n建议处理：Tavily 托管搜索当月剩余免费/套餐额度较低，如需扩容请前往 app.tavily.com 查看（12 小时内静音防刷屏）。",
+			label, remaining, totalLimit, planName, lowCredits, now.In(ztapiBeijingTime).Format("2006-01-02 15:04:05"))
+		ok, _, _ := sendZTAPITelegramTextWithOptions(ctx, cfg, text, true)
+		if ok {
+			sentCount++
+		} else {
+			rollbackSupplierLowAlertOnSendFailure(dedupKey, now.Unix())
+		}
+	}
+
+	if hsKey, hsOrigin, isTavily := readHostedSearchSecret(deepSeekSecretFile); hsKey != "" {
+		if isTavily {
+			checkTavily("Tavily 托管搜索密钥", hsOrigin, hsKey)
+		} else {
+			checkDeepSeek("DeepSeek 官方托管工具密钥", hsOrigin, hsKey)
+		}
 	}
 
 	if db == nil {
