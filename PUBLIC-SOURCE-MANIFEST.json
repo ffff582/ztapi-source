@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "6f160f9edaa87252d9ad5b866010a4d52fb61f8e",
+  "release_commit": "b37ffd8eeb751ce5be02e99e7acdefa8f69aa8db",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-6f160f9edaa87252d9ad5b866010a4d52fb61f8e",
+  "source_tag": "production-b37ffd8eeb751ce5be02e99e7acdefa8f69aa8db",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "d5d34e877b813fe1ba3007aafb5d116f92a92c5fe6f7e9156e6220795f03d410",
+      "sha256": "13a98d334e2d030e51e0e01861356b515efe3d454046636ba3ffcd2ced6a9d2f",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "27efe8742ec5123ed7daef0452cd3a81511c5ac1a0ae67ed6697ceeaf5bb49ea",
+      "sha256": "6c272d8da63cb4ae14f1c16de75c6636cb2e13f336815a9d2dbee84387136cad",
       "size": 942
     },
     {
@@ -7711,8 +7711,8 @@
     },
     {
       "path": "server/support/deploy/gray_gates.py",
-      "sha256": "a19ce2a98ceb2423c23ebf77d9e7dc8dbf4b91bb6d3be844459a05dfd73d67f5",
-      "size": 23956
+      "sha256": "0de5cc838387b93f89bf7bfbe3a7f77bc352709ecbac3f1c51f1e1591d717700",
+      "size": 25826
     },
     {
       "path": "server/support/deploy/gray_ocr_artifacts.compile.ps1",
@@ -7771,8 +7771,8 @@
     },
     {
       "path": "server/support/deploy/gray_release.py",
-      "sha256": "7b49cd3e80c0862fadc6ae91998fbcef69d46e997fcb6dc789dc64d2cf4c8341",
-      "size": 32249
+      "sha256": "6ef94396bb5b65a6eb3eaa36c9d1abcb4cc711c45df2bc8d05c90cf7ee76ab41",
+      "size": 32426
     },
     {
       "path": "server/support/deploy/gray_stage.py",
@@ -7816,8 +7816,8 @@
     },
     {
       "path": "server/support/deploy/test_gray_release.py",
-      "sha256": "271f1b5df5869988f715c2a70f8b102a5dfe4c7492750376bbf4359750e1b1ba",
-      "size": 28874
+      "sha256": "83cbc1484c1f16716ca601117149e1a48d179727f4d7c45e4c3eb5f75c1ebd6a",
+      "size": 33467
     },
     {
       "path": "server/support/deploy/test_gray_stage.py",

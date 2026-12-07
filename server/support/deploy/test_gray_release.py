@@ -1,12 +1,16 @@
 """Offline release tests. No Docker daemon, network, credentials or customer data."""
 import copy
 from contextlib import ExitStack, closing, redirect_stderr
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import secrets
 import sqlite3
+import ssl
 import tarfile
 import tempfile
+from threading import Thread
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -17,29 +21,40 @@ import gray_release as g
 class PublicGates(unittest.TestCase):
     hosts = ("ztapi.vip", "www.ztapi.vip")
 
-    def check_pricing(self, snapshots, *, bridge_status=404, support_status=401):
+    def check_pricing(self, snapshots, *, bridge_status=404, support_status=401,
+                      periods=1, transport_errors=()):
         import gray_gates as gates
+
+        created, requests = [], []
+        errors = iter(transport_errors)
 
         def connect(host, *, timeout):
             status, data = snapshots[host]
             conn = Mock()
+            created.append((host, conn))
 
             def request(method, path, *args, **kwargs):
+                requests.append((host, method, path))
                 routes = {
                     ("GET", "/api/pricing"): (status, {"success": True, "data": data}),
                     ("POST", "/internal/telegram-support"): (bridge_status, {}),
                     ("GET", "/api/support/config"): (support_status, {}),
                 }
                 code, body = routes[method, path]
-                conn.getresponse.return_value = Mock(
-                    status=code, read=Mock(return_value=json.dumps(body).encode())
-                )
+                failure = next(errors, None)
+                read = Mock(return_value=json.dumps(body).encode(), side_effect=failure)
+                conn.getresponse.return_value = Mock(status=code, length=0, read=read)
 
             conn.request.side_effect = request
             return conn
 
-        with patch.object(gates.http.client, "HTTPSConnection", side_effect=connect):
-            gates.public_gates(self.hosts, self.hosts[0])
+        with patch.object(gates.http.client, "HTTPSConnection", side_effect=connect), \
+             patch.object(gates.time, "sleep") as wait, closing(gates.PublicProbes()) as probes:
+            for _ in range(periods):
+                gates.public_gates(self.hosts, self.hosts[0], probes)
+        for _, conn in created:
+            conn.close.assert_called_once()
+        return [host for host, _ in created], requests, [call.args[0] for call in wait.call_args_list]
 
     @staticmethod
     def models(statuses):
@@ -77,6 +92,78 @@ class PublicGates(unittest.TestCase):
             self.check_pricing(snapshots, bridge_status=200)
         with self.assertRaisesRegex(g.Blocked, "original_site_route_unavailable"):
             self.check_pricing(snapshots, support_status=200)
+
+    def test_four_handover_phases_reuse_one_connection_per_domain(self):
+        snapshots = {host: (200, self.models(["green"] + ["gray"] * 28)) for host in self.hosts}
+        hosts, requests, delays = self.check_pricing(snapshots, periods=4)
+        self.assertEqual(hosts, list(self.hosts))
+        self.assertEqual(len(requests), 20)
+        self.assertEqual(delays, [])
+
+    def test_reconnect_retries_only_the_failed_probe_after_transient_transport_errors(self):
+        snapshots = {host: (200, self.models(["green"] + ["gray"] * 28)) for host in self.hosts}
+        for failure in (ssl.SSLEOFError(), http.client.RemoteDisconnected(), TimeoutError()):
+            with self.subTest(error=type(failure).__name__):
+                hosts, requests, delays = self.check_pricing(
+                    snapshots, periods=2, transport_errors=[None, failure, failure, failure])
+                self.assertEqual(hosts, [self.hosts[0]] * 4 + [self.hosts[1]])
+                self.assertEqual(delays, [1.2, 2.4, 3.6])
+                self.assertEqual(requests[1:5], [(self.hosts[0], "POST", "/internal/telegram-support")] * 4)
+                self.assertEqual(len(requests), 13)
+
+    def test_transport_exhaustion_is_bounded_and_closes_every_connection(self):
+        import gray_gates as gates
+        connections = [Mock(request=Mock(side_effect=ssl.SSLEOFError("must not be logged")))
+                       for _ in range(4)]
+        with patch.object(gates.http.client, "HTTPSConnection", side_effect=connections) as connect, \
+             patch.object(gates.time, "sleep") as wait:
+            with self.assertRaisesRegex(g.Blocked, "^public_probe_transport_error$"):
+                gates.public_gates(self.hosts, self.hosts[0])
+        self.assertEqual(connect.call_count, 4)
+        self.assertEqual([call.args[0] for call in wait.call_args_list], [1.2, 2.4, 3.6])
+        for conn in connections:
+            conn.close.assert_called_once()
+
+    def test_actual_http11_socket_reuse_with_nonempty_status_bodies(self):
+        import gray_gates as gates
+        requests = []
+        pricing = json.dumps({"success": True, "data": self.models(["green"] * 29)}).encode()
+
+        class Fixture(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def serve(self, status, body):
+                requests.append((self.client_address, self.path, self.headers.get("Connection")))
+                self.send_response_only(status)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                if self.path == "/api/pricing":
+                    self.serve(200, pricing)
+                else:
+                    self.serve(401, b"Auth required")
+
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.serve(404, b"Not found")
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), Fixture) as server:
+            worker = Thread(target=server.serve_forever, args=(0.05,), daemon=True)
+            worker.start()
+            try:
+                with patch.object(gates.http.client, "HTTPSConnection", side_effect=lambda host, timeout:
+                        http.client.HTTPConnection(*server.server_address, timeout=timeout)), \
+                     closing(gates.PublicProbes()) as probes:
+                    for _ in range(4):
+                        gates.public_gates(self.hosts, self.hosts[0], probes)
+            finally:
+                server.shutdown()
+                worker.join(timeout=3)
+        self.assertEqual(len(requests), 20)
+        self.assertEqual(len({addr for addr, _, _ in requests}), 2)
+        self.assertTrue(all(policy == "keep-alive" for _, _, policy in requests))
 
 
 class Contracts(unittest.TestCase):
@@ -397,6 +484,7 @@ class Contracts(unittest.TestCase):
 
 class SyntheticHost:
     def __init__(self):
+        self.public_probes = None
         self.live = {"site_old", "bot_old"}
         self.events = []
         self.fail = set()

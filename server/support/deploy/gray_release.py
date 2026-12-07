@@ -333,9 +333,10 @@ def exclusive(path, *, create=False, shared=False):
 
 
 class Host:
-    def __init__(self, plan, *, recovery=False):
+    def __init__(self, plan, *, recovery=False, public_probes=None):
         validate_plan(plan)
         self.plan, self.ids = plan, plan["containers"]
+        self.public_probes = public_probes
         objects = {k: inspect(self.ids[k]) for k in (ROLES if recovery else self.ids)}
         need(all(obj["Id"] == self.ids[k] for k,obj in objects.items()), "container_drift")
         if not recovery:
@@ -624,8 +625,10 @@ def main():
         return
     need(os.geteuid() == 0 and CONTROL.resolve(strict=True) == CONTROL and CONTROL.is_dir()
          and CONTROL.stat().st_uid == 0 and CONTROL.stat().st_mode & 0o077 == 0, "protected_control_dir")
-    with exclusive(CONTROL/"operation.lock", create=True):
-        h = Host(protected_file(CONTROL/"plan.json", {0}, 8192), recovery=a.action == "rollback")
+    from gray_gates import PublicProbes
+    with exclusive(CONTROL/"operation.lock", create=True), closing(PublicProbes()) as probes:
+        h = Host(protected_file(CONTROL/"plan.json", {0}, 8192), recovery=a.action == "rollback",
+                 public_probes=probes)
         if a.action == "capture-terminals":
             h.terminal_baseline(capture=True)
         elif a.action == "baseline":

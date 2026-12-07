@@ -10,6 +10,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import ssl
 import stat
 import subprocess
 import sys
@@ -213,31 +214,77 @@ def core_baseline(h, cfg):
     return digest(json.dumps(snap, sort_keys=True).encode())
 
 
-def public_gates(hosts, routed_host):
+class PublicProbes:
+    """Own at most one anonymous HTTP/1.1 connection per approved domain."""
+
+    def __init__(self):
+        self.connections = {}
+
+    def _close(self, host):
+        conn = self.connections.pop(host, None)
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def close(self):
+        for host in tuple(self.connections):
+            self._close(host)
+
+    def request(self, host, method, path, *, expected, limit, body=None, headers=None):
+        # Only fixed, anonymous read-only probes use this method, including the denial POST.
+        for delay in (1.2, 2.4, 3.6, None):
+            try:
+                conn = self.connections.get(host)
+                if conn is None:
+                    conn = self.connections[host] = http.client.HTTPSConnection(host, timeout=6)
+                conn.request(method, path, body, {"Connection": "keep-alive", **(headers or {})})
+                with closing(conn.getresponse()) as response:
+                    if response.status != expected:
+                        self._close(host)
+                        return response.status, b""
+                    raw = response.read(limit + 1)
+                    if len(raw) > limit:
+                        self._close(host)
+                    elif response.length:
+                        # HTTPResponse.read(amt) may silently return a short Content-Length body.
+                        raise http.client.IncompleteRead(b"")
+                    return response.status, raw
+            except (ssl.SSLError, http.client.HTTPException, OSError):
+                self._close(host)
+                if delay is None:
+                    raise g.Blocked("public_probe_transport_error") from None
+                time.sleep(delay)
+
+
+def public_gates(hosts, routed_host, probes=None):
+    if probes is None:
+        with closing(PublicProbes()) as scoped:
+            return public_gates(hosts, routed_host, scoped)
+
     need(len(hosts) == len(set(hosts)) == 2, "public_domain_inventory")
+    need(routed_host in hosts, "unapproved_site_route")
     for host in hosts:
         need(re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z]{2,24}",host), "invalid_public_domain")
-        with closing(http.client.HTTPSConnection(host,timeout=6)) as conn:
-            conn.request("GET","/api/pricing",headers={"Accept":"application/json"})
-            r = conn.getresponse()
-            raw = r.read(4*1024**2+1)
-            need(r.status == 200 and len(raw) <= 4*1024**2, "public_pricing_unavailable")
-            doc = g.parse(raw)
-            data = doc.get("data")
-            need(doc.get("success") is True and isinstance(data,list) and len(data) == 29
-                 and all(isinstance(r,dict) and isinstance(r.get("model_name"),str)
-                         and r["model_name"].strip() for r in data)
-                 and len({r["model_name"] for r in data}) == 29
-                 and all(r.get("connectivity_status") in ("green","standby","gray") for r in data)
-                 and any(r["connectivity_status"] == "green" for r in data),
-                 "public_lights_changed")
-        with closing(http.client.HTTPSConnection(host,timeout=6)) as conn:
-            conn.request("POST","/internal/telegram-support",b"{}",{"Content-Type":"application/json"})
-            need(conn.getresponse().status == 404, "internal_bridge_exposed")
-    need(routed_host in hosts, "unapproved_site_route")
-    with closing(http.client.HTTPSConnection(routed_host,timeout=6)) as conn:
-        conn.request("GET","/api/support/config")
-        need(conn.getresponse().status == 401, "original_site_route_unavailable")
+        limit = 4*1024**2
+        status, raw = probes.request(host, "GET", "/api/pricing", expected=200, limit=limit,
+                                     headers={"Accept": "application/json"})
+        need(status == 200 and len(raw) <= limit, "public_pricing_unavailable")
+        doc = g.parse(raw)
+        data = doc.get("data")
+        need(doc.get("success") is True and isinstance(data,list) and len(data) == 29
+             and all(isinstance(r,dict) and isinstance(r.get("model_name"),str)
+                     and r["model_name"].strip() for r in data)
+             and len({r["model_name"] for r in data}) == 29
+             and all(r.get("connectivity_status") in ("green", "standby", "gray") for r in data)
+             and any(r["connectivity_status"] == "green" for r in data),
+             "public_lights_changed")
+        status, _ = probes.request(host, "POST", "/internal/telegram-support", expected=404,
+                                   limit=65536, body=b"{}", headers={"Content-Type": "application/json"})
+        need(status == 404, "internal_bridge_exposed")
+    status, _ = probes.request(routed_host, "GET", "/api/support/config", expected=401, limit=65536)
+    need(status == 401, "original_site_route_unavailable")
 
 
 def ip_on(obj, network):
@@ -408,7 +455,7 @@ def local_gates(h, phase):
         g.candidate(runtime,g.docker,mock_image=cfg["verification_image"])
         h.mock_passed = True
     need(core_baseline(h,cfg) == h.plan["baseline"], "protected_baseline_drift")
-    public_gates(cfg["domains"],cfg["support_domain"])
+    public_gates(cfg["domains"],cfg["support_domain"],h.public_probes)
     reader_probe(h,site)
     local_finance(h,cfg)
     supplier_gate(h,cfg)
@@ -444,7 +491,7 @@ def after_restore(h):
 
     def public():
         cfg = inputs(h)
-        public_gates(cfg["domains"],cfg["support_domain"])
+        public_gates(cfg["domains"],cfg["support_domain"],h.public_probes)
 
     def supplier():
         a,b = (g.protected_file(p,{0,10001},16384) for p in h.sources)
