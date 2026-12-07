@@ -7,6 +7,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,9 +25,25 @@ type ztapiAdmissionPolicy struct {
 	capacity                                int
 }
 
-var ztapiSolAdmissionPolicy = ztapiAdmissionPolicy{
+var defaultZTAPISolAdmissionPolicy = ztapiAdmissionPolicy{
 	wait: 90 * time.Second, lease: 60 * time.Second, heartbeat: 10 * time.Second,
 	poll: 100 * time.Millisecond, waiterTTL: 10 * time.Second, capacity: 16,
+}
+
+var ztapiSolAdmissionPolicy = defaultZTAPISolAdmissionPolicy
+
+func effectiveZTAPISolAdmissionPolicy() ztapiAdmissionPolicy {
+	p := ztapiSolAdmissionPolicy
+	if p != defaultZTAPISolAdmissionPolicy {
+		return p
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ZTAPI_SOL_ADMISSION_WAIT_SECONDS"))); err == nil && v >= 10 && v <= 300 {
+		p.wait = time.Duration(v) * time.Second
+	}
+	if v, err := strconv.Atoi(strings.TrimSpace(os.Getenv("ZTAPI_SOL_ADMISSION_CAPACITY"))); err == nil && v >= 1 && v <= 128 {
+		p.capacity = v
+	}
+	return p
 }
 
 // A lease covers the response body, not just receipt of HTTP headers. Redis
@@ -105,7 +123,7 @@ func acquireZTAPIUpstreamLease(ctx context.Context, req *http.Request, info *rel
 	if !base.RedisEnabled || base.RDB == nil {
 		return nil, ztapiAdmissionError("upstream admission store unavailable", http.StatusServiceUnavailable)
 	}
-	policy := ztapiSolAdmissionPolicy
+	policy := effectiveZTAPISolAdmissionPolicy()
 	leaseCtx, cancel := info.ZTAPIResponsesReceiptDrain.TransportContext(ctx)
 	lease := &ztapiUpstreamLease{ctx: leaseCtx, cancel: cancel, client: base.RDB,
 		keys: keys, owner: uuid.NewString(), policy: policy, done: make(chan struct{})}

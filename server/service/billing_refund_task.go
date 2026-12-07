@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -11,18 +12,42 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/bytedance/gopkg/util/gopool"
+	"gorm.io/gorm"
 )
 
 const (
-	billingRefundRetryInterval = time.Minute
-	billingRefundRetryBatch    = 100
-	billingRefundAlertCount    = 10
+	billingRefundRetryInterval       = time.Minute
+	billingRefundRetryBatch          = 100
+	billingRefundAlertCount          = 10
+	rejectedHoldNotFoundLogCooldown  = 24 * time.Hour
 )
 
 var (
-	billingRefundRetryOnce    sync.Once
-	billingRefundRetryRunning atomic.Bool
+	billingRefundRetryOnce     sync.Once
+	billingRefundRetryRunning  atomic.Bool
+	rejectedHoldWarnMu         sync.Mutex
+	lastRejectedHoldWarnText   string
+	lastRejectedHoldWarnAtUnix int64
 )
+
+func shouldLogZTAPIRejectedHoldWarn(err error, now time.Time) bool {
+	if err == nil {
+		return false
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return true
+	}
+	msg := err.Error()
+	rejectedHoldWarnMu.Lock()
+	defer rejectedHoldWarnMu.Unlock()
+	if msg == lastRejectedHoldWarnText && lastRejectedHoldWarnAtUnix > 0 &&
+		now.Unix()-lastRejectedHoldWarnAtUnix < int64(rejectedHoldNotFoundLogCooldown/time.Second) {
+		return false
+	}
+	lastRejectedHoldWarnText = msg
+	lastRejectedHoldWarnAtUnix = now.Unix()
+	return true
+}
 
 func StartBillingRefundRetryTask() {
 	billingRefundRetryOnce.Do(func() {
@@ -84,7 +109,7 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	if released > 0 {
 		logger.LogInfo(ctx, fmt.Sprintf("ZTAPI returned %d reservations the supplier rejected before inference", released))
 	}
-	if err != nil {
+	if shouldLogZTAPIRejectedHoldWarn(err, time.Now()) {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI rejected hold release failed: %v", err))
 	}
 	staleReleased, staleErr := model.ReleaseZTAPIStaleUndispatchedHolds(billingRefundRetryBatch, 15*time.Minute)
@@ -95,6 +120,7 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI stale undispatched hold release failed: %v", staleErr))
 	}
 	runZTAPIXcloudAutoReconcileIfDue(ctx)
+	runZTAPISupplierBalanceMonitorIfDue(ctx)
 	if err := model.RetryZTAPISettlementCaches(billingRefundRetryBatch); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI balance cache retry failed: %v", err))
 	}
