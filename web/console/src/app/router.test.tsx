@@ -70,7 +70,7 @@ it('renders the ZTAPI home route', async () => {
     await screen.findByRole(
       'heading',
       {
-        name: '一个接口，连接主流 AI 模型',
+        name: '面向 Claude Code、Cursor 与 Codex 的多协议直连 AI 网关',
       },
       { timeout: 10_000 },
     ),
@@ -163,14 +163,14 @@ it('switches the public site to English and persists the language without changi
   vi.spyOn(window.navigator, 'language', 'get').mockReturnValue('zh-CN');
   await renderWithProviders('/', false);
 
-  await screen.findByRole('heading', { name: '一个接口，连接主流 AI 模型' }, { timeout: 10_000 });
+  await screen.findByRole('heading', { name: '面向 Claude Code、Cursor 与 Codex 的多协议直连 AI 网关' }, { timeout: 10_000 });
   const switcher = await screen.findByRole('button', { name: '切换到英文' });
   expect(document.documentElement.lang).toBe('zh-CN');
 
   fireEvent.click(switcher);
 
-  expect(await screen.findByRole('heading', { name: 'One interface for leading AI models' })).toBeVisible();
-  expect(screen.getByText('Access text, reasoning, image, and video models through one API, with clear requests, usage, and charges.')).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'Multi-protocol direct AI gateway for Claude Code, Cursor, and Codex' })).toBeVisible();
+  expect(screen.getByText('One API key natively compatible with OpenAI /v1, Anthropic /v1/messages, and Gemini /v1beta, with gateway-hosted web search, settled-usage billing, and automatic pre-inference hold refunds.')).toBeVisible();
   expect(screen.getByText('One interface for the models you need')).toBeVisible();
   expect(screen.queryByText('JavaScript')).toBeNull();
   expect(localStorage.getItem('ztapi.locale')).toBe('en');

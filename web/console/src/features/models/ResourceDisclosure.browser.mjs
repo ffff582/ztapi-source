@@ -65,6 +65,7 @@ try {
     };
     await page.goto(origin);
     const notice = page.getByRole('note', { name: '资源来源说明' });
+    await notice.scrollIntoViewIfNeeded();
     await expect(notice).toBeInViewport();
     const headerBox = await page.locator('.public-header').boundingBox();
     const noticeBox = await notice.boundingBox();

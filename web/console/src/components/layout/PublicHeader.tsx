@@ -12,7 +12,7 @@ const links: Array<{ label: string; to: string; external?: boolean; reloadDocume
   { label: 'API 文档', to: '/docs/integration' },
   { label: '推广返利', to: '/console/referrals' },
   { label: '快速接入', to: '/#quickstart' },
-  { label: '支持', to: 'https://t.me/gan66', external: true },
+  { label: '工单客服', to: '/console/support' },
   { label: '用户交流群', to: 'https://t.me/ztapivip', external: true, icon: Users },
   { label: '登录', to: '/login' },
 ];

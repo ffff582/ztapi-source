@@ -7,7 +7,7 @@ const labels = {
   standby: { label: '就绪', title: '所属通道活跃正常，本模型已验真待命' },
   yellow: { label: '波动', title: '近期存在调用异常波动' },
   red: { label: '异常', title: '当前线路熔断或异常中断' },
-  gray: { label: '待命', title: '通道静默待命，近期暂无调用样本' },
+  gray: { label: '按需就绪', title: '通道在线正常，近期无调用样本时静默就绪' },
 } as const;
 
 export function ModelConnectivityBadge({ status = 'gray' }: { status?: ModelConnectivityStatus }) {

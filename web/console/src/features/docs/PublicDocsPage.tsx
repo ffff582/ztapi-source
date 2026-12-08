@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   Boxes,
+  Headset,
   KeyRound,
   Send,
   Terminal,
@@ -22,12 +23,14 @@ import { useLocale } from '../../i18n/locale';
 import manifest from './docs-manifest.json';
 import { SourceOffer } from './SourceOffer';
 import { copyTextToClipboard } from '../../utils/clipboard';
+import { usePublicPageMeta } from '../../utils/pageMeta';
 import { codexConfig, codexWindowsKey, codexPosixKey, codexWindowsDesktopKey, codexMacDesktopKey, codexPosixLauncher, codexWindowsLauncher } from '../guide/codex-setup';
 import './docs.css';
 
 type DocSection = 'api' | 'integration' | 'codex' | 'user-guide' | 'faq' | 'resource-disclosure' | 'license';
 
 const BASE_URL = manifest.baseUrl;
+const ORIGIN = manifest.origin;
 
 const icons = { api: Code2, integration: Cable, codex: Terminal, 'user-guide': UserRound, faq: CircleHelp, 'resource-disclosure': Info, license: Scale };
 const sections = manifest.sections.map((section) => ({
@@ -56,6 +59,19 @@ response = client.chat.completions.create(
 )
 print(response.choices[0].message.content)`;
 
+const claudeCodePosixExample = `read -r -s -p "ZTAPI API Key: " ZTAPI_KEY && echo
+export ANTHROPIC_BASE_URL="${ORIGIN}"
+export ANTHROPIC_AUTH_TOKEN="\${ZTAPI_KEY}"
+unset ZTAPI_KEY
+claude --model zt-claude-sonnet-5`;
+
+const claudeCodeWindowsExample = `$secure = Read-Host "ZTAPI API Key" -AsSecureString
+$bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
+try { $env:ANTHROPIC_AUTH_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+$env:ANTHROPIC_BASE_URL = "${ORIGIN}"
+claude --model zt-claude-sonnet-5`;
+
 function ApiReference() {
   const { t } = useLocale();
   return (
@@ -68,6 +84,7 @@ function ApiReference() {
       <DocsSection title={t('基础信息')}>
         <dl className="docs-facts">
           <div><dt>Base URL</dt><dd><code>{BASE_URL}</code></dd></div>
+          <div><dt>{t('Anthropic 原生地址')}</dt><dd><code>{ORIGIN}</code></dd></div>
           <div><dt>{t('鉴权方式')}</dt><dd><code>Authorization: Bearer YOUR_ZTAPI_API_KEY</code></dd></div>
           <div><dt>Content-Type</dt><dd><code>application/json</code></dd></div>
         </dl>
@@ -102,26 +119,69 @@ function IntegrationGuide() {
       <DocsHeading
         eyebrow={t('快速接入')}
         title={t('集成指南')}
-        summary={t('保留现有 OpenAI SDK，只替换 Base URL、API Key 和模型 ID。')}
+        summary={t('支持 Claude Code、Cursor、Cline / Roo Code、Cherry Studio、Codex 与标准 OpenAI / Anthropic / Gemini SDK 直连。')}
       />
       <DocsSection title={t('三步完成接入')}>
         <ol className="docs-steps">
-          <li><span>01</span><div><strong>{t('创建 API Key')}</strong><p>{t('登录控制台创建密钥，密钥只完整展示一次。')}</p></div></li>
-          <li><span>02</span><div><strong>{t('选择模型 ID')}</strong><p>{t('在模型支持页复制准确的 ZTAPI 模型名称。')}</p></div></li>
-          <li><span>03</span><div><strong>{t('替换连接信息')}</strong><p>{t('将 SDK 的 Base URL 改为 ZTAPI，再发送第一条请求。')}</p></div></li>
+          <li><span>01</span><div><strong>{t('创建 API Key')}</strong><p>{t('登录控制台创建密钥，密钥创建后可在密钥列表随时安全复制。')}</p></div></li>
+          <li><span>02</span><div><strong>{t('选择模型 ID')}</strong><p>{t('在模型市场或控制台模型支持页一键复制准确的公开模型 ID（如 zt-claude-sonnet-5）。')}</p></div></li>
+          <li><span>03</span><div><strong>{t('按客户端协议填入地址')}</strong><p>{t('OpenAI 兼容客户端填 https://ztapi.vip/v1；Claude Code 原生协议填 https://ztapi.vip。')}</p></div></li>
         </ol>
       </DocsSection>
-      <DocsSection title={t('Python 示例')}>
-        <CodeSample label="Python" code={pythonExample} />
+
+      <DocsSection id="clients" title={t('主流客户端 3 分钟配置')}>
+        <div className="docs-client-grid">
+          <div className="docs-client-card">
+            <div className="docs-client-card__head">
+              <strong>Claude Code</strong>
+              <span>{t('Anthropic 原生协议')}</span>
+            </div>
+            <p>{t('Claude Code 走 Anthropic 原生 Messages 协议，请配置 ANTHROPIC_BASE_URL=https://ztapi.vip（末尾不要加 /v1）与 ANTHROPIC_AUTH_TOKEN，通过 --model 指定公开模型 ID。')}</p>
+            <CodeSample label="Claude Code (macOS / Linux)" code={claudeCodePosixExample} />
+            <CodeSample label="Claude Code (PowerShell)" code={claudeCodeWindowsExample} />
+          </div>
+
+          <div className="docs-client-card">
+            <div className="docs-client-card__head">
+              <strong>Cursor / Cline / Roo Code</strong>
+              <span>{t('OpenAI 兼容协议')}</span>
+            </div>
+            <dl className="docs-facts">
+              <div><dt>{t('接口类型')}</dt><dd><code>OpenAI Compatible</code></dd></div>
+              <div><dt>Base URL</dt><dd><code>{BASE_URL}</code></dd></div>
+              <div><dt>{t('模型名称')}</dt><dd>{t('从模型市场复制完整公开模型 ID（如 zt-claude-sonnet-5、zt-gpt-5.4）手动填入自定义模型列表')}</dd></div>
+            </dl>
+            <p>{t('避坑提示：在 Cursor 中开启 Override OpenAI Base URL 时，仅对自定义填入的公开模型生效；Cursor Tab 代码补全属于官方私有订阅功能，不走自定义 API 网关。')}</p>
+          </div>
+
+          <div className="docs-client-card">
+            <div className="docs-client-card__head">
+              <strong>Cherry Studio / LobeChat / Dify</strong>
+              <span>{t('多协议直连')}</span>
+            </div>
+            <dl className="docs-facts">
+              <div><dt>{t('OpenAI 兼容地址')}</dt><dd><code>{BASE_URL}</code></dd></div>
+              <div><dt>{t('Anthropic 兼容地址')}</dt><dd><code>{ORIGIN}</code></dd></div>
+              <div><dt>{t('Gemini 原生地址')}</dt><dd><code>{ORIGIN}</code></dd></div>
+            </dl>
+            <p>{t('避坑提示：Cherry Studio 填写 OpenAI 地址时填 https://ztapi.vip/v1 即可（客户端会自动拼接 /chat/completions）；若末尾多加了 /chat/completions 会导致 404。支持直接点击“获取模型列表”自动拉取当前可用模型。')}</p>
+          </div>
+        </div>
       </DocsSection>
+
       <DocsSection title={t('Codex CLI / 桌面版')}>
         <p>{t('使用完整 Responses 配置接入 Codex，包含模型能力目录、联网搜索和网页读取。')}</p>
         <Link className="docs-model-link" to="/docs/codex">{t('查看 Codex 完整接入说明')}</Link>
       </DocsSection>
+
+      <DocsSection title={t('Python 示例')}>
+        <CodeSample label="Python" code={pythonExample} />
+      </DocsSection>
+
       <DocsSection title={t('选择正确的接口')}>
         <div className="docs-callout">
           <strong>{t('按模型支持页标注的调用地址接入')}</strong>
-          <p>{t('Responses-only 模型使用 /v1/responses；图片和视频模型使用各自的专用端点。')}</p>
+          <p>{t('Responses-only 模型使用 /v1/responses；图片和视频模型使用各自的专用端点；推理尚未开始即被上游拒绝的异常请求系统自动释放预占额度。')}</p>
         </div>
       </DocsSection>
     </>
@@ -211,10 +271,10 @@ function UserGuide() {
   const { t } = useLocale();
   const items = [
     ['1', '注册与登录', '注册只需账号和密码，邮箱可稍后补充并用于找回密码。'],
-    ['2', '充值余额', '创建 USDT 订单后按页面金额和地址付款，到账后自动入账并额外赠送 5% 使用额度。'],
-    ['3', '创建 API Key', '进入 API 密钥页面创建密钥并立即保存，后续无法再次查看完整密钥。'],
-    ['4', '选择模型', '在模型支持页查看当前可用模型、调用端点与实时售价。'],
-    ['5', '查看消费', '使用日志会记录模型、输入输出用量、费用、请求状态与时间。'],
+    ['2', '充值余额', '创建 USDT（TRC-20）订单后按页面唯一金额和地址付款，链上确认后自动入账并额外赠送 5% 使用额度（如充 10 U 到账 10.5 U）。'],
+    ['3', '创建 API Key', '进入 API 密钥页面创建密钥，密钥加密存储，后续可在密钥列表随时安全复制或重新生成。'],
+    ['4', '选择模型', '在模型支持页查看当前可用模型、调用端点与实时售价，一键复制完整模型 ID。'],
+    ['5', '查看消费与工单支持', '使用日志记录每次调用的模型、输入输出用量、实际结算费用与请求编号；遇到异常可在控制台「工单客服」免翻墙提交请求编号排查。'],
   ] as const;
   return (
     <>
@@ -246,20 +306,22 @@ function UserGuide() {
 function FaqPage() {
   const { t } = useLocale();
   const entries = [
-    ['请求返回 401 怎么办？', '检查 Authorization 是否为 Bearer 加空格再加 API Key，并确认密钥未被删除或禁用。'],
-    ['提示模型不存在或不可用怎么办？', '不要手写模型名称，请从模型支持页复制模型 ID，并确认使用了该模型标注的接口。'],
-    ['返回 429 是什么意思？', '请求过于频繁或上游线路限流。降低并发后重试；持续出现时联系 Telegram 客服并提供请求编号。'],
-    ['返回 5xx 或空内容怎么办？', '先用相同参数重试一次。若仍失败，请提供模型名、发生时间和请求编号，切勿发送 API Key。'],
-    ['充值后为什么没有立刻到账？', '订单有效期内按唯一金额付款。链上确认后系统自动入账；超时仍未到账请提供订单号和交易哈希。'],
-    ['费用是怎样计算的？', '以模型支持页的实时售价和上游返回的实际用量为准，使用日志中可查看每次调用费用。'],
-    ['API Key 忘记了怎么办？', '完整密钥只展示一次。无法找回时请删除旧密钥并创建新密钥。'],
+    ['请求返回 401 怎么办？', '检查 Authorization 是否为 Bearer 加空格再加 API Key（Claude Code 请检查 ANTHROPIC_AUTH_TOKEN），并确认密钥未被删除或禁用。'],
+    ['提示模型不存在或不可用怎么办？', '不要手写模型名称，请从模型市场或控制台模型支持页一键复制完整模型 ID，并确认使用了该模型支持的协议入口。'],
+    ['上游报错或未成功生成会被扣费吗？', '推理尚未开始即被上游拒绝（如 4xx 参数校验失败、429 限流或 503 通道暂不可用）时，系统自动释放预占额度不产生扣费；已进入流式生成或已有实际结算用量的异常，请附带请求编号提交站内工单核查。'],
+    ['国内无法访问 Telegram 时如何联系客服？', '登录控制台点击左侧「工单客服」（/console/support）即可免翻墙直连提交工单，附上请求编号后系统可自动关联调用日志诊断；海外或社群用户也可同步使用 Telegram 客服。'],
+    ['返回 429 是什么意思？', '请求过于频繁或上游线路限流。降低并发后重试；持续出现时可在控制台提交站内工单或联系 Telegram 客服并提供请求编号。'],
+    ['返回 5xx 或空内容怎么办？', '先用相同参数重试一次。若仍失败，请在站内工单提供模型名、发生时间和请求编号，切勿发送完整 API Key。'],
+    ['充值后为什么没有立刻到账？', '订单有效期内按唯一金额付款。链上确认后系统自动入账；超时仍未到账请通过站内工单或 Telegram 客服提供订单号和交易哈希。'],
+    ['费用是怎样计算的？', '以模型支持页的实时售价和上游返回的实际结算用量为准，使用日志中可逐笔查看输入、输出、缓存明细与本次扣费。'],
+    ['API Key 忘记了怎么办？', '新创建的密钥可在控制台密钥列表中直接点击复制，也可一键重新生成新密钥（旧密钥立即失效）。'],
   ] as const;
   return (
     <>
       <DocsHeading
         eyebrow={t('问题排查')}
         title={t('常见问题')}
-        summary={t('先按错误信息自查；仍无法解决时带上请求编号联系客服。')}
+        summary={t('先按错误信息自查；仍无法解决时带上请求编号通过站内工单（免翻墙）或 Telegram 联系客服。')}
       />
       <DocsSection title={t('常见问题与处理方式')}>
         <div className="docs-faq">
@@ -298,7 +360,10 @@ function ResourceDisclosure() {
       <DocsSection title={t('请求记录与人工核查')}>
         <p>{t('对模型表现、来源或计费有疑问时，请保留请求编号、公开模型 ID、发生时间、客户端版本和脱敏后的请求参数，通过客服申请人工核查。不要发送 API Key、账号凭据或敏感业务内容。')}</p>
         <p>{t('请求编号用于关联调用日志与人工核查，不是模型真实性证书。核查应区分可确认事实与尚未验证的上游信息；无法确认的事项应明确说明，模型自述或单次回答不能作为身份鉴定。')}</p>
-        <a className="docs-model-link" href="https://t.me/gan66" target="_blank" rel="noopener noreferrer">{t('联系 Telegram 客服')}</a>
+        <div className="docs-inline-links">
+          <Link className="docs-model-link" to="/console/support">{t('提交站内工单核查（免翻墙）')}</Link>
+          <a className="docs-model-link" href="https://t.me/gan66" target="_blank" rel="noopener noreferrer">{t('联系 Telegram 客服')}</a>
+        </div>
       </DocsSection>
       <DocsSection title={t('使用前的风险判断')}>
         <p>{t('请求可能经过上游中转。对敏感数据、合规或服务稳定性有严格要求时，请先确认适用的数据处理和服务条款，不要仅因价格较低或页面列出厂商名称就推断具备官方授权或数据保障。')}</p>
@@ -379,6 +444,37 @@ function CodeSample({ label, code }: { label: string; code: string }) {
   );
 }
 
+const sectionMeta: Record<DocSection, { title: string; description: string }> = {
+  integration: {
+    title: '集成指南 — Claude Code、Cursor、Cherry Studio 与 SDK 接入 | ZTAPI',
+    description: '3 分钟配置 Claude Code 原生 Anthropic 环境变量、Cursor / Cline / Roo Code、Cherry Studio 与 Python OpenAI SDK 接入 ZTAPI。',
+  },
+  codex: {
+    title: 'Codex 接入 — Responses 协议、联网搜索与一键脚本 | ZTAPI',
+    description: '使用 Responses 协议、模型能力目录与网关托管联网搜索接入 Codex CLI 与桌面版。',
+  },
+  api: {
+    title: 'API 手册 — 多协议公开端点与鉴权规范 | ZTAPI',
+    description: '查看 ZTAPI OpenAI /v1、Anthropic /v1/messages、Responses、Gemini /v1beta 及图片视频任务接口手册。',
+  },
+  'user-guide': {
+    title: '用户指南 — 注册、USDT 自动充值与密钥管理 | ZTAPI',
+    description: '从注册账号、USDT 自动充值获赠 5% 额度到创建 API Key、查看调用日志与站内工单支持的完整流程。',
+  },
+  faq: {
+    title: '常见问题 — 计费退费规则、错误码排查与免翻墙工单 | ZTAPI',
+    description: '快速排查 401/429/5xx 错误码，了解推理前拒绝自动释放预占规则与免翻墙站内工单客服流程。',
+  },
+  'resource-disclosure': {
+    title: '资源来源与价格说明 — 透明披露与官网参考价口径 | ZTAPI',
+    description: '公开披露上游资源类型、模型身份承诺边界、实际售价与官网参考价对比口径。',
+  },
+  license: {
+    title: '开源许可 — AGPL-3.0 声明与当前运行版本对应源码 | ZTAPI',
+    description: '查看 ZTAPI 基于 New API 的开源署名、AGPL-3.0 许可证与当前运行版本的对应公开源码。',
+  },
+};
+
 export function PublicDocsPage() {
   const { t } = useLocale();
   const { hash } = useLocation();
@@ -386,9 +482,19 @@ export function PublicDocsPage() {
   const active = sections.some((section) => section.id === params.section)
     ? params.section as DocSection
     : 'integration';
+
+  const currentMeta = sectionMeta[active];
+  usePublicPageMeta({
+    title: t(currentMeta.title),
+    description: t(currentMeta.description),
+    canonicalPath: `/docs/${active}`,
+  });
+
   useEffect(() => {
     if (active === 'codex' && hash === '#quick-launch') {
       document.getElementById('quick-launch')?.scrollIntoView({ block: 'start' });
+    } else if (active === 'integration' && hash === '#clients') {
+      document.getElementById('clients')?.scrollIntoView({ block: 'start' });
     }
   }, [active, hash]);
 
@@ -410,9 +516,13 @@ export function PublicDocsPage() {
             })}
           </nav>
           <Link className="docs-model-link" to="/models"><Boxes aria-hidden="true" size={17} />{t('查看模型目录')}</Link>
+          <Link className="docs-support" to="/console/support">
+            <Headset aria-hidden="true" size={17} />
+            <span><strong>{t('在线工单客服')}</strong><small>{t('免翻墙直连 · 请求编号核查')}</small></span>
+          </Link>
           <a className="docs-support" href="https://t.me/gan66" target="_blank" rel="noreferrer">
             <Send aria-hidden="true" size={17} />
-            <span><strong>{t('需要帮助？')}</strong><small>@gan66</small></span>
+            <span><strong>{t('Telegram 客服')}</strong><small>@gan66</small></span>
           </a>
         </aside>
         <article className="docs-article">

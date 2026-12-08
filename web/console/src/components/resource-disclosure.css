@@ -1,4 +1,6 @@
 .resource-disclosure {
+  scroll-margin-top: calc(var(--header-h) + 12px);
+  border-top: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-2);

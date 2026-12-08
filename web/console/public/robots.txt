@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+Allow: /models
+Allow: /docs/
+Allow: /llms.txt
+Disallow: /console/
+Disallow: /api/admin/
+Disallow: /api/auth/
+Disallow: /api/user/
+
+Sitemap: https://ztapi.vip/sitemap.xml

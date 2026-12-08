@@ -10,14 +10,14 @@ import { ModelsPage } from './ModelsPage';
 import { SupportedModelsPage } from './SupportedModelsPage';
 
 const statuses = ['green', 'standby', 'yellow', 'red', 'gray'] as const;
-const chinese = ['正常', '就绪', '波动', '异常', '待命'];
-const english = ['Operational', 'Ready', 'Degraded', 'Unavailable', 'Standby'];
+const chinese = ['正常', '就绪', '波动', '异常', '按需就绪'];
+const english = ['Operational', 'Ready', 'Degraded', 'Unavailable', 'On-demand ready'];
 const titles = [
   '24 小时内本模型实测连通正常',
   '所属通道活跃正常，本模型已验真待命',
   '近期存在调用异常波动',
   '当前线路熔断或异常中断',
-  '通道静默待命，近期暂无调用样本',
+  '通道在线正常，近期无调用样本时静默就绪',
 ];
 const pricingItem = {
   model_name: 'zt-gpt-connectivity', owner_by: '', description: '', quota_type: 0,

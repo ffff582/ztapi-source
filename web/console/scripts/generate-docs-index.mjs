@@ -5,14 +5,19 @@ const manifest = JSON.parse(await readFile(new URL('../src/features/docs/docs-ma
 const text = [
   '# ZTAPI',
   '',
-  '> Public documentation for the ZTAPI unified model API.',
+  '> Public documentation for the ZTAPI multi-protocol AI model gateway (OpenAI /v1, Anthropic /v1/messages, Responses, Gemini /v1beta).',
   '',
-  `Base URL: ${manifest.baseUrl}`,
-  'Authentication: Authorization: Bearer YOUR_ZTAPI_API_KEY',
+  `Base URL (OpenAI compatible): ${manifest.baseUrl}`,
+  `Anthropic Native Base URL (Claude Code): ${manifest.origin}`,
+  'Authentication: Authorization: Bearer YOUR_ZTAPI_API_KEY (or ANTHROPIC_AUTH_TOKEN for Claude Code)',
   '',
   '## Documentation',
   ...manifest.sections.map((section) => `- [${section.english}](${manifest.origin}${section.path})`),
   `- [Live models and pricing](${manifest.origin}/models)`,
+  '',
+  '## Mainstream clients',
+  `- Claude Code: set ANTHROPIC_BASE_URL="${manifest.origin}" and ANTHROPIC_AUTH_TOKEN, then run claude --model <public_model_id>.`,
+  `- Cursor / Cline / Roo Code / Cherry Studio: set OpenAI Base URL to ${manifest.baseUrl} and copy exact public model IDs from ${manifest.origin}/models.`,
   '',
   '## Public endpoints',
   ...manifest.endpoints.map(([method, path]) => `- ${method} ${path}`),
@@ -37,7 +42,47 @@ const text = [
   'Search and page reading use gateway-hosted tools; no client-side DeepSeek key is required.',
   'Each successful nonempty search or page read costs CNY 0.01; model tokens are billed separately.',
   'Explicit failures, empty results and find over cached page text have no tool fee.',
+  `In-site ticket support (no VPN required): ${manifest.origin}/console/support`,
   'For support, provide the request ID, model and time without credentials: https://t.me/gan66',
   '',
 ].join('\n');
 await writeFile(new URL('../public/llms.txt', import.meta.url), text, 'utf8');
+
+const robots = [
+  'User-agent: *',
+  'Allow: /',
+  'Allow: /models',
+  'Allow: /docs/',
+  'Allow: /llms.txt',
+  'Disallow: /console/',
+  'Disallow: /api/admin/',
+  'Disallow: /api/auth/',
+  'Disallow: /api/user/',
+  '',
+  `Sitemap: ${manifest.origin}/sitemap.xml`,
+  '',
+].join('\n');
+await writeFile(new URL('../public/robots.txt', import.meta.url), robots, 'utf8');
+
+const sitemapPaths = [
+  { path: '/', priority: '1.0', changefreq: 'daily' },
+  { path: '/models', priority: '0.9', changefreq: 'hourly' },
+  ...manifest.sections.map((section) => ({
+    path: section.path,
+    priority: section.id === 'integration' || section.id === 'codex' ? '0.9' : '0.7',
+    changefreq: 'weekly',
+  })),
+  { path: '/llms.txt', priority: '0.6', changefreq: 'weekly' },
+];
+
+const sitemap = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  ...sitemapPaths.map(
+    (entry) =>
+      `  <url><loc>${manifest.origin}${entry.path}</loc><changefreq>${entry.changefreq}</changefreq><priority>${entry.priority}</priority></url>`,
+  ),
+  '</urlset>',
+  '',
+].join('\n');
+await writeFile(new URL('../public/sitemap.xml', import.meta.url), sitemap, 'utf8');

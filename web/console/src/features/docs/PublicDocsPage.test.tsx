@@ -119,25 +119,42 @@ describe('public documentation', () => {
       writeText: async (text: string) => { copied = text; },
     } });
     renderDocs();
-    fireEvent.click(screen.getByRole('button', { name: '复制 Python 示例' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('已复制'));
-    expect(copied).toBe(document.querySelector('.docs-code pre code')?.textContent);
+    const pythonButton = screen.getByRole('button', { name: '复制 Python 示例' });
+    const pythonCode = pythonButton.closest('.docs-code')?.querySelector('pre code');
+    fireEvent.click(pythonButton);
+    await waitFor(() => expect(pythonButton.closest('.docs-code')?.querySelector('[role="status"]')).toHaveTextContent('已复制'));
+    expect(copied).toBe(pythonCode?.textContent);
     expect(copied).toContain('YOUR_MODEL_ID');
   });
 
   it('shows an actionable clipboard failure without claiming success', async () => {
     renderDocs();
-    fireEvent.click(screen.getByRole('button', { name: '复制 Python 示例' }));
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('复制失败，请手动选择代码'));
+    const pythonButton = screen.getByRole('button', { name: '复制 Python 示例' });
+    fireEvent.click(pythonButton);
+    await waitFor(() => expect(pythonButton.closest('.docs-code')?.querySelector('[role="status"]')).toHaveTextContent('复制失败，请手动选择代码'));
   });
 
   it('switches example prompt and document text to English', () => {
     renderDocs();
     fireEvent.click(screen.getByRole('button', { name: '切换到英文' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Integration guide' })).toBeVisible();
-    expect(document.querySelector('.docs-code pre code')).toHaveTextContent('Hello');
-    expect(document.querySelector('.docs-code pre code')).not.toHaveTextContent('你好');
-    expect(screen.getByRole('button', { name: 'Copy Python example' })).toBeVisible();
+    const pythonButton = screen.getByRole('button', { name: 'Copy Python example' });
+    const pythonCode = pythonButton.closest('.docs-code')?.querySelector('pre code');
+    expect(pythonCode).toHaveTextContent('Hello');
+    expect(pythonCode).not.toHaveTextContent('你好');
+    expect(pythonButton).toBeVisible();
+  });
+
+  it('orders Integration Guide first and provides Claude Code, Cursor, Cherry Studio, and domestic support guidance', () => {
+    renderDocs();
+    const nav = screen.getByRole('navigation', { name: '文档分类' });
+    const links = within(nav).getAllByRole('link');
+    expect(links[0]).toHaveTextContent('集成指南');
+    expect(screen.getByText('Claude Code')).toBeVisible();
+    expect(screen.getByText('Cursor / Cline / Roo Code')).toBeVisible();
+    expect(screen.getByText('Cherry Studio / LobeChat / Dify')).toBeVisible();
+    expect(screen.getByRole('button', { name: '复制 Claude Code (macOS / Linux) 示例' })).toBeVisible();
+    expect(screen.getByRole('link', { name: /在线工单客服/ })).toHaveAttribute('href', '/console/support');
   });
 
   it('publishes the public documentation index with the same endpoint and section manifest', () => {
@@ -156,6 +173,20 @@ describe('public documentation', () => {
     expect(index).toContain('/v1/video/generations/{task_id}');
     expect(index).toContain('Never silently substitute a different model');
     expect(index).toContain('model_catalog_url="https://ztapi.vip/codex/models"');
+
+    const robotsFile = resolve(process.cwd(), 'public/robots.txt');
+    expect(existsSync(robotsFile)).toBe(true);
+    const robots = readFileSync(robotsFile, 'utf8');
+    expect(robots).toContain('Allow: /models');
+    expect(robots).toContain('Disallow: /console/');
+    expect(robots).toContain('Sitemap: https://ztapi.vip/sitemap.xml');
+
+    const sitemapFile = resolve(process.cwd(), 'public/sitemap.xml');
+    expect(existsSync(sitemapFile)).toBe(true);
+    const sitemap = readFileSync(sitemapFile, 'utf8');
+    for (const loc of ['https://ztapi.vip/', 'https://ztapi.vip/models', 'https://ztapi.vip/docs/integration', 'https://ztapi.vip/docs/codex']) {
+      expect(sitemap).toContain(`<loc>${loc}</loc>`);
+    }
   });
 
   it('publishes complete Codex configuration with root live search and provider-scoped authenticated catalog', async () => {

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession } from '../../api/client';
@@ -55,6 +55,7 @@ function priceList(article: HTMLElement) {
 afterEach(() => {
   cleanup();
   clearAuthSession();
+  Reflect.deleteProperty(navigator, 'clipboard');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -151,6 +152,27 @@ describe('ZTAPI public model pricing', () => {
     const model = await screen.findByRole('article', { name: item.model_name });
     expect(within(model).queryByText(/官方 .* 折/)).not.toBeInTheDocument();
     expect(within(model).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
+  });
+
+  it('copies a model ID in one click without toggling the accordion open and renders supported protocol pills', async () => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => { copied = text; } },
+    });
+    const item = {
+      ...managedPublicPricing.data[0],
+      model_name: 'zt-claude-sonnet-5',
+      supported_endpoint_types: ['openai', 'anthropic'],
+    };
+    renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
+      ? statusResponse() : jsonResponse({ ...managedPublicPricing, data: [item] })));
+    const model = await screen.findByRole('article', { name: item.model_name });
+    expect(within(model).getByText('OpenAI /v1')).toBeVisible();
+    expect(within(model).getByText('Anthropic')).toBeVisible();
+    fireEvent.click(within(model).getByRole('button', { name: `复制 ${item.model_name}` }));
+    await waitFor(() => expect(copied).toBe('zt-claude-sonnet-5'));
+    expect(model.querySelector('details')).not.toHaveAttribute('open');
   });
 
   it('filters the public list by vendor tab, modality, and cross-vendor search without changing prices', async () => {

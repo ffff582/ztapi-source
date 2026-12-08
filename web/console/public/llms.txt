@@ -1,19 +1,24 @@
 # ZTAPI
 
-> Public documentation for the ZTAPI unified model API.
+> Public documentation for the ZTAPI multi-protocol AI model gateway (OpenAI /v1, Anthropic /v1/messages, Responses, Gemini /v1beta).
 
-Base URL: https://ztapi.vip/v1
-Authentication: Authorization: Bearer YOUR_ZTAPI_API_KEY
+Base URL (OpenAI compatible): https://ztapi.vip/v1
+Anthropic Native Base URL (Claude Code): https://ztapi.vip
+Authentication: Authorization: Bearer YOUR_ZTAPI_API_KEY (or ANTHROPIC_AUTH_TOKEN for Claude Code)
 
 ## Documentation
-- [API reference](https://ztapi.vip/docs/api)
 - [Integration guide](https://ztapi.vip/docs/integration)
 - [Codex setup with search and page reading](https://ztapi.vip/docs/codex)
+- [API reference](https://ztapi.vip/docs/api)
 - [User guide](https://ztapi.vip/docs/user-guide)
 - [Frequently asked questions](https://ztapi.vip/docs/faq)
 - [Resource sources and pricing](https://ztapi.vip/docs/resource-disclosure)
 - [Open-source license](https://ztapi.vip/docs/license)
 - [Live models and pricing](https://ztapi.vip/models)
+
+## Mainstream clients
+- Claude Code: set ANTHROPIC_BASE_URL="https://ztapi.vip" and ANTHROPIC_AUTH_TOKEN, then run claude --model <public_model_id>.
+- Cursor / Cline / Roo Code / Cherry Studio: set OpenAI Base URL to https://ztapi.vip/v1 and copy exact public model IDs from https://ztapi.vip/models.
 
 ## Public endpoints
 - GET /v1/models
@@ -57,4 +62,5 @@ Set web_search="live" at TOML root and model_catalog_url="https://ztapi.vip/code
 Search and page reading use gateway-hosted tools; no client-side DeepSeek key is required.
 Each successful nonempty search or page read costs CNY 0.01; model tokens are billed separately.
 Explicit failures, empty results and find over cached page text have no tool fee.
+In-site ticket support (no VPN required): https://ztapi.vip/console/support
 For support, provide the request ID, model and time without credentials: https://t.me/gan66

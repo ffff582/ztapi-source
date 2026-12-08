@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import postcss, { type AtRule, type Declaration, type Root, type Rule } from 'postcss';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -71,28 +71,38 @@ afterEach(() => {
 });
 
 describe('ZTAPI public homepage', () => {
-  it('shows the global source disclosure before the hero with a public explanation link', () => {
+  it('shows the global source disclosure beside the pricing proof section after the hero with a public explanation link', () => {
     renderHomePage();
+    const hero = screen.getByRole('region', { name: 'ZTAPI' });
     const notice = screen.getByRole('note', { name: '资源来源说明' });
     expect(within(notice).getByText('部分模型使用上游反代资源，并非全部为原厂 API 直连')).toBeVisible();
     expect(within(notice).getByRole('link', { name: '了解资源来源与价格说明' })).toHaveAttribute('href', '/docs/resource-disclosure');
-    expect(notice.compareDocumentPosition(screen.getByRole('region', { name: 'ZTAPI' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(hero.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('makes the brand the hero and shows the signed-in console as the product proof', async () => {
+  it('makes the brand the hero, enables 1-click Base URL copying, and shows the signed-in console as the product proof', async () => {
+    let copied = '';
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText: async (text: string) => { copied = text; } },
+    });
     renderHomePage();
 
     const hero = screen.getByRole('region', { name: 'ZTAPI' });
-    expect(within(hero).getByRole('heading', { level: 1, name: '一个接口，连接主流 AI 模型' })).toBeVisible();
+    expect(within(hero).getByRole('heading', { level: 1, name: '面向 Claude Code、Cursor 与 Codex 的多协议直连 AI 网关' })).toBeVisible();
     const heroTitle = hero.querySelector('.gateway-hero__title') as HTMLElement;
     expect(heroTitle).toBeVisible();
-    expect(heroTitle).toHaveTextContent('一个接口，连接主流 AI 模型');
+    expect(heroTitle).toHaveTextContent('面向 Claude Code、Cursor 与 Codex 的多协议直连 AI 网关');
     expect(hero.querySelector('.gateway-hero__visual')).toHaveAttribute('aria-label', 'ZTAPI 用户台预览');
     expect(within(hero).getByText('使用概览')).toBeVisible();
     expect(within(hero).getByText('当前余额')).toBeVisible();
     expect(within(hero).getByText('最近使用记录')).toBeVisible();
     expect(within(hero).getByRole('link', { name: '开始使用' })).toHaveAttribute('href', '/register');
     expect(within(hero).getByRole('link', { name: '查看模型价格' })).toHaveAttribute('href', '/models');
+    expect(within(hero).getByRole('link', { name: '3 分钟接入文档' })).toHaveAttribute('href', '/docs/integration');
+    fireEvent.click(within(hero).getByRole('button', { name: '复制 OpenAI 兼容 Base URL' }));
+    await waitFor(() => expect(copied).toBe('https://ztapi.vip/v1'));
+    await waitFor(() => expect(within(hero).getByRole('status')).toHaveTextContent('已复制'));
   });
 
   it('keeps one main landmark and stable public section targets', async () => {
@@ -116,16 +126,21 @@ describe('ZTAPI public homepage', () => {
     expect(screen.queryByRole('link', { name: 'ZTAPI 对应源码' })).toBeNull();
   });
 
-  it('makes the top-up promotion and Telegram support visible before the model catalog', () => {
+  it('makes the top-up promotion, domestic ticket support, and Telegram support visible before the model catalog', () => {
     renderHomePage();
 
     const promotion = screen.getByRole('region', { name: '充值福利' });
     expect(within(promotion).getByText('充值即赠 5% 使用额度')).toBeVisible();
-    expect(within(promotion).getByText('充值 100 U，到账可用 105 U')).toBeVisible();
+    expect(within(promotion).getByText('USDT 自动充值即赠 5% 可用额度（如充 10 U 到账 10.5 U），链上确认自动入账')).toBeVisible();
+    expect(within(promotion).getByRole('link', { name: '在线工单客服（免翻墙）' })).toHaveAttribute(
+      'href',
+      '/console/support',
+    );
     expect(within(promotion).getByRole('link', { name: '联系 Telegram 客服' })).toHaveAttribute(
       'href',
       'https://t.me/gan66',
     );
+    expect(document.body.textContent ?? '').not.toMatch(/微信|支付宝/);
   });
 
   it('links every public navigation item to a usable destination', async () => {
@@ -135,7 +150,8 @@ describe('ZTAPI public homepage', () => {
       ['模型市场', '/models'],
       ['API 文档', '/docs/integration'],
       ['快速接入', '/#quickstart'],
-      ['支持', 'https://t.me/gan66'],
+      ['工单客服', '/console/support'],
+      ['用户交流群', 'https://t.me/ztapivip'],
       ['登录', '/login'],
       ['开始使用', '/register'],
     ];

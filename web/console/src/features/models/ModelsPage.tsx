@@ -1,5 +1,6 @@
-import { ChevronDown, Cpu, Search, TriangleAlert } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { Check, ChevronDown, Copy, Cpu, Search, TriangleAlert } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiClient } from '../../api/client';
 import {
   getPublicModelFamily,
@@ -12,6 +13,8 @@ import {
 import { PublicHeader } from '../../components/layout/PublicHeader';
 import { ResourceDisclosureNotice } from '../../components/ResourceDisclosureNotice';
 import { useLocale } from '../../i18n/locale';
+import { copyTextToClipboard } from '../../utils/clipboard';
+import { usePublicPageMeta } from '../../utils/pageMeta';
 import {
   groupCatalogByVendor,
   normalizeVendorGroupKey,
@@ -70,6 +73,28 @@ function primaryPrices(prices: ModelPriceDetail[]) {
   return [input, output].filter((price): price is ModelPriceDetail => Boolean(price));
 }
 
+const endpointBadges: Record<string, string> = {
+  openai: 'OpenAI /v1',
+  'openai-response': 'Responses',
+  responses: 'Responses',
+  anthropic: 'Anthropic',
+  gemini: 'Gemini',
+  embeddings: 'Embeddings',
+  images: 'Images',
+  'image-generation': 'Images',
+  'video-tasks': 'Video',
+};
+
+function resolveProtocolBadges(model: PricingModel): string[] {
+  const raw = model.supported_endpoint_types ?? [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    const label = endpointBadges[item.toLowerCase()];
+    if (label) seen.add(label);
+  }
+  return [...seen].slice(0, 3);
+}
+
 export function ModelsPage() {
   const { t } = useLocale();
   const [pricing, setPricing] = useState<PricingEnvelope | null>(null);
@@ -81,6 +106,35 @@ export function ModelsPage() {
   const [query, setQuery] = useState('');
   const [selectedVendor, setSelectedVendor] = useState('');
   const [modality, setModality] = useState<ModelModalityFilter>('all');
+  const [copiedModel, setCopiedModel] = useState<string | null>(null);
+  const copyResetRef = useRef<number | null>(null);
+
+  usePublicPageMeta({
+    title: t('模型与价格 — 实时公开目录、输入输出与缓存单价对比 | ZTAPI'),
+    description: t('按厂商与模型类型查询 ZTAPI 实时公开模型目录，对比输入、输出、缓存单价与官网参考价，支持人民币参考换算与一键复制模型 ID。'),
+    canonicalPath: '/models',
+  });
+
+  useEffect(() => {
+    return () => {
+      if (copyResetRef.current !== null) {
+        window.clearTimeout(copyResetRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyModel(modelName: string) {
+    if (copyResetRef.current !== null) {
+      window.clearTimeout(copyResetRef.current);
+    }
+    try {
+      await copyTextToClipboard(modelName);
+      setCopiedModel(modelName);
+      copyResetRef.current = window.setTimeout(() => setCopiedModel(null), 2000);
+    } catch {
+      setCopiedModel(null);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -167,14 +221,15 @@ export function ModelsPage() {
     <div className="models-page">
       <PublicHeader />
       <main>
-        <ResourceDisclosureNotice />
         <section className="models-masthead">
           <div className="public-shell models-masthead__inner">
             <p className="console-eyebrow">{t('实时公开目录')}</p>
             <h1>{t('模型与价格')}</h1>
-            <p>{t('按模型查价格，按规格看明细。')}</p>
+            <p>{t('按模型查价格，按规格看明细，一键复制标准公开模型 ID 即可接入。')}</p>
           </div>
         </section>
+
+        <ResourceDisclosureNotice />
 
         <section className="models-catalog public-shell" aria-label={t('公开模型目录')}>
           <aside className="catalog-offer" aria-label={t('价格说明')}>
@@ -281,14 +336,36 @@ export function ModelsPage() {
                   const quoted = model.official_reference?.kind === 'supplier_quoted_official';
                   const discount = quoted ? null : modelOfficialDiscount(prices);
                   const referenceLabel = quoted ? '报价表官网基准' : '官网参考价';
+                  const protocols = resolveProtocolBadges(model);
+                  const isCopied = copiedModel === model.model_name;
                   return (
                     <article className={`catalog-model${model.image_sale ? ' catalog-model--image-sale' : ''}`} key={model.model_name} aria-label={model.model_name}>
                       <details>
                         <summary>
                           <span className="catalog-model__identity">
-                            <code>{model.model_name}</code>
-                            <ModelConnectivityBadge status={model.connectivity_status} />
-                            <span>{t(modalityFilters.find((item) => item.id === modelModality(model))?.label ?? '文本模型')}</span>
+                            <span className="catalog-model__title-row">
+                              <code>{model.model_name}</code>
+                              <button
+                                type="button"
+                                className="catalog-model__copy-btn"
+                                onClick={(event) => {
+                                  event.preventDefault();
+                                  event.stopPropagation();
+                                  void handleCopyModel(model.model_name);
+                                }}
+                                aria-label={t('复制 {{name}}', { name: model.model_name })}
+                                title={t('复制 {{name}}', { name: model.model_name })}
+                              >
+                                {isCopied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+                              </button>
+                            </span>
+                            <span className="catalog-model__meta-row">
+                              <ModelConnectivityBadge status={model.connectivity_status} />
+                              <span>{t(modalityFilters.find((item) => item.id === modelModality(model))?.label ?? '文本模型')}</span>
+                              {protocols.map((protocol) => (
+                                <span className="catalog-model__protocol" key={protocol}>{protocol}</span>
+                              ))}
+                            </span>
                           </span>
                           <span className="catalog-model__preview">
                             {headlinePrices.map((price) => (
@@ -303,6 +380,19 @@ export function ModelsPage() {
                           </span>
                         </summary>
                         <div className="catalog-model__detail">
+                          <div className="catalog-model__detail-actions">
+                            <button
+                              type="button"
+                              className="catalog-model__detail-copy"
+                              onClick={() => void handleCopyModel(model.model_name)}
+                            >
+                              {isCopied ? <Check aria-hidden="true" size={14} /> : <Copy aria-hidden="true" size={14} />}
+                              <span>{isCopied ? t('{{name}} 已复制', { name: model.model_name }) : t('复制模型 ID')}</span>
+                            </button>
+                            <Link className="catalog-model__detail-guide" to="/docs/integration#clients">
+                              {t('客户端接入配置')}
+                            </Link>
+                          </div>
                           {model.description && <p>{model.description}</p>}
                           {model.image_sale ? (
                             <ImageSalePricing name={model.model_name} sale={model.image_sale} display={display} />

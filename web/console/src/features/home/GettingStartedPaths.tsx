@@ -12,6 +12,12 @@ type GettingStartedPath = {
 
 const paths: GettingStartedPath[] = [
   {
+    label: 'Claude Code / Cursor 接入',
+    description: '复制原生环境变量或 Base URL，3 分钟跑通主流开发工具。',
+    to: '/docs/integration#clients',
+    icon: PlayCircle,
+  },
+  {
     label: 'Codex 一键启动脚本',
     description: '下载脚本或复制启动命令，隐藏输入你的 ZTAPI Key。',
     to: '/docs/codex#quick-launch',
