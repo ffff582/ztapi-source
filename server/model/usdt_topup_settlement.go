@@ -109,7 +109,7 @@ func SettleUSDTTopUp(transfer TRC20Transfer, settledAt time.Time) (*USDTSettleme
 		}
 
 		var user User
-		userQuery := tx.Where("id = ?", order.UserID)
+		userQuery := tx.Unscoped().Where("id = ?", order.UserID)
 		if tx.Dialector.Name() != "sqlite" {
 			userQuery = userQuery.Clauses(clause.Locking{Strength: "UPDATE"})
 		}
@@ -163,7 +163,7 @@ func SettleUSDTTopUp(transfer TRC20Transfer, settledAt time.Time) (*USDTSettleme
 		if err := tx.Create(&bonusLedger).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&User{}).Where("id = ?", user.Id).Updates(balanceLedgerUserUpdates(user, nextBalance, false)).Error; err != nil {
+		if err := tx.Unscoped().Model(&User{}).Where("id = ?", user.Id).Updates(balanceLedgerUserUpdates(user, nextBalance, false)).Error; err != nil {
 			return err
 		}
 

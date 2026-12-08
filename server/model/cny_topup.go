@@ -307,7 +307,7 @@ func cnyLock(tx *gorm.DB) *gorm.DB {
 
 func writeCNYTopUpLedger(tx *gorm.DB, order *CNYTopUpOrder, delta int64, operator int, source string, now time.Time) error {
 	var user User
-	if err := cnyLock(tx).First(&user, order.UserID).Error; err != nil {
+	if err := cnyLock(tx.Unscoped()).First(&user, order.UserID).Error; err != nil {
 		return err
 	}
 	after, err := checkedBalanceLedgerSum(int64(user.Quota), delta)
@@ -319,7 +319,7 @@ func writeCNYTopUpLedger(tx *gorm.DB, order *CNYTopUpOrder, delta int64, operato
 	if err := tx.Create(&ledger).Error; err != nil {
 		return err
 	}
-	res := tx.Model(&User{}).Where("id = ? AND quota = ?", user.Id, user.Quota).Updates(balanceLedgerUserUpdates(user, after, false))
+	res := tx.Unscoped().Model(&User{}).Where("id = ? AND quota = ?", user.Id, user.Quota).Updates(balanceLedgerUserUpdates(user, after, false))
 	if res.Error != nil {
 		return res.Error
 	}

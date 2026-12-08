@@ -69,6 +69,15 @@ func TestAliasModelRoutesAcceptNativeAnthropicAndGeminiCredentials(t *testing.T)
 			},
 		},
 		{
+			name:         "v1beta/models/:model retrieve single Gemini model",
+			target:       "/v1beta/models/zt-gpt-5.5",
+			wantProtocol: "gemini",
+			wantBody:     `"supportedGenerationMethods"`,
+			configure: func(r *http.Request, key string) {
+				r.Header.Set("x-goog-api-key", key)
+			},
+		},
+		{
 			name:         "v1beta/openai/models retrieve single model",
 			target:       "/v1beta/openai/models/zt-gpt-5.5",
 			wantProtocol: "openai",

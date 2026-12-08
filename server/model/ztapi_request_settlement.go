@@ -1089,7 +1089,7 @@ func ztapiUpstreamRejectedBeforeInference(status int) bool {
 	if status >= 400 && status < 500 {
 		return true
 	}
-	return status == http.StatusServiceUnavailable
+	return status == http.StatusNotImplemented || status == http.StatusServiceUnavailable
 }
 
 // ReleaseZTAPIDispatchedRejectedSettlement returns a reservation whose request was

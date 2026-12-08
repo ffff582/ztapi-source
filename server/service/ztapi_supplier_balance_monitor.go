@@ -47,6 +47,7 @@ var (
 
 var (
 	ztapiLastSupplierBalancePollUnix atomic.Int64
+	ztapiSupplierXcloudCursor        atomic.Uint64
 	ztapiSupplierAlertMu             sync.Mutex
 	ztapiSupplierLowAlertSentUnix    = map[string]int64{}
 	ztapiSupplierQuotaAlertSentUnix  = map[int]int64{}
@@ -469,7 +470,14 @@ func CheckZTAPISupplierBalancesOnce(
 	if err := db.WithContext(ctx).Model(&model.Channel{}).Where("status = ?", common.ChannelStatusEnabled).Order("id ASC").Pluck("id", &ids).Error; err != nil {
 		return sentCount, err
 	}
-	xcloudProbedThisCycle := 0
+	type xcloudProbeCandidate struct {
+		channelID   int
+		channelName string
+		base        string
+		apiKey      string
+		dedupKey    string
+	}
+	var xcloudCandidates []xcloudProbeCandidate
 	for _, id := range ids {
 		ch, err := model.GetChannelById(id, true)
 		if err != nil || ch == nil {
@@ -503,67 +511,82 @@ func CheckZTAPISupplierBalancesOnce(
 				if unlimitedUntil > now.Unix() {
 					continue
 				}
-				// Space out token usage reads gently so margin collectors never see 429 bursts.
-				if xcloudProbedThisCycle >= 2 {
-					continue
-				}
-				xcloudProbedThisCycle++
-
-				reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
-				req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, base+"/api/usage/token/", nil)
-				if reqErr != nil {
-					cancel()
-					continue
-				}
-				req.Header.Set("Accept", "application/json")
-				req.Header.Set("Authorization", "Bearer "+k)
-				resp, doErr := client.Do(req)
-				if doErr != nil {
-					cancel()
-					continue
-				}
-				raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 65536))
-				resp.Body.Close()
-				cancel()
-				if readErr != nil || resp.StatusCode != http.StatusOK {
-					continue
-				}
-				var env struct {
-					Success bool `json:"success"`
-					Data    struct {
-						UnlimitedQuota bool  `json:"unlimited_quota"`
-						TotalAvailable int64 `json:"total_available"`
-					} `json:"data"`
-				}
-				if common.Unmarshal(raw, &env) != nil || !env.Success {
-					continue
-				}
-				if env.Data.UnlimitedQuota {
-					ztapiSupplierAlertMu.Lock()
-					ztapiSupplierUnlimitedUntilUnix[dedupKey] = now.Add(ztapiSupplierUnlimitedCacheTTL).Unix()
-					ztapiSupplierAlertMu.Unlock()
-					continue
-				}
-				availUSD := float64(env.Data.TotalAvailable) / 1000000.0
-				if availUSD >= usdThreshold*1.1 {
-					clearSupplierLowAlertIfHealthy(dedupKey)
-					continue
-				}
-				if availUSD >= usdThreshold {
-					continue
-				}
-				if !shouldSendSupplierLowAlert(dedupKey, now) {
-					continue
-				}
-				text := fmt.Sprintf("【ZTAPI 上游余额低水位提醒】\n通道：%s（编号 %d）\n当前令牌可用额度：%.2f USD（预警阈值：%.2f USD）\n时间（北京时间）：%s\n\n建议处理：请及时为该上游令牌或账户补充额度，避免耗尽后触发 403 拒单（12 小时内静音防刷屏）。",
-					ch.Name, ch.Id, availUSD, usdThreshold, now.In(ztapiBeijingTime).Format("2006-01-02 15:04:05"))
-				ok, _, _ := sendZTAPITelegramTextWithOptions(ctx, cfg, text, true)
-				if ok {
-					sentCount++
-				} else {
-					rollbackSupplierLowAlertOnSendFailure(dedupKey, now.Unix())
-				}
+				xcloudCandidates = append(xcloudCandidates, xcloudProbeCandidate{
+					channelID:   ch.Id,
+					channelName: ch.Name,
+					base:        base,
+					apiKey:      k,
+					dedupKey:    dedupKey,
+				})
 			}
+		}
+	}
+	// Space out token usage reads gently (at most 2 per cycle) while rotating a
+	// round-robin cursor across all finite-quota Xcloud keys so higher-ID channels
+	// are never starved behind lower-ID channels.
+	probeBudget := len(xcloudCandidates)
+	if probeBudget > 2 {
+		probeBudget = 2
+	}
+	startIdx := 0
+	if probeBudget > 0 {
+		startIdx = int((ztapiSupplierXcloudCursor.Add(uint64(probeBudget)) - uint64(probeBudget)) % uint64(len(xcloudCandidates)))
+	}
+	for offset := 0; offset < probeBudget; offset++ {
+		cand := xcloudCandidates[(startIdx+offset)%len(xcloudCandidates)]
+		reqCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodGet, cand.base+"/api/usage/token/", nil)
+		if reqErr != nil {
+			cancel()
+			continue
+		}
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("Authorization", "Bearer "+cand.apiKey)
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			cancel()
+			continue
+		}
+		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 65536))
+		resp.Body.Close()
+		cancel()
+		if readErr != nil || resp.StatusCode != http.StatusOK {
+			continue
+		}
+		var env struct {
+			Success bool `json:"success"`
+			Data    struct {
+				UnlimitedQuota bool  `json:"unlimited_quota"`
+				TotalAvailable int64 `json:"total_available"`
+			} `json:"data"`
+		}
+		if common.Unmarshal(raw, &env) != nil || !env.Success {
+			continue
+		}
+		if env.Data.UnlimitedQuota {
+			ztapiSupplierAlertMu.Lock()
+			ztapiSupplierUnlimitedUntilUnix[cand.dedupKey] = now.Add(ztapiSupplierUnlimitedCacheTTL).Unix()
+			ztapiSupplierAlertMu.Unlock()
+			continue
+		}
+		availUSD := float64(env.Data.TotalAvailable) / 1000000.0
+		if availUSD >= usdThreshold*1.1 {
+			clearSupplierLowAlertIfHealthy(cand.dedupKey)
+			continue
+		}
+		if availUSD >= usdThreshold {
+			continue
+		}
+		if !shouldSendSupplierLowAlert(cand.dedupKey, now) {
+			continue
+		}
+		text := fmt.Sprintf("【ZTAPI 上游余额低水位提醒】\n通道：%s（编号 %d）\n当前令牌可用额度：%.2f USD（预警阈值：%.2f USD）\n时间（北京时间）：%s\n\n建议处理：请及时为该上游令牌或账户补充额度，避免耗尽后触发 403 拒单（12 小时内静音防刷屏）。",
+			cand.channelName, cand.channelID, availUSD, usdThreshold, now.In(ztapiBeijingTime).Format("2006-01-02 15:04:05"))
+		ok, _, _ := sendZTAPITelegramTextWithOptions(ctx, cfg, text, true)
+		if ok {
+			sentCount++
+		} else {
+			rollbackSupplierLowAlertOnSendFailure(cand.dedupKey, now.Unix())
 		}
 	}
 	return sentCount, nil

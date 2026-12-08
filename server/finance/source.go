@@ -87,7 +87,7 @@ func (r *Reader) Load(ctx context.Context, before time.Time) (Snapshot, error) {
 	if !r.cachedAt.IsZero() && time.Since(r.cachedAt) < 15*time.Second && r.before.Equal(before) {
 		return r.cached, nil
 	}
-	s := Snapshot{QuotaPerUnit: r.QuotaPerUnit, SourceCommit: r.SourceCommit}
+	s := Snapshot{AsOf: before, QuotaPerUnit: r.QuotaPerUnit, SourceCommit: r.SourceCommit}
 	err := r.DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if e := boundedSlice(tx, "users", "id,username,role,deleted_at", "id ASC", &s.Users, ""); e != nil {
 			return e

@@ -222,18 +222,13 @@ func ReconcileZTAPIXcloudPendingOnce(ctx context.Context, db *gorm.DB, client *h
 	if ctx == nil || db == nil || client == nil {
 		return 0, errors.New("invalid auto-reconcile arguments")
 	}
-	var candidates []model.ZTAPIRequestSettlement
-	if err := db.WithContext(ctx).
-		Where("status = ? AND created_at <= ? AND created_at >= ?",
-			model.ZTAPISettlementPending,
-			now.Add(-ztapiXcloudAutoReconcileMinAge),
-			now.Add(-ztapiXcloudAutoReconcileLookback)).
-		Order("id ASC").Limit(100).Find(&candidates).Error; err != nil {
-		return 0, err
-	}
-	if len(candidates) == 0 {
-		return 0, nil
-	}
+	const (
+		reconcilePageSize   = 100
+		maxXcloudEvaluated  = 100
+		maxPendingScanPages = 50
+	)
+	minCreatedAt := now.Add(-ztapiXcloudAutoReconcileLookback)
+	maxCreatedAt := now.Add(-ztapiXcloudAutoReconcileMinAge)
 
 	type channelCred struct {
 		baseURL string
@@ -297,158 +292,183 @@ func ReconcileZTAPIXcloudPendingOnce(ctx context.Context, db *gorm.DB, client *h
 	}
 
 	resolved := 0
+	xcloudEvaluated := 0
 	var errs []error
-	for _, row := range candidates {
-		if row.MissingDimensionsJSON != model.ZTAPIMissingUpstreamBillingUnconfirmed &&
-			row.MissingDimensionsJSON != `["usage_zero_unconfirmed"]` &&
-			row.MissingDimensionsJSON != `["upstream_usage_missing"]` {
-			continue
+	lastID := uint(0)
+	for page := 0; page < maxPendingScanPages && xcloudEvaluated < maxXcloudEvaluated; page++ {
+		var candidates []model.ZTAPIRequestSettlement
+		if err := db.WithContext(ctx).
+			Where("status = ? AND created_at <= ? AND created_at >= ? AND id > ?",
+				model.ZTAPISettlementPending,
+				maxCreatedAt,
+				minCreatedAt,
+				lastID).
+			Order("id ASC").Limit(reconcilePageSize).Find(&candidates).Error; err != nil {
+			return resolved, err
 		}
-		var attempts []model.ZTAPIRequestAttempt
-		if err := db.WithContext(ctx).Where("settlement_id = ?", row.ID).Order("attempt ASC").Find(&attempts).Error; err != nil || len(attempts) == 0 || len(attempts) > 2 {
-			continue
+		if len(candidates) == 0 {
+			break
 		}
+		for _, row := range candidates {
+			lastID = row.ID
+			if xcloudEvaluated >= maxXcloudEvaluated {
+				break
+			}
+			if row.MissingDimensionsJSON != model.ZTAPIMissingUpstreamBillingUnconfirmed &&
+				row.MissingDimensionsJSON != `["usage_zero_unconfirmed"]` &&
+				row.MissingDimensionsJSON != `["upstream_usage_missing"]` {
+				continue
+			}
+			var attempts []model.ZTAPIRequestAttempt
+			if err := db.WithContext(ctx).Where("settlement_id = ?", row.ID).Order("attempt ASC").Find(&attempts).Error; err != nil || len(attempts) == 0 || len(attempts) > 2 {
+				continue
+			}
 
-		allXcloud := true
-		allNoCharge := true
-		var noChargeAttempts []model.ZTAPINoChargeAttempt
-		var billedAttempt *model.ZTAPIRequestAttempt
-		var billedRow *xcloudTokenLogRow
+			allXcloud := true
+			allNoCharge := true
+			var noChargeAttempts []model.ZTAPINoChargeAttempt
+			var billedAttempt *model.ZTAPIRequestAttempt
+			var billedRow *xcloudTokenLogRow
 
-		for i := range attempts {
-			a := &attempts[i]
-			if a.SafetyOutcome || strings.TrimSpace(a.UpstreamRequestID) == "" {
-				allXcloud = false
-				break
-			}
-			cred := getChannelCred(a.ChannelID, a.CredentialVersion)
-			if cred == nil {
-				allXcloud = false
-				break
-			}
-			stmt := getStatement(cred)
-			if stmt.err != nil {
-				allXcloud = false
-				break
-			}
-			matches := stmt.byRequestID[a.UpstreamRequestID]
-			if len(matches) > 1 {
-				allXcloud = false
-				break
-			}
-			if len(matches) == 1 {
-				m := matches[0]
-				if isXcloudZeroChargeLogRow(m) {
+			for i := range attempts {
+				a := &attempts[i]
+				if a.SafetyOutcome || strings.TrimSpace(a.UpstreamRequestID) == "" {
+					allXcloud = false
+					break
+				}
+				cred := getChannelCred(a.ChannelID, a.CredentialVersion)
+				if cred == nil {
+					allXcloud = false
+					break
+				}
+				stmt := getStatement(cred)
+				if stmt.err != nil {
+					allXcloud = false
+					break
+				}
+				matches := stmt.byRequestID[a.UpstreamRequestID]
+				if len(matches) > 1 {
+					allXcloud = false
+					break
+				}
+				if len(matches) == 1 {
+					m := matches[0]
+					if isXcloudZeroChargeLogRow(m) {
+						noChargeAttempts = append(noChargeAttempts, model.ZTAPINoChargeAttempt{
+							Attempt:               a.Attempt,
+							ChannelID:             a.ChannelID,
+							CredentialVersion:     a.CredentialVersion,
+							UpstreamRequestID:     a.UpstreamRequestID,
+							VerificationReference: fmt.Sprintf("xcloud:/api/log/token:id=%d:type=%d:quota=0", m.ID, m.Type),
+						})
+						continue
+					}
+					if m.Type == ztapiXcloudLogTypeConsume && m.Quota > 0 && len(attempts) == 1 {
+						allNoCharge = false
+						billedAttempt = a
+						billedRow = &m
+						continue
+					}
+					allXcloud = false
+					break
+				}
+				// len(matches) == 0: only treat as absent zero-charge after 15m AND
+				// when the visible statement window covers timestamps older than this request.
+				reqUnix := row.CreatedAt.Unix()
+				windowCoversRequest := stmt.oldestUnix > 0 && stmt.oldestUnix <= reqUnix && stmt.newestUnix >= reqUnix
+				if now.Sub(row.CreatedAt) >= ztapiXcloudAutoReconcileAbsentAge && windowCoversRequest {
 					noChargeAttempts = append(noChargeAttempts, model.ZTAPINoChargeAttempt{
 						Attempt:               a.Attempt,
 						ChannelID:             a.ChannelID,
 						CredentialVersion:     a.CredentialVersion,
 						UpstreamRequestID:     a.UpstreamRequestID,
-						VerificationReference: fmt.Sprintf("xcloud:/api/log/token:id=%d:type=%d:quota=0", m.ID, m.Type),
+						VerificationReference: fmt.Sprintf("xcloud:/api/log/token:absent_15m:window=%d..%d", stmt.oldestUnix, stmt.newestUnix),
 					})
-					continue
-				}
-				if m.Type == ztapiXcloudLogTypeConsume && m.Quota > 0 && len(attempts) == 1 {
-					allNoCharge = false
-					billedAttempt = a
-					billedRow = &m
 					continue
 				}
 				allXcloud = false
 				break
 			}
-			// len(matches) == 0: only treat as absent zero-charge after 15m AND
-			// when the visible statement window covers timestamps older than this request.
-			reqUnix := row.CreatedAt.Unix()
-			windowCoversRequest := stmt.oldestUnix > 0 && stmt.oldestUnix <= reqUnix && stmt.newestUnix >= reqUnix
-			if now.Sub(row.CreatedAt) >= ztapiXcloudAutoReconcileAbsentAge && windowCoversRequest {
-				noChargeAttempts = append(noChargeAttempts, model.ZTAPINoChargeAttempt{
-					Attempt:               a.Attempt,
-					ChannelID:             a.ChannelID,
-					CredentialVersion:     a.CredentialVersion,
-					UpstreamRequestID:     a.UpstreamRequestID,
-					VerificationReference: fmt.Sprintf("xcloud:/api/log/token:absent_15m:window=%d..%d", stmt.oldestUnix, stmt.newestUnix),
+
+			if !allXcloud {
+				continue
+			}
+			xcloudEvaluated++
+
+			if allNoCharge && len(noChargeAttempts) == len(attempts) {
+				proof := model.ZTAPINoChargeProof{
+					Source:                "xcloud-auto-reconciler",
+					ProofID:               "xcloud-auto-nocharge:" + row.OperationID,
+					VerificationReference: "automated Xcloud /api/log/token zero-charge verification",
+					Attempts:              noChargeAttempts,
+				}
+				if _, err := model.ResolveZTAPIPendingNoChargeSystem(row.ID, proof); err != nil {
+					if !errors.Is(err, model.ErrZTAPISettlementPending) && !errors.Is(err, model.ErrZTAPISettlementConflict) {
+						errs = append(errs, err)
+					}
+				} else {
+					resolved++
+				}
+				continue
+			}
+
+			if billedAttempt != nil && billedRow != nil {
+				quantities, semantic, ok := extractXcloudQuantities(row, *billedRow)
+				if !ok {
+					continue
+				}
+				sub := model.ZTAPIAttemptBillingSubmission{
+					Source:            "xcloud-auto-reconciler",
+					ProofID:           fmt.Sprintf("xcloud-auto-billed:%s:%d", row.OperationID, billedRow.ID),
+					RequestID:         row.RequestID,
+					UserID:            row.UserID,
+					Attempt:           billedAttempt.Attempt,
+					ChannelID:         billedAttempt.ChannelID,
+					CredentialVersion: billedAttempt.CredentialVersion,
+					UpstreamRequestID: billedAttempt.UpstreamRequestID,
+					UpstreamBillID:    fmt.Sprintf("xcloud-log-%d", billedRow.ID),
+					Kind:              "billed",
+					UsageSemantic:     semantic,
+					Usage:             quantities,
+					EvidenceReference: fmt.Sprintf("xcloud:/api/log/token:id=%d:quota=%d", billedRow.ID, billedRow.Quota),
+				}
+				priced, err := PriceZTAPIAttemptBilling(row, sub)
+				if err != nil || int64(priced.ConsumeLog.Quota) > row.ReservedQuota {
+					continue
+				}
+				dimsRaw, dimsErr := common.Marshal(priced.Dimensions)
+				usageRaw, usageErr := common.Marshal(map[string]any{
+					"prompt_tokens":     priced.ConsumeLog.PromptTokens,
+					"completion_tokens": priced.ConsumeLog.CompletionTokens,
+					"total_tokens":      priced.ConsumeLog.PromptTokens + priced.ConsumeLog.CompletionTokens,
+					"usage_semantic":    semantic,
+					"usage_source":      "xcloud_reconciled",
 				})
-				continue
+				if dimsErr != nil || usageErr != nil {
+					continue
+				}
+				if _, err := model.FinalizeZTAPIPendingReconciledSettlement(
+					row.OperationID,
+					row.MissingDimensionsJSON,
+					int64(priced.ConsumeLog.Quota),
+					string(usageRaw),
+					string(dimsRaw),
+					model.ZTAPISettlementEvidence{
+						FinalAttempt: billedAttempt.Attempt,
+						ConsumeLog:   priced.ConsumeLog,
+					},
+				); err != nil {
+					if !errors.Is(err, model.ErrZTAPISettlementPending) && !errors.Is(err, model.ErrZTAPISettlementConflict) {
+						errs = append(errs, err)
+					}
+				} else {
+					_, _ = model.ProcessPendingZTAPISettlementLogs(1)
+					resolved++
+				}
 			}
-			allXcloud = false
+		}
+		if len(candidates) < reconcilePageSize {
 			break
-		}
-
-		if !allXcloud {
-			continue
-		}
-
-		if allNoCharge && len(noChargeAttempts) == len(attempts) {
-			proof := model.ZTAPINoChargeProof{
-				Source:                "xcloud-auto-reconciler",
-				ProofID:               "xcloud-auto-nocharge:" + row.OperationID,
-				VerificationReference: "automated Xcloud /api/log/token zero-charge verification",
-				Attempts:              noChargeAttempts,
-			}
-			if _, err := model.ResolveZTAPIPendingNoChargeSystem(row.ID, proof); err != nil {
-				if !errors.Is(err, model.ErrZTAPISettlementPending) && !errors.Is(err, model.ErrZTAPISettlementConflict) {
-					errs = append(errs, err)
-				}
-			} else {
-				resolved++
-			}
-			continue
-		}
-
-		if billedAttempt != nil && billedRow != nil {
-			quantities, semantic, ok := extractXcloudQuantities(row, *billedRow)
-			if !ok {
-				continue
-			}
-			sub := model.ZTAPIAttemptBillingSubmission{
-				Source:            "xcloud-auto-reconciler",
-				ProofID:           fmt.Sprintf("xcloud-auto-billed:%s:%d", row.OperationID, billedRow.ID),
-				RequestID:         row.RequestID,
-				UserID:            row.UserID,
-				Attempt:           billedAttempt.Attempt,
-				ChannelID:         billedAttempt.ChannelID,
-				CredentialVersion: billedAttempt.CredentialVersion,
-				UpstreamRequestID: billedAttempt.UpstreamRequestID,
-				UpstreamBillID:    fmt.Sprintf("xcloud-log-%d", billedRow.ID),
-				Kind:              "billed",
-				UsageSemantic:     semantic,
-				Usage:             quantities,
-				EvidenceReference: fmt.Sprintf("xcloud:/api/log/token:id=%d:quota=%d", billedRow.ID, billedRow.Quota),
-			}
-			priced, err := PriceZTAPIAttemptBilling(row, sub)
-			if err != nil || int64(priced.ConsumeLog.Quota) > row.ReservedQuota {
-				continue
-			}
-			dimsRaw, dimsErr := common.Marshal(priced.Dimensions)
-			usageRaw, usageErr := common.Marshal(map[string]any{
-				"prompt_tokens":     priced.ConsumeLog.PromptTokens,
-				"completion_tokens": priced.ConsumeLog.CompletionTokens,
-				"total_tokens":      priced.ConsumeLog.PromptTokens + priced.ConsumeLog.CompletionTokens,
-				"usage_semantic":    semantic,
-				"usage_source":      "xcloud_reconciled",
-			})
-			if dimsErr != nil || usageErr != nil {
-				continue
-			}
-			if _, err := model.FinalizeZTAPIPendingReconciledSettlement(
-				row.OperationID,
-				row.MissingDimensionsJSON,
-				int64(priced.ConsumeLog.Quota),
-				string(usageRaw),
-				string(dimsRaw),
-				model.ZTAPISettlementEvidence{
-					FinalAttempt: billedAttempt.Attempt,
-					ConsumeLog:   priced.ConsumeLog,
-				},
-			); err != nil {
-				if !errors.Is(err, model.ErrZTAPISettlementPending) && !errors.Is(err, model.ErrZTAPISettlementConflict) {
-					errs = append(errs, err)
-				}
-			} else {
-				_, _ = model.ProcessPendingZTAPISettlementLogs(1)
-				resolved++
-			}
 		}
 	}
 	return resolved, errors.Join(errs...)

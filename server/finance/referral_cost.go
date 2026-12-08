@@ -159,10 +159,16 @@ func (r *replay) buildReferral(s *ReferralSnapshot) (decimal.Decimal, bool) {
 		case "requested", "fee_quoted", "confirmed", "paying", "submitted_unknown", "manual_review":
 			reserved = reserved.Add(value)
 		case "paid":
-			if w.PaidAt <= 0 || w.PaidAt < w.CreatedAt || w.PaidAt >= s.AsOf.Unix() || w.FeeMicros >= w.AmountMicros || w.NetAmountMicros != w.AmountMicros-w.FeeMicros {
+			if w.PaidAt <= 0 || w.PaidAt < w.CreatedAt || w.FeeMicros >= w.AmountMicros || w.NetAmountMicros != w.AmountMicros-w.FeeMicros {
 				return invalid("referral_payment_invalid")
 			}
-			paid = paid.Add(value)
+			// Withdrawals are updated in place when paid; if paid_at landed at or after
+			// the snapshot watermark AsOf, treat it as still unpaid/reserved at AsOf.
+			if w.PaidAt >= s.AsOf.Unix() {
+				reserved = reserved.Add(value)
+			} else {
+				paid = paid.Add(value)
+			}
 		case "rejected", "cancelled":
 		default:
 			return invalid("referral_withdrawal_status_unknown")

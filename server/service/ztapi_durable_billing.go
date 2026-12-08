@@ -21,10 +21,11 @@ type ztapiDurableBilling struct {
 	mu             sync.Mutex
 	row            *model.ZTAPIRequestSettlement
 	info           *relaycommon.RelayInfo
-	usageJSON      string
-	dimensionsJSON string
-	attempt        *model.ZTAPIRequestAttempt
-	safetyOutcome  bool
+	usageJSON        string
+	dimensionsJSON   string
+	attempt          *model.ZTAPIRequestAttempt
+	safetyOutcome    bool
+	safetyPersisted  bool
 }
 
 func newZTAPIDurableBilling(info *relaycommon.RelayInfo, amount int) (*ztapiDurableBilling, *types.NewAPIError) {
@@ -174,10 +175,14 @@ func (s *ztapiDurableBilling) Refund(c *gin.Context) error {
 		// review rather than guessing with the customer wallet.
 		released := false
 		if s.safetyOutcome {
-			// A safety block may have been billed after the model ran. Mark it
-			// before parking, so the background sweep never releases it either.
-			if markErr := model.MarkZTAPIRequestSafetyOutcome(s.row.OperationID); markErr != nil {
-				common.SysError("failed to mark safety outcome on settlement " + s.row.OperationID + ": " + markErr.Error())
+			// A safety block may have been billed after the model ran. Persist it
+			// fail-closed before parking so no background sweep ever releases it.
+			if !s.safetyPersisted {
+				if markErr := model.MarkZTAPIRequestSafetyOutcome(s.row.OperationID); markErr != nil {
+					common.SysError("failed to mark safety outcome on settlement " + s.row.OperationID + ": " + markErr.Error())
+					return markErr
+				}
+				s.safetyPersisted = true
 			}
 		} else {
 			row, err = model.ReleaseZTAPIDispatchedRejectedSettlement(s.row.OperationID)
@@ -413,8 +418,15 @@ func MarkZTAPIBillingSafetyOutcome(info *relaycommon.RelayInfo) {
 		return
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.safetyOutcome = true
-	s.mu.Unlock()
+	if !s.safetyPersisted && s.row != nil && s.row.OperationID != "" {
+		if markErr := model.MarkZTAPIRequestSafetyOutcome(s.row.OperationID); markErr != nil {
+			common.SysError("failed to persist immediate safety outcome on settlement " + s.row.OperationID + ": " + markErr.Error())
+		} else {
+			s.safetyPersisted = true
+		}
+	}
 }
 
 func IsZTAPIDurableBilling(info *relaycommon.RelayInfo) bool {

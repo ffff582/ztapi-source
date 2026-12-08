@@ -281,6 +281,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
+		if ztapiSafetyOutcomeError(newAPIError) {
+			service.MarkZTAPIBillingSafetyOutcome(relayInfo)
+		}
 		relayInfo.LastError = newAPIError
 
 		channelError := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())

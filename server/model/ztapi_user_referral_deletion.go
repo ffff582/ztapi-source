@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
 var (
 	ErrZTAPIReferralAccountClosureNeedsReview = errors.New("该账号仍有推广财务记录或历史邀请关系，请先联系客服人工关闭核对，不能直接删除")
 	ErrZTAPIAccountHasActiveSettlements       = errors.New("该账号仍有在途预扣或待核对账单，不能删除账号")
+	ErrZTAPIAccountHasActiveTopUps            = errors.New("该账号仍有处理中或待确认的充值订单，不能删除账号")
 	ErrZTAPIAccountHasFinancialHistory        = errors.New("该账号存在历史账单或余额流水，禁止物理硬删除，请使用软删除或停用账号")
 )
 
@@ -31,6 +33,44 @@ func checkZTAPIUserFinancialDeletionGuards(tx *gorm.DB, userID int, hard bool) e
 			if count > 0 {
 				return ErrZTAPIAccountHasFinancialHistory
 			}
+		}
+	}
+	if tx.Migrator().HasTable(&USDTTopUpOrder{}) {
+		if err := tx.Model(&USDTTopUpOrder{}).
+			Where("user_id = ? AND status IN ?", userID, []string{USDTTopUpStatusPending, USDTTopUpStatusConfirming}).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return ErrZTAPIAccountHasActiveTopUps
+		}
+		if hard {
+			if err := tx.Model(&USDTTopUpOrder{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+				return err
+			}
+			if count > 0 {
+				return ErrZTAPIAccountHasFinancialHistory
+			}
+		}
+	}
+	if tx.Migrator().HasTable(&CNYTopUpOrder{}) {
+		if err := tx.Model(&CNYTopUpOrder{}).
+			Where("user_id = ? AND state IN ?", userID, []string{CNYTopUpPending, CNYTopUpRefundHold}).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return ErrZTAPIAccountHasActiveTopUps
+		}
+	}
+	if tx.Migrator().HasTable(&TopUp{}) {
+		if err := tx.Model(&TopUp{}).
+			Where("user_id = ? AND status = ?", userID, common.TopUpStatusPending).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count > 0 {
+			return ErrZTAPIAccountHasActiveTopUps
 		}
 	}
 	if !hard {
@@ -70,7 +110,7 @@ func deleteZTAPIUserWithReferralGuard(userID int, hard bool) (bool, error) {
 		return true, ErrZTAPIReferralNotReady
 	}
 	hasReferral := DB.Migrator().HasTable(&ZTAPIReferralCampaign{}) || DB.Migrator().HasTable(&ZTAPIReferralLedgerEntry{}) || DB.Migrator().HasTable(&ZTAPIReferralBinding{})
-	hasFinance := DB.Migrator().HasTable(&BalanceLedger{}) || DB.Migrator().HasTable(&ZTAPIRequestSettlement{}) || DB.Migrator().HasTable(&TopUp{}) || DB.Migrator().HasTable(&CNYTopUpOrder{})
+	hasFinance := DB.Migrator().HasTable(&BalanceLedger{}) || DB.Migrator().HasTable(&ZTAPIRequestSettlement{}) || DB.Migrator().HasTable(&USDTTopUpOrder{}) || DB.Migrator().HasTable(&TopUp{}) || DB.Migrator().HasTable(&CNYTopUpOrder{})
 	if !hasReferral && !hasFinance {
 		return false, nil
 	}

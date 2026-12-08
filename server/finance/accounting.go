@@ -337,12 +337,26 @@ func (r *replay) buildXcloudEstimates(s Snapshot, names, baseURLs map[int]string
 	costs := map[estimateKey]decimal.Decimal{}
 	settlementsByID := map[uint]Settlement{}
 	complete := true
+	sourceCutoff := cutoff
+	if !s.AsOf.IsZero() && s.AsOf.Before(sourceCutoff) {
+		sourceCutoff = s.AsOf
+	}
+	settlementCompletedWithinSnapshot := func(completedUnix int64) bool {
+		if completedUnix <= 0 {
+			return false
+		}
+		completedAt := time.Unix(completedUnix, 0)
+		if !s.AsOf.IsZero() && !completedAt.Before(s.AsOf) {
+			return false
+		}
+		return !completedAt.After(cutoff)
+	}
 	for _, settlement := range r.settlements {
 		if hostedToolName(settlement) != "" {
 			continue
 		}
 		settlementsByID[settlement.ID] = settlement
-		if settlement.Status != "settled" || settlement.CompletedAt <= 0 || !r.inMonth(time.Unix(settlement.CompletedAt, 0)) || time.Unix(settlement.CompletedAt, 0).After(cutoff) {
+		if settlement.Status != "settled" || !settlementCompletedWithinSnapshot(settlement.CompletedAt) || !r.inMonth(time.Unix(settlement.CompletedAt, 0)) {
 			continue
 		}
 		channelID := r.channelFor(settlement)
@@ -416,7 +430,8 @@ func (r *replay) buildXcloudEstimates(s Snapshot, names, baseURLs map[int]string
 	for _, attempt := range s.Attempts {
 		settlement, known := settlementsByID[attempt.SettlementID]
 		if !known || attempt.Attempt == settlement.FinalAttempt ||
-			attempt.CreatedAt.IsZero() || !r.inMonth(attempt.CreatedAt) || attempt.CreatedAt.After(cutoff) {
+			attempt.CreatedAt.IsZero() || !r.inMonth(attempt.CreatedAt) || attempt.CreatedAt.After(sourceCutoff) ||
+			(!s.AsOf.IsZero() && !attempt.CreatedAt.Before(s.AsOf)) {
 			continue
 		}
 		// Final-response usage is not evidence of the earlier supplier debit.
@@ -606,8 +621,12 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 	for _, u := range s.Users {
 		r.usernames[u.ID] = u.Username
 	}
+	sourceCutoff := cutoff
+	if !s.AsOf.IsZero() && s.AsOf.Before(sourceCutoff) {
+		sourceCutoff = s.AsOf
+	}
 	for _, row := range s.Settlements {
-		if !row.CreatedAt.IsZero() && !row.CreatedAt.Before(cutoff) {
+		if !row.CreatedAt.IsZero() && !row.CreatedAt.Before(sourceCutoff) {
 			continue
 		}
 		r.settlements[row.RequestID] = row
@@ -650,7 +669,7 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 		}
 	}
 	for _, l := range rows {
-		if !l.CreatedAt.Before(cutoff) {
+		if !l.CreatedAt.Before(sourceCutoff) {
 			continue
 		}
 		pool := r.pools[l.UserID]
@@ -795,11 +814,11 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 			}
 		}
 	}
-	for req, s := range r.settlements {
-		if s.Status == "settled" && s.CompletedAt > 0 && time.Unix(s.CompletedAt, 0).Before(cutoff) {
+	for req, row := range r.settlements {
+		if row.Status == "settled" && row.CompletedAt > 0 && time.Unix(row.CompletedAt, 0).Before(sourceCutoff) {
 			r.finalize(req)
-		} else if s.Status == "settled" && s.CompletedAt == 0 {
-			r.issue("finalization_missing", req, s.UserID)
+		} else if row.Status == "settled" && row.CompletedAt == 0 {
+			r.issue("finalization_missing", req, row.UserID)
 			r.unknownRevenue = true
 		}
 	}

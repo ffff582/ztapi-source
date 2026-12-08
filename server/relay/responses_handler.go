@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	appconstant "github.com/QuantumNous/new-api/constant"
@@ -75,7 +77,8 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	}
 	adaptor.Init(info)
 	if info.ZTAPIPublicationSnapshot != nil && info.RelayMode == relayconstant.RelayModeResponses &&
-		info.ApiType == appconstant.APITypeOpenAI && openaicompat.ShouldResponsesUseChatCompletions(info.UpstreamModelName) {
+		info.ApiType == appconstant.APITypeOpenAI &&
+		(openaicompat.ShouldResponsesUseChatCompletions(info.UpstreamModelName) || isResponsesChatOnlyRoute(info.ChannelId, info.UpstreamModelName)) {
 		usage, apiErr := responsesViaChatCompletions(c, info, adaptor, request)
 		if usage != nil {
 			// A failed client stream can still have a confirmed supplier usage
@@ -155,6 +158,9 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 
 		if httpResp.StatusCode != http.StatusOK {
 			newAPIError = service.RelayErrorHandler(c.Request.Context(), httpResp, false)
+			if isExplicitResponsesEndpointUnsupported(info, request, httpResp.StatusCode, newAPIError) {
+				markResponsesChatOnlyRoute(info.ChannelId, info.UpstreamModelName)
+			}
 			if shouldFallbackResponsesToChat(c, info, request, httpResp.StatusCode, newAPIError) {
 				usage, apiErr := responsesViaChatCompletions(c, info, adaptor, request)
 				if usage != nil {
@@ -207,6 +213,104 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	return nil
 }
 
+const (
+	responsesChatOnlyRouteTTL        = time.Hour
+	maxResponsesChatOnlyRouteEntries = 512
+)
+
+var (
+	responsesChatOnlyRoutesMu sync.Mutex
+	responsesChatOnlyRoutes   = map[string]int64{}
+)
+
+func responsesChatOnlyRouteKey(channelID int, upstreamModel string) string {
+	model := strings.ToLower(strings.TrimSpace(upstreamModel))
+	if channelID <= 0 || model == "" {
+		return ""
+	}
+	return fmt.Sprintf("%d:%s", channelID, model)
+}
+
+func isResponsesChatOnlyRoute(channelID int, upstreamModel string) bool {
+	key := responsesChatOnlyRouteKey(channelID, upstreamModel)
+	if key == "" {
+		return false
+	}
+	nowUnix := time.Now().Unix()
+	responsesChatOnlyRoutesMu.Lock()
+	defer responsesChatOnlyRoutesMu.Unlock()
+	exp, ok := responsesChatOnlyRoutes[key]
+	if !ok {
+		return false
+	}
+	if exp <= nowUnix {
+		delete(responsesChatOnlyRoutes, key)
+		return false
+	}
+	return true
+}
+
+func markResponsesChatOnlyRoute(channelID int, upstreamModel string) {
+	key := responsesChatOnlyRouteKey(channelID, upstreamModel)
+	if key == "" {
+		return
+	}
+	nowUnix := time.Now().Unix()
+	expUnix := nowUnix + int64(responsesChatOnlyRouteTTL/time.Second)
+	responsesChatOnlyRoutesMu.Lock()
+	defer responsesChatOnlyRoutesMu.Unlock()
+	if len(responsesChatOnlyRoutes) >= maxResponsesChatOnlyRouteEntries {
+		for k, exp := range responsesChatOnlyRoutes {
+			if exp <= nowUnix {
+				delete(responsesChatOnlyRoutes, k)
+			}
+		}
+		if len(responsesChatOnlyRoutes) >= maxResponsesChatOnlyRouteEntries {
+			clear(responsesChatOnlyRoutes)
+		}
+	}
+	responsesChatOnlyRoutes[key] = expUnix
+}
+
+func isNonNativeResponsesCandidateModel(upstreamModel string) bool {
+	upstream := strings.ToLower(strings.TrimSpace(upstreamModel))
+	return strings.HasPrefix(upstream, "glm-") ||
+		strings.HasPrefix(upstream, "deepseek-") ||
+		strings.HasPrefix(upstream, "qwen") ||
+		strings.HasPrefix(upstream, "minimax")
+}
+
+func isExplicitResponsesEndpointUnsupported(
+	info *relaycommon.RelayInfo,
+	request *dto.OpenAIResponsesRequest,
+	statusCode int,
+	apiErr *types.NewAPIError,
+) bool {
+	if info == nil || info.ZTAPIPublicationSnapshot == nil || request == nil {
+		return false
+	}
+	if info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
+		return false
+	}
+	if strings.TrimSpace(request.PreviousResponseID) != "" || !isNonNativeResponsesCandidateModel(info.UpstreamModelName) {
+		return false
+	}
+	switch statusCode {
+	case http.StatusNotFound, http.StatusMethodNotAllowed, http.StatusNotImplemented:
+		return true
+	case http.StatusBadRequest:
+		if apiErr == nil {
+			return false
+		}
+		msg := strings.ToLower(apiErr.Error())
+		return strings.Contains(msg, "unsupported endpoint") ||
+			strings.Contains(msg, "not support responses") ||
+			strings.Contains(msg, "invalid url")
+	default:
+		return false
+	}
+}
+
 func shouldFallbackResponsesToChat(
 	c *gin.Context,
 	info *relaycommon.RelayInfo,
@@ -217,18 +321,17 @@ func shouldFallbackResponsesToChat(
 	if c == nil || c.Writer.Written() || info == nil || info.ZTAPIPublicationSnapshot == nil || request == nil {
 		return false
 	}
+	// Durable billing records one immutable attempt per (settlement_id, channel_id).
+	// Re-dispatching on the same channel in-place would trigger ErrZTAPISettlementConflict
+	// and suppress cross-channel failover; instead let Relay fail over or release cleanly,
+	// while markResponsesChatOnlyRoute routes subsequent requests via Chat before dispatch.
+	if service.IsZTAPIDurableBilling(info) {
+		return false
+	}
 	if info.RelayMode != relayconstant.RelayModeResponses || info.ApiType != appconstant.APITypeOpenAI {
 		return false
 	}
-	if strings.TrimSpace(request.PreviousResponseID) != "" {
-		return false
-	}
-	upstream := strings.ToLower(strings.TrimSpace(info.UpstreamModelName))
-	nonNativeCandidate := strings.HasPrefix(upstream, "glm-") ||
-		strings.HasPrefix(upstream, "deepseek-") ||
-		strings.HasPrefix(upstream, "qwen") ||
-		strings.HasPrefix(upstream, "minimax")
-	if !nonNativeCandidate {
+	if strings.TrimSpace(request.PreviousResponseID) != "" || !isNonNativeResponsesCandidateModel(info.UpstreamModelName) {
 		return false
 	}
 	switch statusCode {

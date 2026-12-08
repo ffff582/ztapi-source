@@ -228,6 +228,7 @@ func (watcher *USDTWatcher) pollOnce(ctx context.Context, now time.Time) (USDTWa
 	settled := int64(0)
 	unmatched := int64(0)
 	manualReview := int64(0)
+	var firstSettlementErr error
 	for _, transfer := range transfers {
 		result, settleErr := model.SettleUSDTTopUp(transfer, now)
 		if settleErr == nil {
@@ -250,7 +251,19 @@ func (watcher *USDTWatcher) pollOnce(ctx context.Context, now time.Time) (USDTWa
 			unmatched++
 			continue
 		}
-		return watcher.recordUSDTWatcherFailure(now, "settlement", settleErr)
+		// Never allow one broken order to head-of-line block subsequent transfers
+		// in the same TronGrid window; finish scanning, then report the failure.
+		if firstSettlementErr == nil {
+			firstSettlementErr = settleErr
+		}
+	}
+	if firstSettlementErr != nil {
+		watcher.stateMu.Lock()
+		watcher.state.SettledTotal += settled
+		watcher.state.UnmatchedTotal += unmatched
+		watcher.state.ManualReviewTotal += manualReview
+		watcher.stateMu.Unlock()
+		return watcher.recordUSDTWatcherFailure(now, "settlement", firstSettlementErr)
 	}
 
 	remainingOrders, err := model.ListReconcilableUSDTTopUpOrders(reconciliationCutoff)

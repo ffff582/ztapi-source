@@ -87,7 +87,8 @@ func PriceZTAPIAttemptBilling(parent model.ZTAPIRequestSettlement, submission mo
 		(parent.Status != model.ZTAPISettlementSettled && parent.Status != model.ZTAPISettlementPending) ||
 		submission.RequestID != parent.RequestID || submission.UserID != parent.UserID || submission.ChannelID <= 0 ||
 		submission.Attempt < 1 || submission.Attempt > 2 || submission.Kind != "billed" ||
-		len(submission.Usage) == 0 || len(submission.Usage) > 6 || len(parent.PriceSnapshotJSON) > 65536 {
+		len(submission.Usage) == 0 || len(submission.Usage) > 6 || len(parent.PriceSnapshotJSON) > 256*1024 ||
+		(submission.UsageSemantic != "ztapi_image" && len(parent.PriceSnapshotJSON) > 65536) {
 		return invalid, model.ErrZTAPIAttemptBillingInvalid
 	}
 	if submission.UsageSemantic == "ztapi_image" {
