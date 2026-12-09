@@ -677,6 +677,9 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 		if IsZTAPIXcloud20261128Policy(source.PricePolicy) && ztapiValidateXcloudSnapshot20261128(&source, &snapshot) != nil {
 			continue
 		}
+		if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) && ztapiValidateYunxinFullCostGuardSnapshot20261210(&source, &snapshot) != nil {
+			continue
+		}
 		sourceMultiplier, multiplierErr := ztapiNormalizedSaleMultiplier(source.SaleMultiplier)
 		snapshotMultiplier, snapshotMultiplierErr := ztapiNormalizedSaleMultiplier(snapshot.SaleMultiplier)
 		if multiplierErr != nil || snapshotMultiplierErr != nil || !sourceMultiplier.Equal(snapshotMultiplier) {

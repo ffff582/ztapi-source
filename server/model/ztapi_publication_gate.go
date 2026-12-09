@@ -267,7 +267,10 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 	// mapped channel look undiscovered and silently blocks publication.
 	mappedByChannel, err := ztapiMappedUpstreamModelByChannelTx(tx, config.SourceModel,
 		config.SourceModel == ZTAPIGLM53FlashSource || xcloud20261128 ||
-			priceErr == nil && (priceSource.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) || priceSource.PricePolicy == string(ZTAPIPricePolicyXcloudGLM53) || priceSource.PricePolicy == string(ZTAPIPricePolicyXcloud20261114)))
+			priceErr == nil && (priceSource.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) ||
+				priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) ||
+				priceSource.PricePolicy == string(ZTAPIPricePolicyXcloudGLM53) ||
+				priceSource.PricePolicy == string(ZTAPIPricePolicyXcloud20261114)))
 	if err != nil {
 		return nil, evidence, err
 	}
@@ -332,6 +335,19 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 				candidate.RequiredChannelID != channelID || candidate.UpstreamModel == "" ||
 				mappedByChannel[channelID] != candidate.UpstreamModel {
 				delete(freshDiscoveryChannels, channelID)
+			}
+		}
+	}
+	if priceErr == nil && priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
+		for id := range freshDiscoveryChannels {
+			var channel Channel
+			err := tx.Select("id", "base_url", "ztapi_managed", "status").Where("id = ? AND status = ?", id, common.ChannelStatusEnabled).Take(&channel).Error
+			physical := config.SourceModel
+			if mapped, ok := mappedByChannel[id]; ok {
+				physical = mapped
+			}
+			if err != nil || !channel.ZTAPIManaged || ValidateZTAPIYunxinFullCostGuardRoute20261210(config.SourceModel, id, channel.GetBaseURL(), physical) != nil {
+				delete(freshDiscoveryChannels, id)
 			}
 		}
 	}
@@ -689,6 +705,10 @@ func ztapiPublicationPriceBasisPermittedTx(tx *gorm.DB, source *ZTAPIModelPriceS
 	}
 	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
 		_, err := ztapiXcloudRules20261128(source)
+		return err == nil
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
+		_, err := ztapiYunxinFullCostGuardRules20261210(source)
 		return err == nil
 	}
 	if source.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) {

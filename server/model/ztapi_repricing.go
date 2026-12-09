@@ -33,6 +33,8 @@ func ztapiLegacyRepricingPreservesSource(tx *gorm.DB, source *ZTAPIModelPriceSou
 		_, err = ztapiXcloudRules20261114(source)
 	case IsZTAPIXcloud20261128Policy(source.PricePolicy):
 		_, err = ztapiXcloudRules20261128(source)
+	case source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210):
+		_, err = ztapiYunxinFullCostGuardRules20261210(source)
 	case isZTAPICashMarginPolicy20261030(source.PricePolicy):
 		err = ValidateZTAPICashMarginSource20261030(tx, source)
 	default:

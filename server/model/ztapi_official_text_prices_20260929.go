@@ -114,6 +114,35 @@ var ztapiSupplementalOfficialBenchmarks20261128 = map[string]ztapiSupplementalOf
 			{"input_tokens": "4", "cache_read": "0.4", "cache_write": "5", "output_tokens": "15"},
 		},
 	},
+	"gpt-6-astra": {
+		PublicName: "zt-gpt-6-astra",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/models/gpt-6-astra",
+			CheckedAt:           "2026-10-19",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "10", "cache_read": "1", "cache_write": "12.5", "output_tokens": "50"},
+			{"input_tokens": "20", "cache_read": "2", "cache_write": "25", "output_tokens": "75"},
+		},
+	},
+	"claude-haiku-4-5-20251001": {
+		PublicName: "zt-claude-haiku-4.5",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-09-29",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "1", "cache_read": "0.1", "cache_write_5m": "1.25", "cache_write_1h": "2", "output_tokens": "5"},
+		},
+	},
 	"gpt-6.2-astra": {
 		PublicName: "zt-gpt-6.2-astra",
 		Reference: ZTAPIPublicOfficialReference{

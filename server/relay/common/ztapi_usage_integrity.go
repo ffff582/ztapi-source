@@ -50,8 +50,10 @@ func ztapiYunxinZeroCacheWriteDetails(info *RelayInfo, prefix string, fields map
 		return false
 	}
 	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
-	yunxinVerified := snapshot.PublicName == "zt-gpt-6.1-sol" && snapshot.SourceModel == "gpt-6.1-sol" &&
-		info.ChannelId == 2 && info.UpstreamModelName == "gpt-6.1-sol-hc" && baseURL == "https://ai.yunxinapi.com/hub"
+	yunxinVerified := info.ChannelId == 2 && baseURL == "https://ai.yunxinapi.com/hub" &&
+		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel+"-hc" &&
+		(snapshot.SourceModel == "gpt-6.1-sol" || snapshot.SourceModel == "gpt-6-sol" ||
+			snapshot.SourceModel == "gpt-6-astra" || snapshot.SourceModel == "gpt-5.6-luna")
 	xcloudVerified := (info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" &&
 		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel &&
 		strings.HasPrefix(snapshot.SourceModel, "gpt-")
