@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "0cae578a428c9026bdf0ec10bb4464680cc86857",
+  "release_commit": "90e9269018d929138728cf7ef9d77cc53be59894",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-0cae578a428c9026bdf0ec10bb4464680cc86857",
+  "source_tag": "production-90e9269018d929138728cf7ef9d77cc53be59894",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "1c23d14f1c6060b83e29778efc619bcfded4f6617ae5f42c2de5d07b34f1bd36",
+      "sha256": "2564201b091314aa5a5c0ea0a0a5b9979403cbabd1e65e1603499e7ee6de692a",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "53d514a612459137ef086853dabdb1aa8d9e6ddd3860f5f91def6bf92e58bfe6",
+      "sha256": "7adb922ed3d3418928e8f764f0bc37cc145e9da4fdb5e8ce5bad2b95b3c4cd3a",
       "size": 942
     },
     {
@@ -13986,8 +13986,8 @@
     },
     {
       "path": "web/console/src/features/models/model-market.css",
-      "sha256": "8c8684367b7737a17eb9de68131c43f95d95d3646c102da908d9d45a162459db",
-      "size": 19959
+      "sha256": "12e91d61ad26ff113607849138c7a4ff71bbc53fd54a5e9182a3be38fcd39fd8",
+      "size": 21530
     },
     {
       "path": "web/console/src/features/models/models.test.tsx",
