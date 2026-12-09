@@ -65,7 +65,7 @@ try {
     await expect(page.getByRole('article')).toHaveCount(16);
     const opus = page.getByRole('article', { name: 'zt-claude-opus-5', exact: true });
     await expect(opus.getByText('18.2829 元 / 1M tokens', { exact: true }).first()).toBeVisible();
-    await expect(opus.getByText('省 50%', { exact: true })).toBeVisible();
+    await expect(opus.getByText('约省 50%', { exact: true })).toBeVisible();
     await expect(page.getByText(/1U = 7.3 元/)).toBeVisible();
     await capture('catalog-cny');
 

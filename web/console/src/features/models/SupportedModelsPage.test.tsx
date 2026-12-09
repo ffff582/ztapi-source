@@ -162,7 +162,7 @@ describe('SupportedModelsPage', () => {
     expect(within(row).getByText('OpenAI 兼容')).toBeVisible();
     expect(within(row).getByText('1.25 U / 1M tokens')).toBeVisible();
     expect(within(row).getByText('5 U / 1M tokens')).toBeVisible();
-    expect(within(row).getByText('低于基准 20%')).toBeVisible();
+    expect(within(row).getByText('约省 20%')).toBeVisible();
     expect(within(row).queryByText(/官方 .* 折/)).not.toBeInTheDocument();
     expect(screen.getByText('逐项查看实际售价与官网参考')).toBeVisible();
     expect(within(row).getByRole('link', { name: '测试 zt-gpt-5.4-mini' })).toHaveAttribute(

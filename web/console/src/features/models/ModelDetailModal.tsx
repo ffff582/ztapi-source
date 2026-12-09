@@ -72,12 +72,9 @@ export function renderSavingsLabel(
   badge: ModelSavingsBadge,
   t: (key: string, values?: Record<string, string | number>) => string,
 ) {
-  if (badge.kind === 'official_savings') {
+  if (badge.kind === 'official_savings' || badge.kind === 'quoted_savings') {
     const same = badge.minPercent === badge.maxPercent;
-    return t(same ? '省 {{percent}}%' : '最高省 {{percent}}%', { percent: badge.maxPercent ?? 0 });
-  }
-  if (badge.kind === 'quoted_savings') {
-    return t('低于基准 {{percent}}%', { percent: badge.maxPercent ?? 0 });
+    return t(same ? '约省 {{percent}}%' : '最高约省 {{percent}}%', { percent: badge.maxPercent ?? 0 });
   }
   if (badge.kind === 'flat_io') {
     return t('输入输出同价');

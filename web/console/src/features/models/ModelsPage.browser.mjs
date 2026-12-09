@@ -57,7 +57,7 @@ try {
       }
       await expect(page.getByText('当前没有可展示的公开模型。', { exact: true })).toHaveCount(0);
       await expect(page.getByText('按规则计费', { exact: true })).toHaveCount(0);
-      await expect(page.locator('.catalog-model').filter({ has: page.getByText('zt-gpt-4.1', { exact: true }) }).getByText('省 20%', { exact: true })).toBeVisible();
+      await expect(page.locator('.catalog-model').filter({ has: page.getByText('zt-gpt-4.1', { exact: true }) }).getByText('约省 20%', { exact: true })).toBeVisible();
       const claude = page.locator('.catalog-model').filter({ has: page.getByText('zt-claude-haiku-4.5', { exact: true }) });
       await claude.getByRole('button', { name: '查看 zt-claude-haiku-4.5 完整价格' }).click();
       const claudeDialog = page.getByRole('dialog', { name: 'zt-claude-haiku-4.5 价格明细' });

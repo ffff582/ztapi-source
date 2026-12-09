@@ -1087,6 +1087,8 @@ const english: Record<string, string> = {
   '视图模式': 'View mode',
   '优惠与操作': 'Savings & actions',
   '优惠对比': 'Savings',
+  '约省 {{percent}}%': 'Save ~{{percent}}%',
+  '最高约省 {{percent}}%': 'Up to ~{{percent}}% off',
   '省 {{percent}}%': 'Save {{percent}}%',
   '最高省 {{percent}}%': 'Up to {{percent}}% off',
   '低于基准 {{percent}}%': '{{percent}}% below ref',

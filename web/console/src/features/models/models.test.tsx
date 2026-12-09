@@ -91,7 +91,7 @@ describe('ZTAPI public model pricing', () => {
     expect(await screen.findByText('逐项查看实际售价与官网参考')).toBeVisible();
     expect(screen.queryByText('综合优惠约 20%')).not.toBeInTheDocument();
     const model = screen.getByRole('article', { name: item.model_name });
-    expect(within(model).getByText('省 20%')).toBeVisible();
+    expect(within(model).getByText('约省 20%')).toBeVisible();
     const detail = expandModel(item.model_name);
     expect(within(detail).getByText('官方 8 折')).toBeVisible();
     expect(within(detail).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
