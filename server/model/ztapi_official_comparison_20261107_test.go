@@ -122,3 +122,36 @@ func TestZTAPIPrices20261107RuntimeRequiresPersistedParentAndRoute(t *testing.T)
 		})
 	}
 }
+
+func TestZTAPIVerifiedOfficialReferenceFallbackSuppliesCurrencyMetadata(t *testing.T) {
+	opus := ZTAPIPublicCatalogItem{
+		ModelName: "zt-claude-opus-4.8",
+		TokenPriceRules: []ZTAPIPublicTokenPriceRule{
+			{
+				Conditions:  []string{},
+				SaleUSD:     map[string]string{"input_tokens": "3.9000000000", "output_tokens": "19.5000000000"},
+				OfficialUSD: map[string]string{"input_tokens": "5", "output_tokens": "25"},
+			},
+		},
+	}
+	applyZTAPIVerifiedOfficialReferenceFallback("claude-opus-4-8", &opus)
+	require.NotNil(t, opus.OfficialReference)
+	require.Equal(t, "USD", opus.OfficialReference.OriginalCurrency)
+	require.Equal(t, "1", opus.OfficialReference.OriginalUnitsPerUSD)
+	require.Equal(t, "official_snapshot", opus.OfficialReference.Kind)
+
+	glm := ZTAPIPublicCatalogItem{
+		ModelName: "zt-glm-5.3",
+		TokenPriceRules: []ZTAPIPublicTokenPriceRule{
+			{
+				Conditions:  []string{},
+				SaleUSD:     map[string]string{"input_tokens": "1.0256410256", "output_tokens": "3.5897435898"},
+				OfficialUSD: map[string]string{"input_tokens": "1.2066365008", "output_tokens": "4.2232277526"},
+			},
+		},
+	}
+	applyZTAPIVerifiedOfficialReferenceFallback("glm-5.3", &glm)
+	require.NotNil(t, glm.OfficialReference)
+	require.Equal(t, "CNY", glm.OfficialReference.OriginalCurrency)
+	require.Equal(t, "6.63", glm.OfficialReference.OriginalUnitsPerUSD)
+}

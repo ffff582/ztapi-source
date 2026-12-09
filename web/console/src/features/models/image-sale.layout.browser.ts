@@ -102,21 +102,22 @@ it.each(cases)('keeps image prices and terms within the viewport: $width / accou
     page.setDefaultNavigationTimeout(20_000);
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`${origin}/${account ? 'console/models' : 'models'}`);
-    const sale = page.getByRole('list', { name: `zt-image-per-picture ${locale === 'en' ? 'per-image prices' : '按张售价'}` });
-    if (!account) {
-      await page.getByRole('article', { name: 'zt-image-per-picture' }).locator('summary').click();
-    }
-    await sale.waitFor({ state: 'visible' });
-    expect(await sale.locator('li').count()).toBe(partial ? 2 : 3);
-    if (partial) expect(await sale.textContent()).not.toContain('4K');
     for (const currency of [locale === 'en' ? 'CNY' : '人民币', 'U']) {
       await page.getByRole('button', { name: currency, exact: true }).click();
+      await page.getByRole('article', { name: 'zt-image-per-picture' }).getByRole('button', {
+        name: locale === 'en' ? 'View full pricing for zt-image-per-picture' : '查看 zt-image-per-picture 完整价格',
+      }).click();
+      const sale = page.getByRole('list', { name: `zt-image-per-picture ${locale === 'en' ? 'per-image prices' : '按张售价'}` });
+      await sale.waitFor({ state: 'visible' });
+      expect(await sale.locator('li').count()).toBe(partial ? 2 : 3);
+      if (partial) expect(await sale.textContent()).not.toContain('4K');
       const layout = await page.evaluate(() => ({
         pageOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
-        clippedPrices: [...document.querySelectorAll('.model-image-sale, .model-image-sale li, .model-image-sale p, .catalog-model summary')]
+        clippedPrices: [...document.querySelectorAll('.model-image-sale, .model-image-sale li, .model-image-sale p')]
           .filter((element) => element.scrollWidth > element.clientWidth + 1).length,
       }));
       expect(layout).toEqual({ pageOverflow: false, clippedPrices: 0 });
+      await page.getByRole('button', { name: locale === 'en' ? 'Close pricing details' : '关闭价格明细' }).click();
     }
     expect(unexpected).toEqual([]);
     expect(errors).toEqual([]);

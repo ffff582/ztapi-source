@@ -1,4 +1,10 @@
-import type { ImageSale, OfficialPriceReference, PricingEnvelope, PricingModel } from '../../api/contracts';
+import type {
+  ImageSale,
+  OfficialPriceReference,
+  PricingEnvelope,
+  PricingModel,
+  UserModelCatalogItem,
+} from '../../api/contracts';
 
 export interface PriceDisplay {
   currency: 'CNY' | 'U';
@@ -42,10 +48,28 @@ export interface ModelPriceDetail {
   dimension: string;
   label: string;
   price: string;
+  unit?: string;
+  rawSaleU?: string;
+  rawOfficialU?: string;
+  secondaryPrice?: string;
   officialPrice?: string;
   savingsPercent?: number;
   officialDiscount?: number;
   officialDifferencePercent?: number;
+}
+
+export function formatSecondaryPrice(rawU: string | undefined, display?: PriceDisplay) {
+  if (typeof rawU !== 'string' || rawU.trim() === '') return undefined;
+  const numeric = Number(rawU);
+  if (!Number.isFinite(numeric) || numeric < 0) return undefined;
+  if (isCNYDisplay(display)) {
+    return `${unitPriceFormatter.format(numeric)} U`;
+  }
+  const rate = display?.cnyPerUnit;
+  if (isValidDisplayRate(rate)) {
+    return `≈ ${unitPriceFormatter.format(numeric * rate)} ${display?.cnyLabel ?? '元'}`;
+  }
+  return undefined;
 }
 
 function rankDimension(dimension: string) {
@@ -119,6 +143,63 @@ export function modelOfficialDiscount(prices: ModelPriceDetail[]) {
   return lowest === highest ? `${lowest}` : `${lowest}–${highest}`;
 }
 
+export interface ModelSavingsBadge {
+  kind: 'official_savings' | 'quoted_savings' | 'flat_io' | 'low_tier';
+  percent?: number;
+  minPercent?: number;
+  maxPercent?: number;
+  officialDiscount?: string;
+}
+
+export function modelSavingsBadge(
+  prices: ModelPriceDetail[],
+  options: { quoted?: boolean; imageSale?: boolean; modality?: string } = {},
+): ModelSavingsBadge | null {
+  if (options.imageSale || prices.length === 0) return null;
+
+  const strictlyLower = prices.every(
+    (price) =>
+      Boolean(price.officialPrice) &&
+      typeof price.officialDifferencePercent === 'number' &&
+      Number.isFinite(price.officialDifferencePercent) &&
+      price.officialDifferencePercent < -0.49,
+  );
+
+  if (strictlyLower) {
+    const percents = prices.map((price) => Math.round(-(price.officialDifferencePercent as number)));
+    const minPercent = Math.min(...percents);
+    const maxPercent = Math.max(...percents);
+    if (maxPercent > 0) {
+      if (options.quoted) {
+        return { kind: 'quoted_savings', percent: maxPercent, minPercent, maxPercent };
+      }
+      return {
+        kind: 'official_savings',
+        percent: maxPercent,
+        minPercent,
+        maxPercent,
+        officialDiscount: modelOfficialDiscount(prices) ?? undefined,
+      };
+    }
+  }
+
+  const hasAnyOfficial = prices.some((price) => Boolean(price.officialPrice));
+  if (!hasAnyOfficial && (options.modality ?? 'text') === 'text') {
+    const input = prices.find((price) => price.dimension === 'input_tokens');
+    const output = prices.find((price) => price.dimension === 'output_tokens');
+    const inVal = Number(input?.rawSaleU);
+    const outVal = Number(output?.rawSaleU);
+    if (Number.isFinite(inVal) && inVal > 0 && Number.isFinite(outVal) && Math.abs(inVal - outVal) < 1e-9) {
+      return { kind: 'flat_io' };
+    }
+    if (Number.isFinite(inVal) && inVal > 0 && inVal <= 0.1) {
+      return { kind: 'low_tier' };
+    }
+  }
+
+  return null;
+}
+
 const mediaConditionLabels: Record<string, Record<string, string>> = {
   token_bucket: {
     text_input: '文本输入',
@@ -165,6 +246,10 @@ export function modelPriceDetails(
           dimension,
           label: mediaRuleLabel(rule.conditions, detail.label),
           price,
+          unit,
+          rawSaleU: rule.sale_usd[dimension],
+          rawOfficialU: rule.official_usd?.[dimension],
+          secondaryPrice: formatSecondaryPrice(rule.sale_usd[dimension], display),
           ...comparisonFields(rule.sale_usd[dimension], rule.official_usd?.[dimension], unit, display, model.official_reference),
         }];
       }),
@@ -185,6 +270,10 @@ export function modelPriceDetails(
           dimension,
           label: condition ? `${detail.label}（${condition}）` : detail.label,
           price,
+          unit: detail.unit,
+          rawSaleU: rule.sale_usd[dimension],
+          rawOfficialU: rule.official_usd?.[dimension],
+          secondaryPrice: formatSecondaryPrice(rule.sale_usd[dimension], display),
           ...comparisonFields(rule.sale_usd[dimension], rule.official_usd?.[dimension], detail.unit, display, model.official_reference),
         }];
       }),
@@ -208,7 +297,79 @@ export function modelPriceDetails(
       dimension,
       label: detail.label,
       price,
+      unit: detail.unit,
+      rawSaleU: saleUSD[dimension],
+      rawOfficialU: model.official_usd?.[dimension],
+      secondaryPrice: formatSecondaryPrice(saleUSD[dimension], display),
       ...comparisonFields(saleUSD[dimension], model.official_usd?.[dimension], detail.unit, display, model.official_reference),
+    }];
+  });
+}
+
+export function userModelPriceDetails(
+  item: UserModelCatalogItem,
+  display?: PriceDisplay,
+): ModelPriceDetail[] {
+  if (item.image_sale) return imageSalePriceDetails(item.image_sale, display);
+
+  if (item.pricing_rules && item.pricing_rules.length > 0) {
+    return item.pricing_rules.flatMap((rule) =>
+      orderedDimensions(Object.keys(rule.sale_usd)).flatMap((dimension) => {
+        const detail = dimensionDetails[dimension] ?? { label: dimension, unit: '计费单位' };
+        const unit = rule.billing_unit === 'usd_per_million_tokens' ? '1M tokens' : rule.billing_unit;
+        const price = formatSalePrice(rule.sale_usd[dimension], unit, display);
+        if (price === null) return [];
+        return [{
+          key: `${rule.id}-${dimension}`,
+          dimension,
+          label: mediaRuleLabel(rule.conditions, detail.label),
+          price,
+          unit,
+          rawSaleU: rule.sale_usd[dimension],
+          rawOfficialU: rule.official_usd?.[dimension],
+          secondaryPrice: formatSecondaryPrice(rule.sale_usd[dimension], display),
+          ...comparisonFields(rule.sale_usd[dimension], rule.official_usd?.[dimension], unit, display, item.official_reference),
+        }];
+      }),
+    );
+  }
+
+  if (item.token_price_rules && item.token_price_rules.length > 0) {
+    return item.token_price_rules.flatMap((rule, index) =>
+      orderedDimensions(Object.keys(rule.sale_usd)).flatMap((dimension) => {
+        const detail = dimensionDetails[dimension] ?? { label: dimension, unit: '计费单位' };
+        const price = formatSalePrice(rule.sale_usd[dimension], detail.unit, display);
+        if (price === null) return [];
+        const condition = rule.conditions.join('、');
+        return [{
+          key: `${index}-${dimension}`,
+          dimension,
+          label: condition ? `${detail.label}（${condition}）` : detail.label,
+          price,
+          unit: detail.unit,
+          rawSaleU: rule.sale_usd[dimension],
+          rawOfficialU: rule.official_usd?.[dimension],
+          secondaryPrice: formatSecondaryPrice(rule.sale_usd[dimension], display),
+          ...comparisonFields(rule.sale_usd[dimension], rule.official_usd?.[dimension], detail.unit, display, item.official_reference),
+        }];
+      }),
+    );
+  }
+
+  return orderedDimensions(item.billing_dimensions).flatMap((dimension) => {
+    const detail = dimensionDetails[dimension] ?? { label: dimension, unit: '计费单位' };
+    const price = formatSalePrice(item.sale_usd[dimension], detail.unit, display);
+    if (price === null) return [];
+    return [{
+      key: dimension,
+      dimension,
+      label: detail.label,
+      price,
+      unit: detail.unit,
+      rawSaleU: item.sale_usd[dimension],
+      rawOfficialU: item.official_usd?.[dimension],
+      secondaryPrice: formatSecondaryPrice(item.sale_usd[dimension], display),
+      ...comparisonFields(item.sale_usd[dimension], item.official_usd?.[dimension], detail.unit, display, item.official_reference),
     }];
   });
 }

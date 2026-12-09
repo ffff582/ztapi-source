@@ -62,23 +62,26 @@ try {
     const vendorTabs = page.getByRole('tablist', { name: /厂商分类|Vendors/ });
     await expect(vendorTabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('button', { name: '人民币', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await page.getByRole('searchbox', { name: /搜索模型|Search models/ }).fill('zt-');
     await expect(page.getByRole('article')).toHaveCount(16);
     const opus = page.getByRole('article', { name: 'zt-claude-opus-5', exact: true });
     await expect(opus.getByText('18.2829 元 / 1M tokens', { exact: true }).first()).toBeVisible();
+    await expect(opus.getByText('省 50%', { exact: true })).toBeVisible();
     await expect(page.getByText(/1U = 7.3 元/)).toBeVisible();
     await capture('catalog-cny');
-    for (const article of await page.getByRole('article').all()) {
-      await article.locator('summary').click();
-      await expect(article.locator('details')).toHaveAttribute('open', '');
-    }
-    await expect(page.locator('.catalog-model__price-list > li')).toHaveCount(78);
+
     const pro = page.getByRole('article', { name: 'zt-deepseek-v4-pro', exact: true });
-    await expect(pro.locator('.catalog-model__official').filter({ hasText: '9 元 / 1M tokens' })).toBeVisible();
-    await expect(pro.getByText('高于官网 31.38%', { exact: true }).first()).toBeVisible();
+    await pro.getByRole('button', { name: '查看 zt-deepseek-v4-pro 完整价格' }).click();
+    const proModal = page.getByRole('dialog', { name: 'zt-deepseek-v4-pro 价格明细' });
+    await expect(proModal.locator('.catalog-model__official').filter({ hasText: '9 元 / 1M tokens' })).toBeVisible();
+    await expect(proModal.getByText('高于官网 31.38%', { exact: true }).first()).toBeVisible();
+    await capture('native-cny-reference');
+    await proModal.getByRole('button', { name: '关闭价格明细' }).click();
+
     const glm = page.getByRole('article', { name: 'zt-glm-5', exact: true });
-    await expect(glm.locator('.catalog-model__official').filter({ hasText: '4 元 / 1M tokens' })).toBeVisible();
-    await pro.scrollIntoViewIfNeeded(); await capture('native-cny-reference');
+    await glm.getByRole('button', { name: '查看 zt-glm-5 完整价格' }).click();
+    const glmModal = page.getByRole('dialog', { name: 'zt-glm-5 价格明细' });
+    await expect(glmModal.locator('.catalog-model__official').filter({ hasText: '4 元 / 1M tokens' })).toBeVisible();
+    await glmModal.getByRole('button', { name: '关闭价格明细' }).click();
     await page.getByRole('button', { name: 'U', exact: true }).click();
     await expect(opus.getByText('2.5045 U / 1M tokens', { exact: true }).first()).toBeVisible();
     await opus.scrollIntoViewIfNeeded(); await capture('catalog-u');

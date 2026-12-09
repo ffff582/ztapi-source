@@ -118,10 +118,8 @@ describe('model list connectivity', () => {
     vi.stubGlobal('fetch', vi.fn(async () => json(catalogEnvelope(catalog))));
     render(<SupportedModelsPage />);
     for (const [index, status] of statuses.entries()) {
-      const name = await screen.findByText(`zt-model-${status}`);
-      const row = name.closest('tr');
-      expect(row).not.toBeNull();
-      expect(within(row!).getByTitle(titles[index])).toHaveTextContent(chinese[index]);
+      const card = await screen.findByRole('article', { name: `zt-model-${status}` });
+      expect(within(card).getByTitle(titles[index])).toHaveTextContent(chinese[index]);
     }
   });
 });

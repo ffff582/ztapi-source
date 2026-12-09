@@ -63,3 +63,42 @@ func ztapiOfficial78Sale(sourceModel string, tier int, dimension string) (decima
 	}
 	return value.Mul(decimal.RequireFromString("0.78")).Round(10), nil
 }
+
+func applyZTAPIVerifiedOfficialReferenceFallback(sourceModel string, item *ZTAPIPublicCatalogItem) {
+	if item == nil || item.OfficialReference != nil {
+		return
+	}
+	hasRuleOfficial := false
+	for _, rule := range item.TokenPriceRules {
+		if len(rule.OfficialUSD) > 0 {
+			hasRuleOfficial = true
+			break
+		}
+	}
+	if !hasRuleOfficial && len(item.OfficialUSD) == 0 {
+		return
+	}
+	if verified, ok := ztapiOfficialTextPrices20260929[sourceModel]; ok && verified.URL != "" {
+		item.OfficialReference = &ZTAPIPublicOfficialReference{
+			URL:                 verified.URL,
+			CheckedAt:           "2026-09-29",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		}
+		return
+	}
+	if sourceModel == "glm-5.3" && item.ModelName == "zt-glm-5.3" && len(item.TokenPriceRules) == 1 &&
+		item.TokenPriceRules[0].OfficialUSD["input_tokens"] == "1.2066365008" &&
+		item.TokenPriceRules[0].OfficialUSD["output_tokens"] == "4.2232277526" {
+		item.OfficialReference = &ZTAPIPublicOfficialReference{
+			URL:                 "https://docs.bigmodel.cn/cn/guide/start/pricing",
+			CheckedAt:           "2026-11-07",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		}
+	}
+}

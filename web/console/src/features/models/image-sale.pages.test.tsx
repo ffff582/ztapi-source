@@ -33,16 +33,21 @@ function showPage(account: boolean, rateAvailable = true, english = false, parti
   render(<LocaleProvider><MemoryRouter>{account ? <SupportedModelsPage /> : <ModelsPage />}</MemoryRouter></LocaleProvider>);
 }
 
-async function imageRegion(account: boolean) {
-  const name = await screen.findByText('zt-image-per-picture');
-  const region = (account ? name.closest('tr') : name.closest('article')) as HTMLElement;
-  if (!account) fireEvent.click(region.querySelector('summary') as HTMLElement);
-  return region;
+async function imageRegion(english = false) {
+  const card = await screen.findByRole('article', { name: 'zt-image-per-picture' });
+  fireEvent.click(
+    within(card).getByRole('button', {
+      name: english
+        ? 'View full pricing for zt-image-per-picture'
+        : '查看 zt-image-per-picture 完整价格',
+    }),
+  );
+  return screen.getByRole('dialog');
 }
 
 it.each([false, true])('shows v2 with two prices and closed extras (account=%s)', async (account) => {
   showPage(account, false, false, true);
-  const region = await imageRegion(account);
+  const region = await imageRegion();
   const prices = within(region).getByRole('list');
   expect(within(prices).getAllByRole('listitem')).toHaveLength(2);
   expect(prices).toHaveTextContent('0.30 U / 张');
@@ -53,7 +58,7 @@ it.each([false, true])('shows v2 with two prices and closed extras (account=%s)'
 
 it.each([false, true])('shows all image tiers and surcharges, switches reference FX without token discounts (account=%s)', async (account) => {
   showPage(account);
-  const region = await imageRegion(account);
+  const region = await imageRegion();
   const list = within(region).getByRole('list', { name: 'zt-image-per-picture 按张售价' });
   expect(within(list).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
     '1K1.95 元 / 张', '2K1.95 元 / 张', '4K3.90 元 / 张',
@@ -79,14 +84,14 @@ it.each([false, true])('shows all image tiers and surcharges, switches reference
 
 it.each([false, true])('falls back to U when no reference FX is available (account=%s)', async (account) => {
   showPage(account, false);
-  const region = await imageRegion(account);
+  const region = await imageRegion();
   expect(within(region).getAllByText('0.30 U / 张').length).toBeGreaterThanOrEqual(2);
   expect(screen.getByRole('button', { name: '人民币' })).toBeDisabled();
 });
 
 it.each([false, true])('localizes per-image units and terms in English (account=%s)', async (account) => {
   showPage(account, true, true);
-  const region = await imageRegion(account);
+  const region = await imageRegion(true);
   expect(region).toHaveTextContent('3.90 CNY / image');
   expect(region).toHaveTextContent('2000 locally estimated tokens');
   expect(region).toHaveTextContent('Each additional reference unit');

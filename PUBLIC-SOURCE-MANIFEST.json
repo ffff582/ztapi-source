@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "f495d3162c37ee216ec9b9700bed28654c04d923",
+  "release_commit": "af048ca95f276aedde8ef9645cdebae414c150a2",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-f495d3162c37ee216ec9b9700bed28654c04d923",
+  "source_tag": "production-af048ca95f276aedde8ef9645cdebae414c150a2",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "8e0517f24eeb30dfc4db87d733bd5355c4ae017942106a2c0297ecbaca78a4e5",
+      "sha256": "4422d18fa55ecbb32184173b773a31c9cbfd0ea4cc1643a75ee2cecd132e697e",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "23ec12b1244591b9302c410b4205cdf612624c1a9ed6a697908a387c92bedaef",
+      "sha256": "30fec3cd1ef5d23142dcb2a774cefcf328f26835c09833f3480f038c7e87d59c",
       "size": 942
     },
     {
@@ -3991,8 +3991,8 @@
     },
     {
       "path": "server/model/ztapi_official_comparison_20261107_test.go",
-      "sha256": "12c173ebe94b9faaba2aedfe4ad43a869ae31f46d31b501c3d33800dc3d93a22",
-      "size": 7467
+      "sha256": "2245c242224adee09d604a773035f15c2351e8611421c321b00c659f2c7d223a",
+      "size": 8815
     },
     {
       "path": "server/model/ztapi_official_native_reference_20261107_test.go",
@@ -4001,8 +4001,8 @@
     },
     {
       "path": "server/model/ztapi_official_text_prices_20260929.go",
-      "sha256": "8f8f9f42c545929410cb6f5f8419479649413402176ad3e1662a217fdffa06fe",
-      "size": 4542
+      "sha256": "9bccafbcc803b60e5ee6d5863954e64f10064416d37b2a2d37ebdab0f5942690",
+      "size": 6012
     },
     {
       "path": "server/model/ztapi_p0_hardening_20261208_test.go",
@@ -4076,8 +4076,8 @@
     },
     {
       "path": "server/model/ztapi_public_catalog.go",
-      "sha256": "edb62fd5e6c3abe20f2158c6b522cfe7bd3f3f51961459980f2a20fabfe9a1f1",
-      "size": 38362
+      "sha256": "1b3cfd4378a07a311d132bd23a8641879ba92d920c67e9d759517a37eb007f14",
+      "size": 38441
     },
     {
       "path": "server/model/ztapi_public_catalog_test.go",
@@ -13026,8 +13026,8 @@
     },
     {
       "path": "tests/e2e/media-models-and-guide.spec.ts",
-      "sha256": "55bb3790e4ae94dd5d3d6b82beddf22a5bb641774258e4140d3ce39efd100b5c",
-      "size": 28258
+      "sha256": "cc598fd831c6ec958a210c7ae5d4de025c862141e49b27c315626a531cc40f2c",
+      "size": 28749
     },
     {
       "path": "tests/e2e/public-pages.spec.ts",
@@ -13836,8 +13836,8 @@
     },
     {
       "path": "web/console/src/features/models/EmbeddingCatalog.browser.mjs",
-      "sha256": "28d4daef62564cd68d0b099c791702bcc53e97e85f3b07cba900dfd50e60c97c",
-      "size": 11508
+      "sha256": "5c440834a0f93b18e297ac45df49ab96c875e8b53380a83677d207b43e95d8da",
+      "size": 11760
     },
     {
       "path": "web/console/src/features/models/ImageSalePricing.tsx",
@@ -13850,9 +13850,19 @@
       "size": 1058
     },
     {
+      "path": "web/console/src/features/models/ModelDetailModal.tsx",
+      "sha256": "28324a9d6c1337086bf1d80f1661971a25ba4f9385f528b93f72371ec3a34e70",
+      "size": 13556
+    },
+    {
+      "path": "web/console/src/features/models/ModelPricingMarket.tsx",
+      "sha256": "5879b04e37a2311b488ed454d86201033002cf86bdb1684698bca1cf18137c5b",
+      "size": 24767
+    },
+    {
       "path": "web/console/src/features/models/ModelsPage.browser.mjs",
-      "sha256": "55494d858ff86b2f2d0c02ba3b11d1391794f301152c88cc6f8a116457b05e64",
-      "size": 8675
+      "sha256": "63741bb4ba71b01dfd4dc97c3392385cf543007dc38d5e4ffc8d3d563ef9ab02",
+      "size": 9177
     },
     {
       "path": "web/console/src/features/models/ModelsPage.currency.test.tsx",
@@ -13866,8 +13876,8 @@
     },
     {
       "path": "web/console/src/features/models/ModelsPage.tsx",
-      "sha256": "6bb3d3d95db61700a6652867116cdacfa9f2b8781d6fb3b843ae373dcdf0caf8",
-      "size": 20078
+      "sha256": "275a6a440fc09f918ad368aac41e82b8e89591be0e2cfc8e10c38593164ede7e",
+      "size": 10441
     },
     {
       "path": "web/console/src/features/models/OfficialPriceReference.tsx",
@@ -13881,8 +13891,8 @@
     },
     {
       "path": "web/console/src/features/models/PriceCurrency.browser.mjs",
-      "sha256": "44d4765acec22acef98b947bd26cb24343612e183ebe77b7a96437df5f72cbd5",
-      "size": 9192
+      "sha256": "22dac49f6540bc96710b11ca60593de099d04272dd0b1ca8631749983e4fd85b",
+      "size": 9392
     },
     {
       "path": "web/console/src/features/models/PriceCurrencyControl.tsx",
@@ -13891,23 +13901,28 @@
     },
     {
       "path": "web/console/src/features/models/ResourceDisclosure.browser.mjs",
-      "sha256": "3276314bf2c6b20920d290a8ba96a6df0efe6777664a68015070a3ef7f62416d",
-      "size": 8112
+      "sha256": "9c8da18fb727a6157bef9f8ccae06bd19d7c1bbf2cf4fb8a3e379b2d62567784",
+      "size": 8593
     },
     {
       "path": "web/console/src/features/models/SupportedModelsPage.currency.test.tsx",
-      "sha256": "936f20a1a65951cffcc5f37062a98d4126d4df7055f744e74d232b9994c64414",
-      "size": 1662
+      "sha256": "96ac8d9d3f616cbdb6855bfca579965012f98edbc487725f4cc720f588d1ed33",
+      "size": 1652
     },
     {
       "path": "web/console/src/features/models/SupportedModelsPage.test.tsx",
-      "sha256": "58f8337982faecf18116bcdc49b7e370752412a4ce0359a2ae33bda1597ddba3",
-      "size": 24797
+      "sha256": "2f09593b2c57c26d6a89c0aad82d763afc07585dd899b320d8d1af034871f73d",
+      "size": 25652
     },
     {
       "path": "web/console/src/features/models/SupportedModelsPage.tsx",
-      "sha256": "add1d40aa8deb7a49a91492b1137aa11c8c72fe3e448816304bf06a271cb5109",
-      "size": 20345
+      "sha256": "1bd19682d0e3d956a95e841892de9f32d6aada2a27c506aa19da2daf9abd44ec",
+      "size": 10040
+    },
+    {
+      "path": "web/console/src/features/models/VendorIcon.tsx",
+      "sha256": "23e0c25fe47e1117b2095881ad21c3c32ae5ce99e53634baf94789005074a56a",
+      "size": 2956
     },
     {
       "path": "web/console/src/features/models/catalog-order.test.ts",
@@ -13921,8 +13936,8 @@
     },
     {
       "path": "web/console/src/features/models/connectivity.test.tsx",
-      "sha256": "cfb484b2623c86772a81da9286dfb8644e342b2645d5887d7585c55934ae0ef4",
-      "size": 6953
+      "sha256": "9146c367ab5e554d902ee87fc56a30661709788cd56b675470e481104fe5fcf2",
+      "size": 6902
     },
     {
       "path": "web/console/src/features/models/image-sale.browser.config.ts",
@@ -13946,13 +13961,13 @@
     },
     {
       "path": "web/console/src/features/models/image-sale.layout.browser.ts",
-      "sha256": "c4d03c8b85b5605ed09116e199b3e26ee338df00e036110b54f977e4bd664adb",
-      "size": 8036
+      "sha256": "e220c9de4f83504a8881d17ee6eefe691ed301005936bbed295e291e6e4929d7",
+      "size": 8251
     },
     {
       "path": "web/console/src/features/models/image-sale.pages.test.tsx",
-      "sha256": "cb1251ddfdf6f8d07e2ef9665be94c2cdc95a70eeae6a470e56869549d8fd5e7",
-      "size": 5858
+      "sha256": "fe717871872b37d7309d8fe68772cfc04c7e1fbbab4c370b7ae98dc132d0908a",
+      "size": 5903
     },
     {
       "path": "web/console/src/features/models/image-sale.partial.test.tsx",
@@ -13970,9 +13985,14 @@
       "size": 865
     },
     {
+      "path": "web/console/src/features/models/model-market.css",
+      "sha256": "8c8684367b7737a17eb9de68131c43f95d95d3646c102da908d9d45a162459db",
+      "size": 19959
+    },
+    {
       "path": "web/console/src/features/models/models.test.tsx",
-      "sha256": "b29c12503d23ab35825a93b8312fb913ccaf57677864226b12d09e95334866b8",
-      "size": 23554
+      "sha256": "22f951be8029a7d189436fbee4473fcde4a11d1a5362d4a88966a05a402a750f",
+      "size": 24687
     },
     {
       "path": "web/console/src/features/models/official-price-reference.css",
@@ -14006,8 +14026,8 @@
     },
     {
       "path": "web/console/src/features/models/pricing.ts",
-      "sha256": "928680117daf335fed9af57f88a9c7a12c3bbeaba6577de3df38269121c9f76f",
-      "size": 11712
+      "sha256": "d3456ee94f636efbc4fe0e031c398002afd66866a672ac0d22de2ba445a9cbcd",
+      "size": 17929
     },
     {
       "path": "web/console/src/features/models/public-models.fixture.ts",
@@ -14306,8 +14326,8 @@
     },
     {
       "path": "web/console/src/i18n/locale.tsx",
-      "sha256": "72a926d430386d597c30aca2e15cbc5c262e3186f955b446d987e3d1069ad667",
-      "size": 101389
+      "sha256": "a1dee70163902d80f855887a8801c1fad50881cb2647bbaef4e05985067a1a6d",
+      "size": 102895
     },
     {
       "path": "web/console/src/main.tsx",

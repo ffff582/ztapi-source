@@ -16,7 +16,7 @@ it('uses authenticated catalog FX without a second request or any financial muta
   const fetchMock = vi.fn(async () => new Response(JSON.stringify({ success: true, data: [item.model_name], catalog: [item], display_cny_per_unit: 7.3 }), { headers: { 'Content-Type': 'application/json' } }));
   vi.stubGlobal('fetch', fetchMock);
   render(<SupportedModelsPage />);
-  const row = (await screen.findByText(item.model_name)).closest('tr') as HTMLElement;
+  const row = await screen.findByRole('article', { name: item.model_name });
   expect(within(row).getByText('7.3 元 / 1M tokens')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'U' }));
   expect(within(row).getByText('1 U / 1M tokens')).toBeVisible();

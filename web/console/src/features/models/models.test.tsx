@@ -43,13 +43,17 @@ function modelArticle(name: string) {
 }
 
 function expandModel(name: string) {
+  const existing = screen.queryByRole('dialog');
+  if (existing) {
+    fireEvent.click(within(existing).getByRole('button', { name: '关闭价格明细' }));
+  }
   const article = modelArticle(name);
-  fireEvent.click(within(article).getByText('查看完整价格'));
-  return article;
+  fireEvent.click(within(article).getByRole('button', { name: `查看 ${name} 完整价格` }));
+  return screen.getByRole('dialog', { name: `${name} 价格明细` });
 }
 
-function priceList(article: HTMLElement) {
-  return within(article.querySelector('.catalog-model__price-list') as HTMLElement);
+function priceList(container: HTMLElement) {
+  return within(container.querySelector('.catalog-model__price-list') as HTMLElement);
 }
 
 afterEach(() => {
@@ -87,11 +91,13 @@ describe('ZTAPI public model pricing', () => {
     expect(await screen.findByText('逐项查看实际售价与官网参考')).toBeVisible();
     expect(screen.queryByText('综合优惠约 20%')).not.toBeInTheDocument();
     const model = screen.getByRole('article', { name: item.model_name });
-    expect(within(model).getByText('官方 8 折')).toBeVisible();
-    fireEvent.click(within(model).getByText('查看完整价格'));
-    expect(within(model).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
-    expect(within(model).getByText('10 U / 1M tokens')).toBeVisible();
-    expect(within(model).getAllByText('低于官网 20%')).toHaveLength(2);
+    expect(within(model).getByText('省 20%')).toBeVisible();
+    const detail = expandModel(item.model_name);
+    expect(within(detail).getByText('官方 8 折')).toBeVisible();
+    expect(within(detail).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
+    expect(within(detail).getByText('10 U / 1M tokens')).toBeVisible();
+    expect(within(detail).getAllByText('低于官网 20%')).toHaveLength(2);
+    expect(within(detail).getByText('单次调用成本速算')).toBeVisible();
   });
 
   it('discloses upstream resources and shows mixed official comparisons without a blanket discount', async () => {
@@ -150,11 +156,11 @@ describe('ZTAPI public model pricing', () => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse({ ...managedPublicPricing, data: [item] })));
     const model = await screen.findByRole('article', { name: item.model_name });
-    expect(within(model).queryByText(/官方 .* 折/)).not.toBeInTheDocument();
+    expect(within(model).queryByText(/官方 .* 折|省 \d+%/)).not.toBeInTheDocument();
     expect(within(model).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
   });
 
-  it('copies a model ID in one click without toggling the accordion open and renders supported protocol pills', async () => {
+  it('copies a model ID in one click without opening the detail modal and switches between list and grid views', async () => {
     let copied = '';
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -172,7 +178,11 @@ describe('ZTAPI public model pricing', () => {
     expect(within(model).getByText('Anthropic')).toBeVisible();
     fireEvent.click(within(model).getByRole('button', { name: `复制 ${item.model_name}` }));
     await waitFor(() => expect(copied).toBe('zt-claude-sonnet-5'));
-    expect(model.querySelector('details')).not.toHaveAttribute('open');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '网格视图' }));
+    expect(document.querySelector('.market-grid')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '列表视图' }));
+    expect(document.querySelector('.market-rows')).not.toBeNull();
   });
 
   it('filters the public list by vendor tab, modality, and cross-vendor search without changing prices', async () => {
@@ -180,7 +190,10 @@ describe('ZTAPI public model pricing', () => {
       ? statusResponse() : jsonResponse(publicPricingWithEmbeddings)));
     await screen.findByText('zt-text-embedding-ada-002');
     const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
-    expect(within(vendorTabs).queryByRole('tab', { name: /全部/ })).not.toBeInTheDocument();
+    expect(within(vendorTabs).getByRole('tab', { name: /全部厂商/ })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('zt-claude-haiku-4.5')).toBeVisible();
+
+    fireEvent.click(within(vendorTabs).getByRole('tab', { name: /OpenAI/ }));
     expect(screen.queryByText('zt-claude-haiku-4.5')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /向量模型/ }));
@@ -196,13 +209,14 @@ describe('ZTAPI public model pricing', () => {
     expect(screen.getByText('没有符合筛选条件的模型。')).toBeVisible();
   });
 
-  it('shows live counts beside vendor and modality tabs without dumping all vendors at once', async () => {
+  it('shows live counts beside vendor and modality filters with All Vendors selected by default', async () => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse(publicPricingWithEmbeddings)));
 
     await screen.findByText('zt-text-embedding-ada-002');
     const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
-    expect(within(vendorTabs).getByRole('tab', { name: /OpenAI/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(vendorTabs).getByRole('tab', { name: /全部厂商/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(vendorTabs).getByRole('tab', { name: /OpenAI/ })).toHaveAttribute('aria-selected', 'false');
     expect(within(vendorTabs).getByRole('tab', { name: /Claude/ })).toHaveAttribute('aria-selected', 'false');
     expect(screen.getByRole('button', { name: /全部类型/ })).toBeVisible();
     expect(screen.getByRole('button', { name: /向量模型/ })).toHaveTextContent('2');
@@ -321,8 +335,9 @@ describe('ZTAPI public model pricing', () => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse(fixture)));
     await screen.findByText('gpt-misleading');
-    expect(screen.getByRole('heading', { name: 'Qwen' })).toBeVisible();
-    expect(screen.queryByRole('heading', { name: 'OpenAI' })).not.toBeInTheDocument();
+    const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
+    expect(within(vendorTabs).getByRole('tab', { name: /Qwen/ })).toBeVisible();
+    expect(within(vendorTabs).queryByRole('tab', { name: /OpenAI/ })).not.toBeInTheDocument();
   });
 
   it('uses runtime and group pricing while labeling tiered rows as dynamic', async () => {
@@ -482,9 +497,11 @@ describe('public model catalog ordering', () => {
     await screen.findByText('zt-gpt-6-astra');
     const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
     expect(within(vendorTabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      '全部厂商5',
       'OpenAI3',
       'GLM2',
     ]);
+    fireEvent.click(within(vendorTabs).getByRole('tab', { name: /OpenAI/ }));
     const openaiRows = [...document.querySelectorAll('.catalog-model')].map(
       (row) => row.querySelector('.catalog-model__identity code')?.textContent?.trim(),
     );

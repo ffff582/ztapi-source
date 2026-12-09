@@ -60,10 +60,9 @@ async function checkLayout(page) {
       }
     };
     checkSiblings([...document.querySelectorAll('.console-page > header, .console-page > section, .console-page > aside')], 'page sections overlap');
-    for (const row of document.querySelectorAll('.model-support-table tbody tr')) {
-      checkSiblings([...row.querySelectorAll('td:not(.model-support-actions)')], 'model cells overlap');
-      const code = row.querySelector('td:first-child code');
-      const button = row.querySelector('button');
+    for (const row of document.querySelectorAll('.catalog-model')) {
+      const code = row.querySelector('.catalog-model__identity code');
+      const button = row.querySelector('.catalog-model__copy-btn');
       if (code && button && overlaps(code, button)) found.push('model name overlaps copy button');
     }
     checkSiblings([...document.querySelectorAll('.guide-code-heading > *')], 'guide heading overlaps selector');
@@ -102,6 +101,9 @@ try {
       if (url.pathname === '/api/user/models') {
         return route.fulfill({ json: { success: true, data: catalog.map((item) => item.model_name), catalog } });
       }
+      if (url.pathname === '/api/spending/alerts') {
+        return route.fulfill({ json: { success: true, data: { unread_count: 0, alerts: [] } } });
+      }
       if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/v1/')) {
         report.unexpectedAPIRequests.push(url.pathname);
         return route.abort();
@@ -114,26 +116,29 @@ try {
     page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
     page.setDefaultTimeout(10_000);
     await page.goto(`${origin}/console/models`);
-    const pro = page.getByRole('row').filter({ has: page.getByText('zt-gpt-5.4-pro', { exact: true }) });
-    await expect(pro.getByText('/v1/responses', { exact: true })).toBeVisible();
-    await expect(pro.getByText('/v1/chat/completions', { exact: true })).toHaveCount(0);
-    await expect(page.getByText('/v1/chat/completions', { exact: true }).first()).toBeVisible();
-    await expect(page.getByText('/v1/messages', { exact: true })).toBeVisible();
-    await expect(page.getByText('/v1beta/models/{model}:generateContent', { exact: true })).toBeVisible();
+    const pro = page.getByRole('article', { name: 'zt-gpt-5.4-pro' });
+    await pro.getByRole('button', { name: '查看 zt-gpt-5.4-pro 完整价格' }).click();
+    const proDialog = page.getByRole('dialog', { name: 'zt-gpt-5.4-pro 价格明细' });
+    await expect(proDialog.getByText('/v1/responses', { exact: true })).toBeVisible();
+    await expect(proDialog.getByText('/v1/chat/completions', { exact: true })).toHaveCount(0);
+    await proDialog.getByRole('button', { name: '关闭价格明细' }).click();
     await pro.getByRole('button', { name: '复制 zt-gpt-5.4-pro' }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('zt-gpt-5.4-pro');
     await checkLayout(page);
     await expect(page.getByText('39 个可用模型', { exact: true })).toBeVisible();
-    await expect(page.getByRole('row')).toHaveCount(40);
-    for (const [name, price] of [['zt-text-embedding-ada-002', '$0.13 / 1M tokens'], ['zt-text-embedding-3-small', '$0.026 / 1M tokens']]) {
-      const row = page.getByRole('row').filter({ has: page.getByText(name, { exact: true }) });
-      await expect(row.getByText('POST /v1/embeddings', { exact: true })).toBeVisible();
+    await expect(page.locator('.catalog-model')).toHaveCount(39);
+    for (const [name, price] of [['zt-text-embedding-ada-002', '0.13 U / 1M tokens'], ['zt-text-embedding-3-small', '0.026 U / 1M tokens']]) {
+      const row = page.getByRole('article', { name });
       await expect(row.getByText(price, { exact: true })).toBeVisible();
-      await expect(row.getByRole('listitem')).toHaveCount(1);
       await expect(row.getByText('输出', { exact: true })).toHaveCount(0);
+      await row.getByRole('button', { name: `查看 ${name} 完整价格` }).click();
+      const dialog = page.getByRole('dialog', { name: `${name} 价格明细` });
+      await expect(dialog.getByText('POST /v1/embeddings', { exact: true })).toBeVisible();
+      await expect(dialog.getByRole('listitem')).toHaveCount(1);
+      await dialog.getByRole('button', { name: '关闭价格明细' }).click();
     }
     await page.getByLabel('搜索模型').fill('Embeddings');
-    await expect(page.getByRole('row')).toHaveCount(3);
+    await expect(page.locator('.catalog-model')).toHaveCount(2);
     await page.getByRole('button', { name: '复制 zt-text-embedding-3-small', exact: true }).click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('zt-text-embedding-3-small');
     await checkLayout(page);

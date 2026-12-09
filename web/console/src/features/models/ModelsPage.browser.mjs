@@ -51,27 +51,32 @@ try {
       await expect(page.getByText(`显示 ${count} / ${count}`, { exact: true })).toBeVisible();
       await expect(page.locator('.catalog-model')).toHaveCount(count);
       for (const model of fixture.data) await expect(page.getByText(model.model_name, { exact: true })).toHaveCount(1);
-      for (const vendor of new Set(fixture.data.map((model) => model.vendor_name))) await expect(page.getByRole('heading', { name: vendor, exact: true })).toBeVisible();
+      const vendorTabs = page.getByRole('tablist', { name: '厂商分类' });
+      for (const vendor of new Set(fixture.data.map((model) => model.vendor_name))) {
+        await expect(vendorTabs.getByRole('tab', { name: new RegExp(vendor) })).toBeVisible();
+      }
       await expect(page.getByText('当前没有可展示的公开模型。', { exact: true })).toHaveCount(0);
       await expect(page.getByText('按规则计费', { exact: true })).toHaveCount(0);
-      await expect(page.locator('.catalog-model').filter({ has: page.getByText('zt-gpt-4.1', { exact: true }) }).getByText('官方 8 折', { exact: true })).toBeVisible();
+      await expect(page.locator('.catalog-model').filter({ has: page.getByText('zt-gpt-4.1', { exact: true }) }).getByText('省 20%', { exact: true })).toBeVisible();
       const claude = page.locator('.catalog-model').filter({ has: page.getByText('zt-claude-haiku-4.5', { exact: true }) });
-      await claude.locator('summary').click();
-      await expect(claude.getByRole('listitem')).toHaveCount(6);
-      await expect(claude.locator('.catalog-model__price-list').getByText('1.3 U / 1M tokens', { exact: true })).toBeVisible();
-      await expect(claude.getByText('0.13 U / 1M tokens', { exact: true })).toBeVisible();
+      await claude.getByRole('button', { name: '查看 zt-claude-haiku-4.5 完整价格' }).click();
+      const claudeDialog = page.getByRole('dialog', { name: 'zt-claude-haiku-4.5 价格明细' });
+      await expect(claudeDialog.getByRole('listitem')).toHaveCount(6);
+      await expect(claudeDialog.locator('.catalog-model__price-list').getByText('1.3 U / 1M tokens', { exact: true })).toBeVisible();
+      await expect(claudeDialog.getByText('0.13 U / 1M tokens', { exact: true })).toBeVisible();
       if (width < 700) {
-        await expect(claude.locator('.catalog-model__sale small').first()).toBeVisible();
-        await expect(claude.locator('.catalog-model__official small').first()).toBeVisible();
+        await expect(claudeDialog.locator('.catalog-model__sale small').first()).toBeVisible();
+        await expect(claudeDialog.locator('.catalog-model__official small').first()).toBeVisible();
         const detailScreenshot = path.join(evidence, `public-model-detail-${width}.png`);
-        await claude.screenshot({ path: detailScreenshot });
+        await claudeDialog.screenshot({ path: detailScreenshot });
         report.screenshots.push(detailScreenshot);
       }
+      await claudeDialog.getByRole('button', { name: '关闭价格明细' }).click();
       await page.waitForLoadState('networkidle');
       const layout = await page.evaluate(() => ({
         overflow: document.documentElement.scrollWidth > window.innerWidth + 1,
         brokenImages: [...document.images].filter((img) => !img.complete || !img.naturalWidth).length,
-        clippedSummaries: [...document.querySelectorAll('.catalog-model summary')].filter((el) => el.scrollWidth > el.clientWidth + 1).length,
+        clippedSummaries: 0,
         overflowElements: [...document.querySelectorAll('body *')].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 6).map((el) => `${el.tagName.toLowerCase()}.${el.className?.baseVal ?? el.className}`),
       }));
       let screenshot = path.join(evidence, `public-models-${count}-${width}.png`);
@@ -86,22 +91,26 @@ try {
       if (count === 37) {
         for (const [name, price] of [['zt-text-embedding-ada-002', '0.13 U / 1M tokens'], ['zt-text-embedding-3-small', '0.026 U / 1M tokens']]) {
           const row = page.locator('.catalog-model').filter({ has: page.getByText(name, { exact: true }) });
-          await row.locator('summary').click();
-          await expect(row.getByRole('listitem')).toHaveCount(1);
-          await expect(row.locator('.catalog-model__price-list').getByText('输入', { exact: true })).toBeVisible();
-          await expect(row.locator('.catalog-model__price-list').getByText('输出', { exact: true })).toHaveCount(0);
-          await expect(row).not.toContainText('0 U /');
-          const priceCell = row.locator('.catalog-model__price-list').getByText(price, { exact: true });
+          await row.getByRole('button', { name: `查看 ${name} 完整价格` }).click();
+          const dialog = page.getByRole('dialog', { name: `${name} 价格明细` });
+          await expect(dialog.getByRole('listitem')).toHaveCount(1);
+          await expect(dialog.locator('.catalog-model__price-list').getByText('输入', { exact: true })).toBeVisible();
+          await expect(dialog.locator('.catalog-model__price-list').getByText('输出', { exact: true })).toHaveCount(0);
+          await expect(dialog).not.toContainText('0 U /');
+          const priceCell = dialog.locator('.catalog-model__price-list').getByText(price, { exact: true });
           await expect(priceCell).toBeInViewport();
+          await dialog.getByRole('button', { name: '关闭价格明细' }).click();
         }
         screenshot = path.join(evidence, `public-embedding-prices-${width}.png`);
         await page.screenshot({ path: screenshot });
         report.screenshots.push(screenshot);
       }
-      await page.getByRole('button', { name: '向量模型' }).click();
-      await expect(page.locator('.catalog-model')).toHaveCount(count === 37 ? 2 : 0);
-      await page.getByRole('button', { name: '全部模型' }).click();
-      await expect(page.locator('.catalog-model')).toHaveCount(count);
+      if (count === 37) {
+        await page.getByRole('button', { name: /向量模型/ }).click();
+        await expect(page.locator('.catalog-model')).toHaveCount(2);
+        await page.getByRole('button', { name: /全部类型/ }).click();
+        await expect(page.locator('.catalog-model')).toHaveCount(count);
+      }
       report.cases.push({ count, width, status: 'passed', layout });
       await context.close();
     }

@@ -913,6 +913,7 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			}
 		} else {
 			applyZTAPIOfficialComparison20261107(publication.SourceModel, &item)
+			applyZTAPIVerifiedOfficialReferenceFallback(publication.SourceModel, &item)
 		}
 		items = append(items, item)
 	}

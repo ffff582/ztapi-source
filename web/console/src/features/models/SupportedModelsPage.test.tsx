@@ -151,47 +151,43 @@ describe('SupportedModelsPage', () => {
     vi.unstubAllGlobals();
   });
 
-  it('loads the authenticated user catalog and renders routing and pricing facts', async () => {
+  it('loads the authenticated user catalog, shows official comparison badges, and opens full price details in a clean modal', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(successfulCatalog()));
     vi.stubGlobal('fetch', fetchMock);
 
     render(<SupportedModelsPage />);
 
-    const row = (await screen.findByText('zt-gpt-5.4-mini')).closest('tr');
-    expect(row).not.toBeNull();
-    expect(within(row as HTMLElement).getByText('OpenAI')).toBeVisible();
-    expect(within(row as HTMLElement).getByText('OpenAI 兼容')).toBeVisible();
-    expect(within(row as HTMLElement).getByText('/v1/chat/completions')).toBeVisible();
-    expect(within(row as HTMLElement).getByText('1.25 U / 1M tokens')).toBeVisible();
-    expect(within(row as HTMLElement).getByText('5 U / 1M tokens')).toBeVisible();
+    const row = await screen.findByRole('article', { name: 'zt-gpt-5.4-mini' });
+    expect(within(row).getByText('OpenAI')).toBeVisible();
+    expect(within(row).getByText('OpenAI 兼容')).toBeVisible();
+    expect(within(row).getByText('1.25 U / 1M tokens')).toBeVisible();
+    expect(within(row).getByText('5 U / 1M tokens')).toBeVisible();
+    expect(within(row).getByText('低于基准 20%')).toBeVisible();
+    expect(within(row).queryByText(/官方 .* 折/)).not.toBeInTheDocument();
     expect(screen.getByText('逐项查看实际售价与官网参考')).toBeVisible();
-    expect(within(row as HTMLElement).getByRole('link', { name: '报价表官网基准' })).toHaveAttribute('href', 'https://example.com/pricing');
-    expect(within(row as HTMLElement).getByText('2026-11-07')).toBeVisible();
-    expect(row).toHaveTextContent('报价快照，并非当前官网核验。');
-    expect(within(row as HTMLElement).queryByText('官方价格')).not.toBeInTheDocument();
-    expect(within(row as HTMLElement).queryByText(/节省 \d+%/)).not.toBeInTheDocument();
-    expect(screen.queryByText('zt-claude-sonnet-4.6')).not.toBeInTheDocument();
-    expect(within(row as HTMLElement).getByRole('link', { name: '测试 zt-gpt-5.4-mini' })).toHaveAttribute(
+    expect(within(row).getByRole('link', { name: '测试 zt-gpt-5.4-mini' })).toHaveAttribute(
       'href',
       '/console/test?model=zt-gpt-5.4-mini',
     );
-    fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
-    const claudeRow = screen.getByText('zt-claude-sonnet-4.6').closest('tr');
-    expect(claudeRow).not.toBeNull();
-    expect(within(claudeRow as HTMLElement).getByText('缓存读取')).toBeVisible();
-    expect(
-      within(claudeRow as HTMLElement).getByText('0.0000001 U / 1M tokens'),
-    ).toBeVisible();
-    const claudePrices = within(claudeRow as HTMLElement)
-      .getAllByRole('listitem')
-      .map((item) => item.textContent);
-    expect(claudePrices).toEqual([
-      '输入3 U / 1M tokens',
-      '输出15 U / 1M tokens',
-      '缓存读取0.0000001 U / 1M tokens',
-    ]);
+
+    fireEvent.click(within(row).getByRole('button', { name: '查看 zt-gpt-5.4-mini 完整价格' }));
+    const dialog = screen.getByRole('dialog', { name: 'zt-gpt-5.4-mini 价格明细' });
+    expect(within(dialog).getByText('/v1/chat/completions')).toBeVisible();
+    expect(within(dialog).getByRole('link', { name: '报价表官网基准' })).toHaveAttribute('href', 'https://example.com/pricing');
+    expect(within(dialog).getByText('2026-11-07')).toBeVisible();
+    expect(dialog).toHaveTextContent('报价快照，并非当前官网核验。');
+    expect(within(dialog).queryByText('官方价格')).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭价格明细' }));
+
+    const claudeRow = screen.getByRole('article', { name: 'zt-claude-sonnet-4.6' });
+    expect(within(claudeRow).queryByRole('link', { name: /测试/ })).not.toBeInTheDocument();
+    fireEvent.click(within(claudeRow).getByRole('button', { name: '查看 zt-claude-sonnet-4.6 完整价格' }));
+    const claudeDialog = screen.getByRole('dialog', { name: 'zt-claude-sonnet-4.6 价格明细' });
+    expect(within(claudeDialog).getByText('缓存读取')).toBeVisible();
+    expect(within(claudeDialog).getByText('0.0000001 U / 1M tokens')).toBeVisible();
+    fireEvent.click(within(claudeDialog).getByRole('button', { name: '关闭价格明细' }));
+
     expect(screen.getByText('3 个可用模型')).toBeVisible();
-    expect(within(claudeRow as HTMLElement).queryByRole('link', { name: /测试/ })).not.toBeInTheDocument();
     const billingNote = screen.getByRole('note', { name: '用量与计费' });
     expect(billingNote).toHaveTextContent('计费以上游返回的实际用量为准');
     expect(billingNote).toHaveTextContent(
@@ -210,7 +206,7 @@ describe('SupportedModelsPage', () => {
     expect(headers.get('New-Api-User')).toBe('7');
   });
 
-  it('shows each text token tier with its condition and input, output, and cache prices', async () => {
+  it('shows each text token tier with its condition and input, output, and cache prices inside the detail modal', async () => {
     const tiered = catalogItem({
       model_name: 'zt-gpt-5.6-sol',
       billing_dimensions: ['input_tokens', 'output_tokens', 'cache_read'],
@@ -230,21 +226,24 @@ describe('SupportedModelsPage', () => {
 
     render(<SupportedModelsPage />);
 
-    const tieredRow = (await screen.findByText('zt-gpt-5.6-sol')).closest('tr') as HTMLElement;
-    const tiers = within(tieredRow).getAllByRole('listitem');
-    expect(tiers).toHaveLength(2);
-    expect(tiers[0]).toHaveTextContent('输入 ≤272K');
-    expect(tiers[0]).toHaveTextContent('输入3.9 U / 1M tokens');
-    expect(tiers[0]).toHaveTextContent('输出19.5 U / 1M tokens');
-    expect(tiers[0]).toHaveTextContent('缓存读取0.39 U / 1M tokens');
-    expect(tiers[1]).toHaveTextContent('输入 >272K');
-    expect(tiers[1]).toHaveTextContent('输入7.8 U / 1M tokens');
-    expect(tiers[1]).toHaveTextContent('输出29.25 U / 1M tokens');
-    const flatRow = screen.getByText('zt-gpt-flat').closest('tr') as HTMLElement;
+    const tieredRow = await screen.findByRole('article', { name: 'zt-gpt-5.6-sol' });
+    expect(within(tieredRow).getByText('3.9 U / 1M tokens')).toBeVisible();
+    fireEvent.click(within(tieredRow).getByRole('button', { name: '查看 zt-gpt-5.6-sol 完整价格' }));
+    const dialog = screen.getByRole('dialog', { name: 'zt-gpt-5.6-sol 价格明细' });
+    expect(within(dialog).getByText('输入（输入 ≤272K）')).toBeVisible();
+    expect(within(dialog).getByText('3.9 U / 1M tokens')).toBeVisible();
+    expect(within(dialog).getByText('19.5 U / 1M tokens')).toBeVisible();
+    expect(within(dialog).getByText('0.39 U / 1M tokens')).toBeVisible();
+    expect(within(dialog).getByText('输入（输入 >272K）')).toBeVisible();
+    expect(within(dialog).getByText('7.8 U / 1M tokens')).toBeVisible();
+    expect(within(dialog).getByText('29.25 U / 1M tokens')).toBeVisible();
+    fireEvent.click(within(dialog).getByRole('button', { name: '关闭价格明细' }));
+
+    const flatRow = screen.getByRole('article', { name: 'zt-gpt-flat' });
     expect(within(flatRow).getByText('1.25 U / 1M tokens')).toBeVisible();
   });
 
-  it('labels an unconditional text rule as the default price', async () => {
+  it('renders an unconditional text rule cleanly with primary prices', async () => {
     const item = catalogItem({
       model_name: 'zt-gpt-5-mini', input_price_per_million: '', output_price_per_million: '',
       sale_usd: {}, token_price_rules: [{ conditions: [], sale_usd: {
@@ -255,9 +254,9 @@ describe('SupportedModelsPage', () => {
       success: true, data: [item.model_name], catalog: [item],
     })));
     render(<SupportedModelsPage />);
-    const row = (await screen.findByText('zt-gpt-5-mini')).closest('tr') as HTMLElement;
-    expect(within(row).getByText('默认价格')).toBeVisible();
+    const row = await screen.findByRole('article', { name: 'zt-gpt-5-mini' });
     expect(within(row).getByText('1.25 U / 1M tokens')).toBeVisible();
+    expect(within(row).getByText('5 U / 1M tokens')).toBeVisible();
   });
 
   it('puts current mainstream models first and filters them with visible categories', async () => {
@@ -314,18 +313,18 @@ describe('SupportedModelsPage', () => {
     render(<SupportedModelsPage />);
 
     await screen.findByText('zt-gpt-5.6-sol');
-    const visibleModelIDs = screen
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
+    const categories = screen.getByRole('tablist', { name: '厂商分类' });
+    expect(within(categories).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      '全部厂商8', 'OpenAI2', 'Claude1', 'Gemini1', 'DeepSeek1', 'Qwen1', 'Kimi1', 'Other1',
+    ]);
+
+    fireEvent.click(within(categories).getByRole('tab', { name: /OpenAI/ }));
+    const visibleModelIDs = [...document.querySelectorAll('.catalog-model')].map(
+      (card) => card.querySelector('.catalog-model__identity code')?.textContent,
+    );
     expect(visibleModelIDs).toEqual([
       'zt-gpt-5.6-sol',
       'zt-text-embedding-3-small',
-    ]);
-
-    const categories = screen.getByRole('tablist', { name: '厂商分类' });
-    expect(within(categories).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
-      'OpenAI2', 'Claude1', 'Gemini1', 'DeepSeek1', 'Qwen1', 'Kimi1', 'Other1',
     ]);
 
     fireEvent.click(within(categories).getByRole('tab', { name: /DeepSeek/ }));
@@ -343,18 +342,21 @@ describe('SupportedModelsPage', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(mediaCatalog())));
     render(<SupportedModelsPage />);
 
-    const imageRow = (await screen.findByText('zt-gp-image-2')).closest('tr') as HTMLElement;
+    const imageRow = await screen.findByRole('article', { name: 'zt-gp-image-2' });
     expect(within(imageRow).getByText('图片生成')).toBeVisible();
-    expect(within(imageRow).getByText('/v1/images/generations')).toBeVisible();
     expect(within(imageRow).getByText(/1024x1024/)).toBeVisible();
     expect(within(imageRow).getByText(/图片输出/)).toBeVisible();
     expect(within(imageRow).getByText('39 U / 1M tokens')).toBeVisible();
-    expect(screen.queryByText('zt-seedance-2')).not.toBeInTheDocument();
+
+    fireEvent.click(within(imageRow).getByRole('button', { name: '查看 zt-gp-image-2 完整价格' }));
+    const imageDialog = screen.getByRole('dialog', { name: 'zt-gp-image-2 价格明细' });
+    expect(within(imageDialog).getByText('/v1/images/generations')).toBeVisible();
+    fireEvent.click(within(imageDialog).getByRole('button', { name: '关闭价格明细' }));
 
     fireEvent.click(screen.getByRole('tab', { name: /Seedance/ }));
-    const videoRow = screen.getByText('zt-seedance-2').closest('tr') as HTMLElement;
+    expect(screen.queryByText('zt-gp-image-2')).not.toBeInTheDocument();
+    const videoRow = screen.getByRole('article', { name: 'zt-seedance-2' });
     expect(within(videoRow).getByText('异步视频任务')).toBeVisible();
-    expect(within(videoRow).getByText('/v1/video/generations')).toBeVisible();
     expect(within(videoRow).getByText('720p · 5 秒 · 无视频输入')).toBeVisible();
     expect(within(videoRow).getByText('10.4192 U / 1M tokens')).toBeVisible();
   });
@@ -403,18 +405,16 @@ describe('SupportedModelsPage', () => {
     setClipboard(writeText);
     render(<SupportedModelsPage />);
 
-    const pro = (await screen.findByText('zt-gpt-5.4-pro')).closest('tr') as HTMLElement;
+    const pro = await screen.findByRole('article', { name: 'zt-gpt-5.4-pro' });
     expect(within(pro).getByText('OpenAI Responses')).toBeVisible();
-    expect(within(pro).getByText('/v1/responses')).toBeVisible();
-    expect(within(pro).queryByText('/v1/chat/completions')).not.toBeInTheDocument();
-    const chat = screen.getByText('zt-gpt-5.4-mini').closest('tr') as HTMLElement;
-    expect(within(chat).getByText('/v1/chat/completions')).toBeVisible();
+    fireEvent.click(within(pro).getByRole('button', { name: '查看 zt-gpt-5.4-pro 完整价格' }));
+    const proDialog = screen.getByRole('dialog', { name: 'zt-gpt-5.4-pro 价格明细' });
+    expect(within(proDialog).getByText('/v1/responses')).toBeVisible();
+    expect(within(proDialog).queryByText('/v1/chat/completions')).not.toBeInTheDocument();
+    fireEvent.click(within(proDialog).getByRole('button', { name: '关闭价格明细' }));
+
     fireEvent.click(within(pro).getByRole('button', { name: '复制 zt-gpt-5.4-pro' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('zt-gpt-5.4-pro'));
-    fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
-    expect(screen.getByText('/v1/messages')).toBeVisible();
-    fireEvent.click(screen.getByRole('tab', { name: /Gemini/ }));
-    expect(screen.getByText('/v1beta/models/{model}:generateContent')).toBeVisible();
     fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'Responses' } });
     expect(screen.getByText('friendly-research')).toBeVisible();
     expect(screen.getByText('zt-gpt-5.4-pro')).toBeVisible();
@@ -438,12 +438,15 @@ describe('SupportedModelsPage', () => {
     render(<SupportedModelsPage />);
     expect(await screen.findByText('39 个可用模型')).toBeVisible();
     for (const [name, price] of [['zt-text-embedding-ada-002', '0.13 U / 1M tokens'], ['zt-text-embedding-3-small', '0.026 U / 1M tokens']]) {
-      const row = screen.getByText(name).closest('tr') as HTMLElement;
-      expect(within(row).getByText('POST /v1/embeddings')).toBeVisible();
+      const row = screen.getByRole('article', { name });
       expect(within(row).getByText('文本向量 Embeddings')).toBeVisible();
       expect(within(row).getByText(price)).toBeVisible();
-      expect(within(row).getAllByRole('listitem')).toHaveLength(1);
       expect(within(row).queryByText('输出')).not.toBeInTheDocument();
+      fireEvent.click(within(row).getByRole('button', { name: `查看 ${name} 完整价格` }));
+      const dialog = screen.getByRole('dialog', { name: `${name} 价格明细` });
+      expect(within(dialog).getByText('POST /v1/embeddings')).toBeVisible();
+      expect(within(dialog).getAllByRole('listitem')).toHaveLength(1);
+      fireEvent.click(within(dialog).getByRole('button', { name: '关闭价格明细' }));
     }
     fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'Embeddings' } });
     expect(screen.getByText('zt-text-embedding-3-small')).toBeVisible();
@@ -558,17 +561,16 @@ describe('model recency ordering', () => {
     render(<SupportedModelsPage />);
 
     await screen.findByText('zt-gpt-6-astra');
-    const visibleOpenAI = screen
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
+    fireEvent.click(screen.getByRole('tab', { name: /OpenAI/ }));
+    const visibleOpenAI = [...document.querySelectorAll('.catalog-model')].map(
+      (card) => card.querySelector('.catalog-model__identity code')?.textContent,
+    );
     expect(visibleOpenAI).toEqual(['zt-gpt-6-astra', 'zt-gpt-5.6-sol']);
 
     fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'zt-' } });
-    const searchOrderIDs = screen
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
+    const searchOrderIDs = [...document.querySelectorAll('.catalog-model')].map(
+      (card) => card.querySelector('.catalog-model__identity code')?.textContent,
+    );
     // Cross-vendor search preserves full catalog recency ordering: every vendor's
     // newest model comes first; Kimi K3 leads GPT 5.6.
     expect(searchOrderIDs).toEqual([
@@ -604,10 +606,9 @@ describe('model recency ordering', () => {
 
     await screen.findByText('zt-gpt-5.4');
     fireEvent.change(screen.getByLabelText('搜索模型'), { target: { value: 'zt-' } });
-    const visibleModelIDs = screen
-      .getAllByRole('row')
-      .slice(1)
-      .map((row) => within(row).getAllByRole('cell')[0].querySelector('code')?.textContent);
+    const visibleModelIDs = [...document.querySelectorAll('.catalog-model')].map(
+      (card) => card.querySelector('.catalog-model__identity code')?.textContent,
+    );
     expect(visibleModelIDs).toEqual(['zt-gpt-5.4', 'zt-brand-new-9.9', 'zt-gpt-4.1']);
   });
 });
