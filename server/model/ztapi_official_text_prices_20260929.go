@@ -64,6 +64,156 @@ func ztapiOfficial78Sale(sourceModel string, tier int, dimension string) (decima
 	return value.Mul(decimal.RequireFromString("0.78")).Round(10), nil
 }
 
+type ztapiSupplementalOfficialBenchmark struct {
+	PublicName string
+	Reference  ZTAPIPublicOfficialReference
+	Tiers      []map[string]string
+}
+
+var ztapiSupplementalOfficialBenchmarks20261128 = map[string]ztapiSupplementalOfficialBenchmark{
+	"claude-sonnet-5-5": {
+		PublicName: "zt-claude-sonnet-5.5",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-10-19",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "2", "cache_read": "0.1", "cache_write_5m": "2.5", "cache_write_1h": "4", "output_tokens": "10"},
+		},
+	},
+	"claude-opus-5-5": {
+		PublicName: "zt-claude-opus-5.5",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-10-19",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "4", "cache_read": "0.2", "cache_write_5m": "5", "cache_write_1h": "8", "output_tokens": "20"},
+		},
+	},
+	"gpt-6-sol": {
+		PublicName: "zt-gpt-6-sol",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-10-19",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "2", "cache_read": "0.2", "cache_write": "2.5", "output_tokens": "10"},
+			{"input_tokens": "4", "cache_read": "0.4", "cache_write": "5", "output_tokens": "15"},
+		},
+	},
+	"gpt-6.2-astra": {
+		PublicName: "zt-gpt-6.2-astra",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "8", "output_tokens": "40", "cache_read": "0.4", "cache_write": "10", "cache_write_1h": "20"},
+		},
+	},
+	"gpt-6.2-sol": {
+		PublicName: "zt-gpt-6.2-sol",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "2", "output_tokens": "10", "cache_read": "0.1", "cache_write": "2.5", "cache_write_1h": "5"},
+		},
+	},
+	"gpt-6.1-terra": {
+		PublicName: "zt-gpt-6.1-terra",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "1", "output_tokens": "5", "cache_read": "0.05", "cache_write": "1.25", "cache_write_1h": "2.5"},
+		},
+	},
+	"claude-fable-5-2": {
+		PublicName: "zt-claude-fable-5-2",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "8", "output_tokens": "40", "cache_read": "0.2", "cache_write_5m": "10", "cache_write_1h": "16"},
+		},
+	},
+	"claude-haiku-5-5": {
+		PublicName: "zt-claude-haiku-5.5",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "0.1", "output_tokens": "0.5", "cache_read": "0.01", "cache_write_5m": "0.125", "cache_write_1h": "0.2"},
+		},
+	},
+	"claude-fable-5-1": {
+		PublicName: "zt-claude-fable-5-1",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://platform.claude.com/docs/en/about-claude/pricing",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "10", "output_tokens": "50", "cache_read": "0.25", "cache_write_5m": "12.5", "cache_write_1h": "20"},
+		},
+	},
+	"deepseek-v4.1-flash": {
+		PublicName: "zt-deepseek-v4.1-flash",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+			CheckedAt:           "2026-11-28",
+			Kind:                "supplier_quoted_official",
+			Note:                "报价表列示的官网基准，非实时官网价格。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "0.14", "output_tokens": "0.5", "cache_read": "0.003"},
+		},
+	},
+}
+
 func applyZTAPIVerifiedOfficialReferenceFallback(sourceModel string, item *ZTAPIPublicCatalogItem) {
 	if item == nil || item.OfficialReference != nil {
 		return
@@ -73,6 +223,28 @@ func applyZTAPIVerifiedOfficialReferenceFallback(sourceModel string, item *ZTAPI
 		if len(rule.OfficialUSD) > 0 {
 			hasRuleOfficial = true
 			break
+		}
+	}
+	if !hasRuleOfficial && len(item.OfficialUSD) == 0 && len(item.TokenPriceRules) > 0 {
+		if supp, ok := ztapiSupplementalOfficialBenchmarks20261128[sourceModel]; ok &&
+			supp.PublicName == item.ModelName && len(item.TokenPriceRules) <= len(supp.Tiers) {
+			verified := make([]map[string]string, len(item.TokenPriceRules))
+			valid := true
+			for i, rule := range item.TokenPriceRules {
+				verified[i] = ztapiOfficialDimensionsForSale20261107(rule.SaleUSD, supp.Tiers[i])
+				if verified[i] == nil {
+					valid = false
+					break
+				}
+			}
+			if valid {
+				for i := range item.TokenPriceRules {
+					item.TokenPriceRules[i].OfficialUSD = verified[i]
+				}
+				ref := supp.Reference
+				item.OfficialReference = &ref
+				return
+			}
 		}
 	}
 	if !hasRuleOfficial && len(item.OfficialUSD) == 0 {

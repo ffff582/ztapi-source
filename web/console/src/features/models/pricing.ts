@@ -157,17 +157,31 @@ export function modelSavingsBadge(
 ): ModelSavingsBadge | null {
   if (options.imageSale || prices.length === 0) return null;
 
-  const strictlyLower = prices.every(
+  const compared = prices.filter(
     (price) =>
       Boolean(price.officialPrice) &&
       typeof price.officialDifferencePercent === 'number' &&
-      Number.isFinite(price.officialDifferencePercent) &&
-      price.officialDifferencePercent < -0.49,
+      Number.isFinite(price.officialDifferencePercent),
   );
+  const primaryDimensions = prices.filter(
+    (price) => price.dimension !== 'cache_read' && !price.dimension.startsWith('cache_write'),
+  );
+  const allPrimaryCompared =
+    primaryDimensions.length > 0 &&
+    primaryDimensions.every(
+      (price) =>
+        Boolean(price.officialPrice) &&
+        typeof price.officialDifferencePercent === 'number' &&
+        Number.isFinite(price.officialDifferencePercent) &&
+        price.officialDifferencePercent < -0.49,
+    );
+  const allComparedStrictlyLower =
+    compared.length > 0 &&
+    compared.every((price) => (price.officialDifferencePercent as number) < -0.49);
 
-  if (strictlyLower) {
-    const percents = prices.map((price) => Math.round(-(price.officialDifferencePercent as number)));
-    const minPercent = Math.min(...percents);
+  if (allPrimaryCompared && allComparedStrictlyLower) {
+    const percents = compared.map((price) => Math.round(-(price.officialDifferencePercent as number)));
+    const minPercent = compared.length === prices.length ? Math.min(...percents) : 0;
     const maxPercent = Math.max(...percents);
     if (maxPercent > 0) {
       if (options.quoted) {

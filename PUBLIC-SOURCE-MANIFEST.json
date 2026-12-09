@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "af048ca95f276aedde8ef9645cdebae414c150a2",
+  "release_commit": "99e67a748bc52f4ce0add35ebef0c1cf75a77260",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-af048ca95f276aedde8ef9645cdebae414c150a2",
+  "source_tag": "production-99e67a748bc52f4ce0add35ebef0c1cf75a77260",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "4422d18fa55ecbb32184173b773a31c9cbfd0ea4cc1643a75ee2cecd132e697e",
+      "sha256": "caa3c058fa472e877e56e69582361a1aa7d27765aa092828890d1508dbe62ac8",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "30fec3cd1ef5d23142dcb2a774cefcf328f26835c09833f3480f038c7e87d59c",
+      "sha256": "3a60ae148bfd064c13bbf302429e6a2fe02d4fe0b98f0094fb45dfaa68cafa75",
       "size": 942
     },
     {
@@ -3991,8 +3991,8 @@
     },
     {
       "path": "server/model/ztapi_official_comparison_20261107_test.go",
-      "sha256": "2245c242224adee09d604a773035f15c2351e8611421c321b00c659f2c7d223a",
-      "size": 8815
+      "sha256": "a64fe6572262b896ba8671c26da794a2f8fc80b6a65d2072e11bc0f811df0d70",
+      "size": 10403
     },
     {
       "path": "server/model/ztapi_official_native_reference_20261107_test.go",
@@ -4001,8 +4001,8 @@
     },
     {
       "path": "server/model/ztapi_official_text_prices_20260929.go",
-      "sha256": "9bccafbcc803b60e5ee6d5863954e64f10064416d37b2a2d37ebdab0f5942690",
-      "size": 6012
+      "sha256": "d89f8c09eb40b830dec963f6c5a85c788184a927cdf71981e24a979350c0a88f",
+      "size": 12862
     },
     {
       "path": "server/model/ztapi_p0_hardening_20261208_test.go",
@@ -13921,8 +13921,8 @@
     },
     {
       "path": "web/console/src/features/models/VendorIcon.tsx",
-      "sha256": "23e0c25fe47e1117b2095881ad21c3c32ae5ce99e53634baf94789005074a56a",
-      "size": 2956
+      "sha256": "c5946de3457a05fa046513b2c50826fd61713f443ae82bb676d534616cb52f1e",
+      "size": 14390
     },
     {
       "path": "web/console/src/features/models/catalog-order.test.ts",
@@ -14026,8 +14026,8 @@
     },
     {
       "path": "web/console/src/features/models/pricing.ts",
-      "sha256": "d3456ee94f636efbc4fe0e031c398002afd66866a672ac0d22de2ba445a9cbcd",
-      "size": 17929
+      "sha256": "0fe93019410dd788d230d1e635e1e830266134605d3ffad790bf2b6f7e8b5fe9",
+      "size": 18570
     },
     {
       "path": "web/console/src/features/models/public-models.fixture.ts",

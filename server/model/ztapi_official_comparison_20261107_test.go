@@ -154,4 +154,47 @@ func TestZTAPIVerifiedOfficialReferenceFallbackSuppliesCurrencyMetadata(t *testi
 	require.NotNil(t, glm.OfficialReference)
 	require.Equal(t, "CNY", glm.OfficialReference.OriginalCurrency)
 	require.Equal(t, "6.63", glm.OfficialReference.OriginalUnitsPerUSD)
+
+	astra62 := ZTAPIPublicCatalogItem{
+		ModelName: "zt-gpt-6.2-astra",
+		TokenPriceRules: []ZTAPIPublicTokenPriceRule{
+			{
+				Conditions: []string{},
+				SaleUSD: map[string]string{
+					"input_tokens":   "5.0910000000",
+					"output_tokens":  "25.4546000000",
+					"cache_read":     "0.2546000000",
+					"cache_write":    "6.3637000000",
+					"cache_write_1h": "12.7273000000",
+				},
+			},
+		},
+	}
+	applyZTAPIVerifiedOfficialReferenceFallback("gpt-6.2-astra", &astra62)
+	require.NotNil(t, astra62.OfficialReference)
+	require.Equal(t, "supplier_quoted_official", astra62.OfficialReference.Kind)
+	require.Equal(t, "USD", astra62.OfficialReference.OriginalCurrency)
+	require.Equal(t, "8", astra62.TokenPriceRules[0].OfficialUSD["input_tokens"])
+	require.Equal(t, "40", astra62.TokenPriceRules[0].OfficialUSD["output_tokens"])
+
+	sonnet55 := ZTAPIPublicCatalogItem{
+		ModelName: "zt-claude-sonnet-5.5",
+		TokenPriceRules: []ZTAPIPublicTokenPriceRule{
+			{
+				Conditions: []string{},
+				SaleUSD: map[string]string{
+					"input_tokens":   "1.2728000000",
+					"output_tokens":  "1.2728000000",
+					"cache_read":     "0.0637000000",
+					"cache_write_5m": "1.5910000000",
+					"cache_write_1h": "2.5455000000",
+				},
+			},
+		},
+	}
+	applyZTAPIVerifiedOfficialReferenceFallback("claude-sonnet-5-5", &sonnet55)
+	require.NotNil(t, sonnet55.OfficialReference)
+	require.Equal(t, "official_snapshot", sonnet55.OfficialReference.Kind)
+	require.Equal(t, "2", sonnet55.TokenPriceRules[0].OfficialUSD["input_tokens"])
+	require.Equal(t, "10", sonnet55.TokenPriceRules[0].OfficialUSD["output_tokens"])
 }
