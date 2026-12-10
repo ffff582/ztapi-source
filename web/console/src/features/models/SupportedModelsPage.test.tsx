@@ -151,6 +151,18 @@ describe('SupportedModelsPage', () => {
     vi.unstubAllGlobals();
   });
 
+  it('retains authenticated vision capability in the catalog row and modal', async () => {
+    const fixture = successfulCatalog();
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      ...fixture, catalog: fixture.catalog.map((item, index) => ({ ...item, supports_vision: index === 0 })),
+    })));
+    render(<SupportedModelsPage />);
+    const row = within(await screen.findByRole('article', { name: 'zt-gpt-5.4-mini' }));
+    expect(row.getByText('视觉理解')).toBeVisible();
+    fireEvent.click(row.getByRole('button', { name: '查看 zt-gpt-5.4-mini 完整价格' }));
+    expect(within(screen.getByRole('dialog')).getByText('视觉理解')).toBeVisible();
+  });
+
   it('loads the authenticated user catalog, shows official comparison badges, and opens full price details in a clean modal', async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse(successfulCatalog()));
     vi.stubGlobal('fetch', fetchMock);

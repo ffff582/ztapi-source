@@ -3075,9 +3075,56 @@
 .zt-workbench__composer-left {
   display: flex;
   flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.playground-vision__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 144px), 1fr));
+  gap: 6px;
+  min-width: 0;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.playground-vision__list li {
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface-2);
+}
+
+.playground-vision__list img {
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  object-fit: contain;
+}
+
+.playground-vision__list span {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playground-vision__list button {
+  width: 32px;
+  height: 32px;
+}
+
+.playground-vision__picker {
+  justify-self: start;
 }
 
 .zt-workbench__icon-button,

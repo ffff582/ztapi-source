@@ -3,6 +3,14 @@ import { getPublicModelFamily, parsePricingEnvelope, parseUserModelCatalog } fro
 import { managedPublicPricing } from '../features/home/public-pricing.fixture';
 
 describe('managed anonymous pricing projection', () => {
+  it.each([true, false, undefined, 'true', 1])('preserves only a boolean vision capability (%j)', (supports_vision) => {
+    const row = { ...managedPublicPricing.data[0], supports_vision };
+    const account = { ...row, provider_name: row.vendor_name, protocol: 'openai_compatible', modality: 'text' };
+    const expected = typeof supports_vision === 'boolean' ? supports_vision : undefined;
+    expect(parsePricingEnvelope({ ...managedPublicPricing, data: [row] }).models[0].supports_vision).toBe(expected);
+    expect(parseUserModelCatalog({ success: true, data: [row.model_name], catalog: [account] }).catalog[0].supports_vision).toBe(expected);
+  });
+
   it.each(['official_snapshot', 'supplier_quoted_official'])('preserves optional %s reference metadata in public and authenticated catalogs', (kind) => {
     const official_reference = { url: 'https://example.com/pricing', checked_at: '2026-11-07', kind, note: '固定高峰基准' };
     const row = { ...managedPublicPricing.data[0], official_reference };

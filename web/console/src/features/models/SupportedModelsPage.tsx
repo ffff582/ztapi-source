@@ -211,6 +211,7 @@ export function SupportedModelsPage() {
         providerFamily: item.provider_family,
         modality,
         modalityLabel: modalityLabels[modality],
+        supportsVision: item.supports_vision === true,
         connectivityStatus: item.connectivity_status,
         endpoints,
         supportedOptionsText: media && !item.image_sale ? supportedOptionsLabel(item, t) : undefined,

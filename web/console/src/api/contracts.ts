@@ -51,6 +51,7 @@ export interface PageEnvelope<T> {
 export type ModelConnectivityStatus = 'green' | 'standby' | 'yellow' | 'red' | 'gray';
 
 export interface PricingModel {
+  supports_vision?: boolean;
   connectivity_status?: ModelConnectivityStatus;
   connectivity_updated_at?: number;
   modality?: UserModelModality;
@@ -210,6 +211,7 @@ export interface ImageSale {
 }
 
 export interface UserModelCatalogItem {
+  supports_vision?: boolean;
   connectivity_status?: ModelConnectivityStatus;
   connectivity_updated_at?: number;
   modality: UserModelModality;
@@ -695,6 +697,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
     }
     return {
       ...parseModelConnectivity(value),
+      ...(typeof value.supports_vision === 'boolean' ? { supports_vision: value.supports_vision } : {}),
       modality: modality as UserModelModality,
       model_name: value.model_name,
       provider_family: value.provider_family,
@@ -775,6 +778,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
 
   return {
     ...parseModelConnectivity(value),
+    ...(typeof value.supports_vision === 'boolean' ? { supports_vision: value.supports_vision } : {}),
     modality: modality as UserModelModality,
     model_name: value.model_name,
     provider_family: value.provider_family,
@@ -1028,6 +1032,7 @@ export function parsePricingModels(value: unknown): PricingModel[] {
 
     return {
       ...parseModelConnectivity(item),
+      ...(typeof item.supports_vision === 'boolean' ? { supports_vision: item.supports_vision } : {}),
       model_name: item.model_name,
       description: item.description ?? '',
       quota_type: item.quota_type,

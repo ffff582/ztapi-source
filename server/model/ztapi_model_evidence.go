@@ -931,6 +931,7 @@ type ZTAPIModelPublicationSnapshot struct {
 	EnabledGroups             string  `json:"-" gorm:"type:text;not null"`
 	AllowedChannelIDs         string  `json:"-" gorm:"type:text;not null"`
 	PriceSourceID             int64   `json:"price_source_id" gorm:"not null;index"`
+	XcloudCostSourceID        int64   `json:"-" gorm:"not null;default:0"`
 	PricePolicy               string  `json:"price_policy" gorm:"size:32;not null;default:enterprise_40_margin"`
 	SaleMultiplier            string  `json:"sale_multiplier" gorm:"type:decimal(12,10);not null;default:1"`
 	TokenPriceRulesJSON       string  `json:"token_price_rules,omitempty" gorm:"column:token_price_rules_json;type:text"`
@@ -967,6 +968,9 @@ func (snapshot *ZTAPIModelPublicationSnapshot) BeforeCreate(tx *gorm.DB) error {
 	imageRequired := modality == ZTAPIModalityImage
 	videoRequired := modality == ZTAPIModalityVideo
 	if snapshot.PriceSourceID <= 0 {
+		if snapshot.XcloudCostSourceID != 0 {
+			return errors.New("alternate cost requires a bound retail source")
+		}
 		if imageRequired || videoRequired {
 			return errors.New("media publication snapshot requires a media price source")
 		}
@@ -1024,6 +1028,9 @@ func (snapshot *ZTAPIModelPublicationSnapshot) BeforeCreate(tx *gorm.DB) error {
 		if err := ztapiValidateYunxinBTierSnapshot20261210(&source, snapshot); err != nil {
 			return err
 		}
+	}
+	if err := validateZTAPIStabilityAlternatePrice20261211(tx, snapshot); err != nil {
+		return err
 	}
 	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
 		if err := tx.First(&source, snapshot.PriceSourceID).Error; err != nil {

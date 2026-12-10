@@ -59,35 +59,37 @@ func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublicati
 		guardID = publication.SnapshotID
 	}
 	return (&relaycommon.ZTAPIPublicationSnapshot{
-		GuardSnapshotID:        guardID,
-		PricePolicy:            publication.PricePolicy,
-		PublicationID:          publication.ModelConfigID,
-		Version:                publication.Version,
-		PublicName:             publication.PublicName,
-		SourceModel:            publication.SourceModel,
-		Modality:               publication.Modality,
-		PriceSourceID:          publication.PriceSourceID,
-		PriceSourceVersion:     publication.PriceSourceVersion,
-		SaleMultiplier:         publication.SaleMultiplier,
-		BillingDimensions:      publication.BillingDimensions,
-		SaleUSD:                publication.SaleUSD,
-		TokenPriceRulesJSON:    publication.TokenPriceRulesJSON,
-		MediaPriceContractJSON: publication.MediaPriceContractJSON,
-		ImageSaleContractJSON:  publication.ImageSaleContractJSON,
-		AllowedGroups:          publication.Groups,
-		AllowedChannelIDs:      append([]int(nil), publication.AllowedChannelIDs...),
-		AuthorizedGroup:        group,
-		InputPricePerMillion:   publication.InputPricePerMillion,
-		OutputPricePerMillion:  publication.OutputPricePerMillion,
-		CacheReadRatio:         publication.CacheReadRatio,
-		CacheCreationRatio:     publication.CacheCreationRatio,
-		CacheCreation5mRatio:   publication.CacheCreation5mRatio,
-		CacheCreation1hRatio:   publication.CacheCreation1hRatio,
-		ImageRatio:             publication.ImageRatio,
-		AudioRatio:             publication.AudioRatio,
-		AudioCompletionRatio:   publication.AudioCompletionRatio,
-		ImageProtocolContract:  publication.ImageProtocolContract,
-		VideoProtocolContract:  publication.VideoProtocolContract,
+		GuardSnapshotID:             guardID,
+		PricePolicy:                 publication.PricePolicy,
+		PublicationID:               publication.ModelConfigID,
+		Version:                     publication.Version,
+		PublicName:                  publication.PublicName,
+		SourceModel:                 publication.SourceModel,
+		Modality:                    publication.Modality,
+		PriceSourceID:               publication.PriceSourceID,
+		XcloudCostSourceID:          publication.XcloudCostSourceID,
+		PriceSourceVersion:          publication.PriceSourceVersion,
+		SaleMultiplier:              publication.SaleMultiplier,
+		BillingDimensions:           publication.BillingDimensions,
+		SaleUSD:                     publication.SaleUSD,
+		TokenPriceRulesJSON:         publication.TokenPriceRulesJSON,
+		MediaPriceContractJSON:      publication.MediaPriceContractJSON,
+		ImageSaleContractJSON:       publication.ImageSaleContractJSON,
+		AllowedGroups:               publication.Groups,
+		AllowedChannelIDs:           append([]int(nil), publication.AllowedChannelIDs...),
+		VisionInlineInputChannelIDs: publication.VisionInlineInputChannelIDs(),
+		AuthorizedGroup:             group,
+		InputPricePerMillion:        publication.InputPricePerMillion,
+		OutputPricePerMillion:       publication.OutputPricePerMillion,
+		CacheReadRatio:              publication.CacheReadRatio,
+		CacheCreationRatio:          publication.CacheCreationRatio,
+		CacheCreation5mRatio:        publication.CacheCreation5mRatio,
+		CacheCreation1hRatio:        publication.CacheCreation1hRatio,
+		ImageRatio:                  publication.ImageRatio,
+		AudioRatio:                  publication.AudioRatio,
+		AudioCompletionRatio:        publication.AudioCompletionRatio,
+		ImageProtocolContract:       publication.ImageProtocolContract,
+		VideoProtocolContract:       publication.VideoProtocolContract,
 	}).Clone()
 }
 
@@ -274,7 +276,11 @@ func Distribute() func(c *gin.Context) {
 					}
 				}
 
-				if preferredChannelID, found := service.GetPreferredChannelByAffinity(c, selectionModel, usingGroup); found {
+				preferredChannelID, found := 0, false
+				if publicationSnapshot == nil || publicationSnapshot.XcloudCostSourceID == 0 {
+					preferredChannelID, found = service.GetPreferredChannelByAffinity(c, selectionModel, usingGroup)
+				}
+				if found {
 					affinityUsable := false
 					preferred, err := model.CacheGetChannel(preferredChannelID)
 					if err == nil && preferred != nil && preferred.Status == common.ChannelStatusEnabled &&

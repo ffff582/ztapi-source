@@ -104,7 +104,7 @@ func (b *book) read(tx *gorm.DB) error {
 		},
 		func() error { return load(tx.Select("settlement_id", "attempt", "channel_id"), &attempts) },
 		func() error {
-			return load(tx.Select("id", "source_model", "currency", "price_policy", "input_per_million", "output_per_million", "cache_read_per_million",
+			return load(tx.Select("id", "source_model", "spend_tier", "currency", "price_policy", "input_per_million", "output_per_million", "cache_read_per_million",
 				"cache_write_per_million", "cache_write5m_per_million", "cache_write1h_per_million", "platform_cny_per_unit", "cny_per_usd",
 				"token_price_rules_json", "media_price_contract_json"), &priceSources)
 		},
@@ -220,7 +220,9 @@ func (b *book) read(tx *gorm.DB) error {
 		}
 		var frozen frozenPricing
 		if json.Unmarshal([]byte(s.PriceSnapshotJSON), &frozen) == nil {
-			e.quote = quotedCost(s, prices[frozen.PriceSourceID], e.provider, b.report.Coverage.XcloudCashFactor)
+			if priceID, ok := frozen.routeCostSource(e.provider, ch); ok {
+				e.quote = quotedCost(s, prices[priceID], e.provider, b.report.Coverage.XcloudCashFactor, ch)
+			}
 		}
 		if sample, exists := cashSamples[s.ID]; exists && sample.ChannelID == ch {
 			u := decimal.NewFromInt(sample.CashMicroU).Shift(-6)

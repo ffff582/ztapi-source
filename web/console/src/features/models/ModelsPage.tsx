@@ -193,6 +193,7 @@ export function ModelsPage() {
         providerFamily: model.provider_family,
         modality,
         modalityLabel: modalityLabels[modality],
+        supportsVision: model.supports_vision === true,
         description: model.description,
         connectivityStatus: model.connectivity_status,
         endpoints: resolvePublicEndpoints(model),

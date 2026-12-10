@@ -9,6 +9,7 @@ import type {
 import { useLocale } from '../../i18n/locale';
 import { ImageSalePricing } from './ImageSalePricing';
 import { ModelConnectivityBadge } from './ModelConnectivityBadge';
+import { ModelVisionBadge } from './ModelVisionBadge';
 import { OfficialPriceComparison, OfficialPriceReference } from './OfficialPriceReference';
 import { OrderRoundingNote } from './OrderRoundingNote';
 import {
@@ -33,6 +34,7 @@ export interface MarketModelEntry {
   providerFamily?: string;
   modality: 'text' | 'image' | 'video' | 'embedding';
   modalityLabel: string;
+  supportsVision?: boolean;
   description?: string;
   connectivityStatus?: ModelConnectivityStatus;
   endpoints: MarketEndpointBadge[];
@@ -178,6 +180,7 @@ export function ModelDetailModal({
                 <span>{entry.vendorLabel}</span>
                 <span>·</span>
                 <span>{t(entry.modalityLabel)}</span>
+                {entry.modality === 'text' && entry.supportsVision === true && <ModelVisionBadge />}
                 <ModelConnectivityBadge status={entry.connectivityStatus} />
               </div>
             </div>

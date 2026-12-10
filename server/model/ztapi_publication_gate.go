@@ -56,6 +56,7 @@ var ztapiPublicationEvidenceMaxAge = 24 * time.Hour
 
 type ztapiPublicationEvidence struct {
 	AllowedChannelIDs             []int
+	XcloudCostSourceID            int64
 	VerificationIDs               []int64
 	PriceSourceID                 int64
 	IdentityUpdatedAt             int64
@@ -255,8 +256,24 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 		}
 	}
 
+	var previous ZTAPIModelPublicationSnapshot
+	if config.PublicationSnapshotID > 0 {
+		err := tx.First(&previous, config.PublicationSnapshotID).Error
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, evidence, err
+		}
+	}
 	var priceSource ZTAPIModelPriceSource
-	priceErr := tx.Where("model_config_id = ?", config.ID).Order("version DESC, id DESC").First(&priceSource).Error
+	priceErr := ztapiStabilityRetailSourceQuery20261211(tx, config).First(&priceSource).Error
+	var dualRoutes []int
+	if priceErr == nil && previous.PriceSourceID == priceSource.ID && previous.XcloudCostSourceID > 0 &&
+		previous.ModelConfigID == config.ID && previous.SourceModel == config.SourceModel && previous.PublicName == config.PublicNameValue() &&
+		priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		if err := validateZTAPIStabilityAlternatePrice20261211(tx, &previous); err != nil {
+			return nil, evidence, err
+		}
+		dualRoutes = previous.ChannelIDs()
+	}
 	xcloud20261128 := priceErr == nil && IsZTAPIXcloud20261128Policy(priceSource.PricePolicy)
 	yunxinBTier20261210 := priceErr == nil && priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210)
 	cutoff := time.Now().UTC().Add(-ztapiPublicationEvidenceMaxAge).Unix()
@@ -353,6 +370,10 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 		}
 	}
 	if yunxinBTier20261210 {
+		routes := dualRoutes
+		if len(routes) == 0 {
+			routes = []int{2}
+		}
 		for id := range freshDiscoveryChannels {
 			var channel Channel
 			err := tx.Select("id", "base_url", "ztapi_managed", "status").Where("id = ? AND status = ?", id, common.ChannelStatusEnabled).Take(&channel).Error
@@ -360,7 +381,7 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 			if mapped, ok := mappedByChannel[id]; ok {
 				physical = mapped
 			}
-			if err != nil || !channel.ZTAPIManaged || ValidateZTAPIYunxinBTierRoute20261210(config.SourceModel, id, channel.GetBaseURL(), physical) != nil {
+			if err != nil || !channel.ZTAPIManaged || ValidateZTAPIYunxinBTierPublicationRoute20261211(config.SourceModel, routes, id, channel.GetBaseURL(), physical) != nil {
 				delete(freshDiscoveryChannels, id)
 			}
 		}
@@ -641,6 +662,14 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 	}
 	evidence.AllowedChannelIDs = uniqueSortedInts(evidence.AllowedChannelIDs)
 	evidence.VerificationIDs = uniqueSortedInt64s(evidence.VerificationIDs)
+	if len(dualRoutes) != 0 {
+		if ztapiStabilityDualPair20261211(config.SourceModel, evidence.AllowedChannelIDs) {
+			evidence.XcloudCostSourceID = previous.XcloudCostSourceID
+			evidence.AllowedChannelIDs = []int{ZTAPIStabilityPrimary20261211(config.SourceModel), 2}
+		} else {
+			blockers = appendZTAPIBlocker(blockers, ZTAPIPublicationBlockerErrorClassification)
+		}
+	}
 	if imageEvidenceRequired && len(evidence.AllowedChannelIDs) > 0 {
 		evidence.ImageProtocolContractJSON = imageContracts[evidence.AllowedChannelIDs[0]]
 		for _, channelID := range evidence.AllowedChannelIDs[1:] {
@@ -833,6 +862,7 @@ func createZTAPIModelPublicationSnapshotTx(
 		Protocol: config.Protocol, ProviderFamily: config.ProviderFamily,
 		EnabledGroups: config.EnabledGroups, AllowedChannelIDs: string(channels),
 		PriceSourceID: evidence.PriceSourceID, VerificationIDs: string(verifications),
+		XcloudCostSourceID:        evidence.XcloudCostSourceID,
 		CacheWritePricingMode:     evidence.CacheWritePricingMode,
 		ImageSaleContractJSON:     imageSaleContract,
 		ImageProtocolContractJSON: evidence.ImageProtocolContractJSON,

@@ -29,35 +29,37 @@ const ztapiPublicationSnapshotContextKey = "ztapi_publication_snapshot"
 // ZTAPIPublicationSnapshot is the authorization and billing authority captured
 // once for an alias request. It must not be refreshed during the request.
 type ZTAPIPublicationSnapshot struct {
-	GuardSnapshotID        int64 `json:"guard_snapshot_id,omitempty"`
-	PricePolicy            string
-	PublicationID          int
-	Version                uint64
-	PublicName             string
-	SourceModel            string
-	Modality               string
-	PriceSourceID          int64
-	PriceSourceVersion     uint64
-	SaleMultiplier         string `json:"sale_multiplier,omitempty"`
-	BillingDimensions      []string
-	SaleUSD                map[string]string
-	TokenPriceRulesJSON    string
-	MediaPriceContractJSON string
-	ImageSaleContractJSON  string
-	AllowedGroups          []string
-	AllowedChannelIDs      []int
-	AuthorizedGroup        string
-	InputPricePerMillion   float64
-	OutputPricePerMillion  float64
-	CacheReadRatio         float64
-	CacheCreationRatio     float64
-	CacheCreation5mRatio   float64
-	CacheCreation1hRatio   float64
-	ImageRatio             float64
-	AudioRatio             float64
-	AudioCompletionRatio   float64
-	ImageProtocolContract  *types.ZTAPIImageProtocolContract `json:"-"`
-	VideoProtocolContract  *types.ZTAPIVideoProtocolContract `json:"-"`
+	GuardSnapshotID             int64 `json:"guard_snapshot_id,omitempty"`
+	PricePolicy                 string
+	PublicationID               int
+	Version                     uint64
+	PublicName                  string
+	SourceModel                 string
+	Modality                    string
+	PriceSourceID               int64
+	XcloudCostSourceID          int64 `json:"xcloud_cost_source_id,omitempty"`
+	PriceSourceVersion          uint64
+	SaleMultiplier              string `json:"sale_multiplier,omitempty"`
+	BillingDimensions           []string
+	SaleUSD                     map[string]string
+	TokenPriceRulesJSON         string
+	MediaPriceContractJSON      string
+	ImageSaleContractJSON       string
+	AllowedGroups               []string
+	AllowedChannelIDs           []int
+	VisionInlineInputChannelIDs []int `json:"vision_inline_input_channel_ids,omitempty"`
+	AuthorizedGroup             string
+	InputPricePerMillion        float64
+	OutputPricePerMillion       float64
+	CacheReadRatio              float64
+	CacheCreationRatio          float64
+	CacheCreation5mRatio        float64
+	CacheCreation1hRatio        float64
+	ImageRatio                  float64
+	AudioRatio                  float64
+	AudioCompletionRatio        float64
+	ImageProtocolContract       *types.ZTAPIImageProtocolContract `json:"-"`
+	VideoProtocolContract       *types.ZTAPIVideoProtocolContract `json:"-"`
 }
 
 func (snapshot *ZTAPIPublicationSnapshot) Clone() *ZTAPIPublicationSnapshot {
@@ -67,6 +69,7 @@ func (snapshot *ZTAPIPublicationSnapshot) Clone() *ZTAPIPublicationSnapshot {
 	clone := *snapshot
 	clone.AllowedGroups = append([]string(nil), snapshot.AllowedGroups...)
 	clone.AllowedChannelIDs = append([]int(nil), snapshot.AllowedChannelIDs...)
+	clone.VisionInlineInputChannelIDs = append([]int(nil), snapshot.VisionInlineInputChannelIDs...)
 	clone.BillingDimensions = append([]string(nil), snapshot.BillingDimensions...)
 	if snapshot.SaleUSD != nil {
 		clone.SaleUSD = make(map[string]string, len(snapshot.SaleUSD))

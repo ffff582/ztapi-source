@@ -222,6 +222,31 @@ describe('ZTAPI public model pricing', () => {
     expect(screen.getByRole('button', { name: /向量模型/ })).toHaveTextContent('2');
   });
 
+  it('counts only server-verified vision models and searches vision aliases without exposing zero-count modalities', async () => {
+    const rows = [
+      { ...managedPublicPricing.data[0], model_name: 'confirmed-chat', supports_vision: true },
+      { ...managedPublicPricing.data[0], model_name: 'plain-chat', supports_vision: 'true' },
+    ];
+    renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
+      ? statusResponse() : jsonResponse({ ...managedPublicPricing, data: rows })));
+    const confirmed = await screen.findByRole('article', { name: 'confirmed-chat' });
+    expect(within(confirmed).getByText('视觉理解')).toBeVisible();
+    expect(within(modelArticle('plain-chat')).queryByText('视觉理解')).toBeNull();
+    const filters = within(screen.getByRole('group', { name: '模型类型' }));
+    expect(filters.getByRole('button', { name: /全部类型/ })).toHaveTextContent('2');
+    expect(filters.getByRole('button', { name: /视觉理解/ })).toHaveTextContent('1');
+    expect(filters.getByRole('button', { name: /纯文本/ })).toHaveTextContent('1');
+    expect(filters.queryByRole('button', { name: /图片生成|视频生成|向量模型/ })).toBeNull();
+    fireEvent.click(filters.getByRole('button', { name: /视觉理解/ }));
+    expect(screen.queryByRole('article', { name: 'plain-chat' })).toBeNull();
+    fireEvent.click(filters.getByRole('button', { name: /全部类型/ }));
+    for (const alias of ['Vision', '看图', '图像理解']) {
+      fireEvent.change(screen.getByRole('searchbox', { name: '搜索模型' }), { target: { value: alias } });
+      expect(modelArticle('confirmed-chat')).toBeVisible();
+      expect(screen.queryByRole('article', { name: 'plain-chat' })).toBeNull();
+    }
+  });
+
   it('translates media pricing buckets into customer-facing descriptions', async () => {
     const item = {
       ...managedPublicPricing.data[0],

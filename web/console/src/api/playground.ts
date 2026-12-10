@@ -6,6 +6,8 @@ export type PlaygroundErrorKind =
   | 'model_unavailable'
   | 'rate_limited'
   | 'request_too_large'
+  | 'vision_unavailable'
+  | 'invalid_vision_images'
   | 'invalid_response'
   | 'unknown';
 
@@ -28,20 +30,49 @@ export interface PlaygroundChatInput {
   model: string;
   prompt: string;
   history?: readonly PlaygroundChatMessage[];
+  supportsVision?: boolean;
+  imageDataUrls?: readonly string[];
+}
+
+export const PLAYGROUND_CHAT_MAX_BYTES = 4 * 1024 * 1024;
+export const PLAYGROUND_VISION_MAX_IMAGES = 3;
+export const PLAYGROUND_VISION_MIME_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+
+function isVisionDataUrl(url: string) {
+  const comma = url.indexOf(',');
+  const header = url.slice(0, comma);
+  if (comma < 0 || !PLAYGROUND_VISION_MIME_TYPES.some((mime) => header === `data:${mime};base64`)) return false;
+  const payload = url.slice(comma + 1);
+  return payload.length % 4 === 0 && /^[a-z\d+/]+={0,2}$/i.test(payload);
 }
 
 export function serializePlaygroundChatRequest(input: PlaygroundChatInput): string {
+  const images = input.imageDataUrls ?? [];
+  if (images.length > 0 && input.supportsVision !== true) {
+    throw new PlaygroundClientError('vision_unavailable');
+  }
+  if (images.length > PLAYGROUND_VISION_MAX_IMAGES || images.some((url) => !isVisionDataUrl(url))) {
+    throw new PlaygroundClientError('invalid_vision_images');
+  }
+  const history = (input.history ?? []).map(({ role, content }) => {
+    if (typeof content !== 'string') throw new PlaygroundClientError('invalid_vision_images');
+    return { role, content };
+  });
+  const content = images.length === 0 ? input.prompt : [
+    { type: 'text', text: input.prompt },
+    ...images.map((url) => ({ type: 'image_url', image_url: { url } })),
+  ];
   const body = JSON.stringify({
     model: input.model,
     messages: [
       { role: 'system', content: '你是一个简洁、可靠的助手。' },
-      ...(input.history ?? []),
-      { role: 'user', content: input.prompt },
+      ...history,
+      { role: 'user', content },
     ],
     stream: false,
     max_tokens: 256,
   });
-  if (new TextEncoder().encode(body).byteLength > 4 * 1024 * 1024) {
+  if (new TextEncoder().encode(body).byteLength > PLAYGROUND_CHAT_MAX_BYTES) {
     throw new PlaygroundClientError('request_too_large');
   }
   return body;
@@ -334,13 +365,14 @@ async function chatRequest(
   retryUnauthorized: boolean,
   expectedSession = getAuthSession(),
   lifecycle = getAuthSessionLifecycle(),
+  retryBody?: string,
 ): Promise<PlaygroundChatResult> {
   const session = getAuthSession();
   if (session === null || session !== expectedSession || getAuthSessionLifecycle() !== lifecycle) {
     throw new PlaygroundClientError('unauthorized');
   }
 
-  const serializedBody = serializePlaygroundChatRequest(input);
+  const serializedBody = retryBody ?? serializePlaygroundChatRequest(input);
   let response: Response;
   try {
     response = await fetch('/pg/chat/completions', {
@@ -360,7 +392,7 @@ async function chatRequest(
 
   if (response.status === 401 && retryUnauthorized) {
     const refreshed = await refreshRequestSession(session, lifecycle);
-    return chatRequest(input, false, refreshed, lifecycle);
+    return chatRequest(input, false, refreshed, lifecycle, serializedBody);
   }
 
   let body: unknown;

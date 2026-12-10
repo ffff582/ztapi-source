@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"math"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -43,26 +44,63 @@ func ObserveZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte) *dto.U
 // The verified Yunxin GPT Responses receipt includes two redundant zero
 // counters. Nonzero writes need a separate, verified pricing interpretation.
 func ztapiYunxinZeroCacheWriteDetails(info *RelayInfo, prefix string, fields map[string]json.RawMessage, raw json.RawMessage) bool {
-	snapshot := info.ZTAPIPublicationSnapshot
-	if snapshot == nil || info.ChannelMeta == nil ||
-		info.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses ||
-		prefix != "input_tokens_details." || strings.TrimSpace(string(fields["cache_write_tokens"])) != "0" {
-		return false
-	}
-	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
-	yunxinVerified := info.ChannelId == 2 && baseURL == "https://ai.yunxinapi.com/hub" &&
-		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel+"-hc" &&
-		strings.HasPrefix(snapshot.SourceModel, "gpt-")
-	xcloudVerified := (info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" &&
-		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel &&
-		strings.HasPrefix(snapshot.SourceModel, "gpt-")
-	if !yunxinVerified && !xcloudVerified {
+	if info.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses ||
+		prefix != "input_tokens_details." || strings.TrimSpace(string(fields["cache_write_tokens"])) != "0" ||
+		!ztapiVerifiedGPTReceiptRoute(info) {
 		return false
 	}
 	var details map[string]json.RawMessage
 	return basecommon.Unmarshal(raw, &details) == nil && len(details) == 2 &&
 		strings.TrimSpace(string(details["ttl_30m_tokens"])) == "0" &&
 		strings.TrimSpace(string(details["ttl_12h_tokens"])) == "0"
+}
+
+func ztapiVerifiedGPTReceiptRoute(info *RelayInfo) bool {
+	snapshot := info.ZTAPIPublicationSnapshot
+	if snapshot == nil || info.ChannelMeta == nil || !strings.HasPrefix(snapshot.SourceModel, "gpt-") ||
+		snapshot.PublicName != "zt-"+snapshot.SourceModel {
+		return false
+	}
+	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
+	return (info.ChannelId == 2 && baseURL == "https://ai.yunxinapi.com/hub" && info.UpstreamModelName == snapshot.SourceModel+"-hc") ||
+		((info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" && info.UpstreamModelName == snapshot.SourceModel)
+}
+
+func ztapiTrustedInputDetailsRoute(info *RelayInfo, embeddedClaude bool) bool {
+	snapshot := info.ZTAPIPublicationSnapshot
+	if snapshot == nil || info.ChannelMeta == nil || snapshot.Modality != "text" ||
+		!slices.Contains(snapshot.AllowedChannelIDs, info.ChannelId) {
+		return false
+	}
+	format := info.GetFinalRequestRelayFormat()
+	if format != types.RelayFormatOpenAI && format != types.RelayFormatOpenAIResponses {
+		return false
+	}
+	if embeddedClaude {
+		// The embedded receipt recognizer has already pinned the supplier host/channel.
+		return strings.HasPrefix(snapshot.PublicName, "zt-claude-") && snapshot.SourceModel == info.UpstreamModelName
+	}
+	declared := slices.Contains(snapshot.VisionInlineInputChannelIDs, info.ChannelId)
+	if strings.HasPrefix(snapshot.SourceModel, "gpt-") {
+		return (format == types.RelayFormatOpenAIResponses || declared) && ztapiVerifiedGPTReceiptRoute(info)
+	}
+	// Other Vision families are authorized by the exact runtime publication
+	// and its selected route, not by heuristics over a public model name.
+	return declared && info.UpstreamModelName != ""
+}
+
+func ztapiHasCaseVariantUsageAlias(name string) bool {
+	for _, canonical := range [...]string{
+		"prompt_tokens_details", "input_tokens_details", "completion_tokens_details", "output_tokens_details",
+		"image_tokens", "audio_tokens", "text_tokens", "cached_tokens", "cached_creation_tokens",
+		"prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "prompt_tokens", "input_tokens", "completion_tokens", "output_tokens", "total_tokens",
+		"billing_usage", "usage_semantic",
+	} {
+		if canonical != name && strings.EqualFold(canonical, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // normalizeZTAPIEmbeddedClaudeBillingUsage validates all Xcloud receipt
@@ -166,6 +204,8 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 		return usageRaw, true, "usage_invalid_quantity"
 	}
 	totalInput := input + cacheRead + cacheWrite
+	trustedInputDetails := ztapiTrustedInputDetailsRoute(info, true)
+	inputDetails := make(map[string]int64)
 	var topInput int64
 	hasTopInput := false
 	zeroOutputAlias := false
@@ -252,7 +292,17 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 				expected = cacheRead
 			case "cached_creation_tokens", "prompt_tokens_details.cached_creation_tokens", "input_tokens_details.cached_creation_tokens", "prompt_tokens_details.cache_write_tokens", "input_tokens_details.cache_write_tokens", "prompt_tokens_details.cache_creation_input_tokens", "input_tokens_details.cache_creation_input_tokens":
 				expected = cacheWrite
-			case "prompt_tokens_details.text_tokens", "prompt_tokens_details.audio_tokens", "prompt_tokens_details.image_tokens", "input_tokens_details.text_tokens", "input_tokens_details.audio_tokens", "input_tokens_details.image_tokens", "completion_tokens_details.text_tokens", "completion_tokens_details.audio_tokens", "completion_tokens_details.image_tokens", "completion_tokens_details.reasoning_tokens", "output_tokens_details.text_tokens", "output_tokens_details.audio_tokens", "output_tokens_details.image_tokens", "output_tokens_details.reasoning_tokens":
+			case "prompt_tokens_details.text_tokens", "prompt_tokens_details.image_tokens", "input_tokens_details.text_tokens", "input_tokens_details.image_tokens":
+				value, valid := readInt(fields, name)
+				if !valid {
+					return "usage_invalid_quantity"
+				}
+				if old, present := inputDetails[name]; (!trustedInputDetails && value != 0) || (present && old != value) {
+					return "usage_alias_conflict"
+				}
+				inputDetails[name] = value
+				continue
+			case "prompt_tokens_details.audio_tokens", "input_tokens_details.audio_tokens", "completion_tokens_details.text_tokens", "completion_tokens_details.audio_tokens", "completion_tokens_details.image_tokens", "completion_tokens_details.reasoning_tokens", "output_tokens_details.text_tokens", "output_tokens_details.audio_tokens", "output_tokens_details.image_tokens", "output_tokens_details.reasoning_tokens":
 				expected = 0
 			case "claude_cache_creation_5_m_tokens", "cache_write_5m_tokens", "cache_creation.ephemeral_5m_input_tokens", "prompt_tokens_details.cache_creation.ephemeral_5m_input_tokens", "input_tokens_details.cache_creation.ephemeral_5m_input_tokens":
 				value, valid := readInt(fields, name)
@@ -288,7 +338,7 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 	if reason := checkFields(values, ""); reason != "" {
 		return usageRaw, true, reason
 	}
-	if zeroOutputAlias && (!hasTopInput || len(values["total_tokens"]) == 0) {
+	if (zeroOutputAlias || inputDetails["image_tokens"] > 0) && (!hasTopInput || len(values["total_tokens"]) == 0) {
 		return usageRaw, true, "usage_incomplete"
 	}
 	if _, exists := values["total_tokens"]; exists {
@@ -308,16 +358,15 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 		"output_tokens": output,
 		"total_tokens":  totalInput + output,
 	}
-	if (cacheReadOK && cacheRead > 0) || (cacheWriteOK && cacheWrite > 0) {
-		promptDetails := map[string]int64{}
-		if cacheReadOK && cacheRead > 0 {
-			promptDetails["cached_tokens"] = cacheRead
-		}
-		if cacheWriteOK && cacheWrite > 0 {
-			promptDetails["cache_write_tokens"] = cacheWrite
-		}
-		canonical["prompt_tokens_details"] = promptDetails
-		canonical["input_tokens_details"] = promptDetails
+	if cacheRead > 0 {
+		inputDetails["cached_tokens"] = cacheRead
+	}
+	if cacheWrite > 0 {
+		inputDetails["cache_write_tokens"] = cacheWrite
+	}
+	if len(inputDetails) > 0 {
+		canonical["prompt_tokens_details"] = inputDetails
+		canonical["input_tokens_details"] = inputDetails
 	}
 	if len(cacheCreation) > 0 && (cacheCreation["ephemeral_5m_input_tokens"] > 0 || cacheCreation["ephemeral_1h_input_tokens"] > 0) {
 		canonical["cache_creation"] = cacheCreation
@@ -397,7 +446,9 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 	if observation != nil && info.ZTAPIMetering.UnverifiedUsage == nil {
 		info.ZTAPIMetering.UnverifiedUsage = observation
 	}
-	if normalized, recognized, reason := normalizeZTAPIEmbeddedClaudeBillingUsage(info, usageRaw); recognized {
+	_, hasEmbeddedBilling := values["billing_usage"]
+	normalized, embeddedClaude, reason := normalizeZTAPIEmbeddedClaudeBillingUsage(info, usageRaw)
+	if embeddedClaude {
 		if reason != "" {
 			fail(reason)
 			return nil
@@ -409,10 +460,17 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 			return nil
 		}
 	}
+	trustedInputDetails := (!hasEmbeddedBilling || embeddedClaude) && ztapiTrustedInputDetailsRoute(info, embeddedClaude)
 	numbers := make(map[string]int64)
 	var readNumbers func(map[string]json.RawMessage, string)
 	readNumbers = func(fields map[string]json.RawMessage, prefix string) {
 		for name, value := range fields {
+			// DTO decoding accepts case-insensitive JSON keys; do not let an
+			// unvalidated spelling overwrite a billed input detail.
+			if trustedInputDetails && ztapiHasCaseVariantUsageAlias(name) {
+				fail("usage_alias_conflict")
+				continue
+			}
 			path := prefix + name
 			if (prefix == "cache_creation." || strings.HasSuffix(prefix, ".cache_creation.")) &&
 				name != "ephemeral_5m_input_tokens" && name != "ephemeral_1h_input_tokens" {
@@ -571,10 +629,12 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 			}
 		}
 	}
-	for _, name := range []string{"image_tokens", "audio_tokens", "text_tokens"} {
-		alias("prompt_tokens_details."+name, "input_tokens_details."+name)
-	}
-	for _, name := range []string{"reasoning_tokens", "image_tokens", "audio_tokens", "text_tokens"} {
+	image, _ := alias("prompt_tokens_details.image_tokens", "input_tokens_details.image_tokens")
+	audio, _ := alias("prompt_tokens_details.audio_tokens", "input_tokens_details.audio_tokens")
+	text, hasText := alias("prompt_tokens_details.text_tokens", "input_tokens_details.text_tokens")
+	outputImage, _ := alias("completion_tokens_details.image_tokens", "output_tokens_details.image_tokens")
+	outputAudio, _ := alias("completion_tokens_details.audio_tokens", "output_tokens_details.audio_tokens")
+	for _, name := range []string{"reasoning_tokens", "text_tokens"} {
 		alias("completion_tokens_details."+name, "output_tokens_details."+name)
 	}
 	if !hasInput || !hasOutput {
@@ -602,9 +662,60 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 			return nil
 		}
 	}
-	if total, ok := numbers["total_tokens"]; ok && total != input+output {
+	if input > int64(math.MaxInt)-output {
+		fail("usage_invalid_quantity")
+		return nil
+	}
+	total, hasTotal := numbers["total_tokens"]
+	if hasTotal && total != input+output {
 		fail("usage_total_mismatch")
 		return nil
+	}
+	uncached := input - cacheRead - cacheWrite
+	billedImage := image
+	if trustedInputDetails {
+		if numbers["image_tokens"] > 0 || numbers["text_tokens"] > 0 || numbers["audio_tokens"] > 0 {
+			fail("usage_incomplete")
+			return nil
+		}
+		if ((image > 0 || text > 0) && image+audio+text > uncached) ||
+			(image > 0 && hasText && image+audio+text != uncached) {
+			fail("usage_total_mismatch")
+			return nil
+		}
+		if image > 0 {
+			if !hasInput || !hasOutput || !hasTotal {
+				describeIncomplete("usage_missing_token_counts")
+				return nil
+			}
+			snapshot := info.ZTAPIPublicationSnapshot
+			activePrice := snapshot
+			if snapshot.TokenPriceRulesJSON != "" {
+				tierUsage := usage
+				tierUsage.PromptTokens, tierUsage.CompletionTokens = int(input), int(output)
+				tierUsage.PromptTokensDetails.AudioTokens = int(audio)
+				var err error
+				activePrice, _, err = SelectZTAPIFrozenTokenTier(snapshot, &tierUsage)
+				if err != nil {
+					describeIncomplete("usage_incomplete")
+					return nil
+				}
+			}
+			imageQuote, _ := ztapiFrozenUnitPrice(activePrice, "image_input_tokens", "token")
+			if imageQuote == ZTAPIQuoteStateFree {
+				fail("usage_incomplete")
+				return nil
+			}
+			inputQuote, _ := ztapiFrozenUnitPrice(activePrice, "input_tokens", "token")
+			_, hasImageRate := snapshot.SaleUSD["image_input_tokens"]
+			_, hasTierImageRate := activePrice.SaleUSD["image_input_tokens"]
+			if slices.Contains(snapshot.VisionInlineInputChannelIDs, info.ChannelId) &&
+				imageQuote == ZTAPIQuoteStateMissing && !hasImageRate && !hasTierImageRate &&
+				!slices.Contains(snapshot.BillingDimensions, "image_input_tokens") &&
+				inputQuote == ZTAPIQuoteStateQuoted && audio == 0 && outputImage == 0 && outputAudio == 0 {
+				billedImage = 0
+			}
+		}
 	}
 	usage.PromptTokens, usage.CompletionTokens = int(input), int(output)
 	usage.TotalTokens = int(input + output)
@@ -615,6 +726,15 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 	if value, ok := values["output_tokens_details"]; ok && len(values["completion_tokens_details"]) == 0 {
 		_ = basecommon.Unmarshal(value, &usage.CompletionTokenDetails)
 	}
+	if trustedInputDetails {
+		// The aliases were checked above. Preserve separately rated media even
+		// if the provider split its counters across both detail objects.
+		usage.PromptTokensDetails.ImageTokens, usage.PromptTokensDetails.AudioTokens = int(billedImage), int(audio)
+		if usage.InputTokensDetails != nil {
+			usage.InputTokensDetails.ImageTokens, usage.InputTokensDetails.AudioTokens = int(billedImage), int(audio)
+		}
+		usage.CompletionTokenDetails.ImageTokens, usage.CompletionTokenDetails.AudioTokens = int(outputImage), int(outputAudio)
+	}
 	check := ValidateZTAPIUsageDimensions(nil, &RelayInfo{ZTAPIPublicationSnapshot: info.ZTAPIPublicationSnapshot}, &usage)
 	for _, dimension := range check.InvalidDimensions {
 		if dimension != "usage_zero_unconfirmed" {
@@ -624,8 +744,11 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 	current := map[string]int64{
 		"input": input, "output": output, "cache_read": cacheRead,
 		"cache_write": cacheWrite, "cache_write_5m": write5m, "cache_write_1h": write1h,
-		"input_uncached":          input - cacheRead - cacheWrite,
+		"input_uncached":          uncached,
 		"cache_write_unspecified": cacheWrite - write5m - write1h,
+	}
+	if trustedInputDetails {
+		current["input_image_detail"] = image
 	}
 	for name, previous := range info.ZTAPIUsageLastSnapshot {
 		if current[name] < previous {

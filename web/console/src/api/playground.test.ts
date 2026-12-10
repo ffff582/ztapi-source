@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, getAuthSession, refreshSession, setAuthSession } from './client';
-import { PlaygroundClientError, playgroundClient } from './playground';
+import { PlaygroundClientError, playgroundClient, serializePlaygroundChatRequest } from './playground';
 
 function response(body: unknown, status = 200, requestID = '') {
   return new Response(JSON.stringify(body), {
@@ -27,6 +27,61 @@ afterEach(() => {
 });
 
 describe('playgroundClient.chat', () => {
+  it('sends only current vision attachments as ordered OpenAI content parts and preserves exact text', async () => {
+    setAuthSession(session());
+    const fetchMock = vi.fn<typeof fetch>(async () => response({ choices: [{ message: { content: 'OK' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const imageDataUrls = ['data:image/png;base64,aW1hZ2U=', 'data:image/webp;base64,YQ=='];
+    const prompt = '  看图\n🚀  ';
+    const history = [{ role: 'assistant' as const, content: '之前的回复' }];
+    await playgroundClient.chat({ model: 'verified', prompt, history, supportsVision: true, imageDataUrls });
+    const { messages } = JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+    expect(messages.slice(1)).toEqual([...history, {
+      role: 'user', content: [{ type: 'text', text: prompt }, ...imageDataUrls.map((url) => ({ type: 'image_url', image_url: { url } }))],
+    }]);
+  });
+
+  it.each([undefined, false])('blocks any image transport without confirmed capability (%j)', async (supportsVision) => {
+    setAuthSession(session());
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(playgroundClient.chat({
+      model: 'pretend-vision', prompt: '保留', supportsVision, imageDataUrls: ['data:image/png;base64,YQ=='],
+    })).rejects.toMatchObject({ kind: 'vision_unavailable' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { imageDataUrls: ['data:image/svg+xml;base64,YQ=='] },
+    { imageDataUrls: ['https://example.invalid/image.png'] },
+    { imageDataUrls: Array<string>(4).fill('data:image/png;base64,YQ==') },
+  ])('rejects unsupported image parts before dispatch: %j', async ({ imageDataUrls }) => {
+    setAuthSession(session());
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(playgroundClient.chat({
+      model: 'verified', prompt: 'hi', supportsVision: true, imageDataUrls,
+    })).rejects.toMatchObject({ kind: 'invalid_vision_images' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('enforces exactly 4 MiB including base64, multibyte text and history', async () => {
+    setAuthSession(session());
+    const fetchMock = vi.fn<typeof fetch>(async () => response({ choices: [{ message: { content: 'OK' } }] }));
+    vi.stubGlobal('fetch', fetchMock);
+    const input = { model: 'verified', prompt: '中文🚀\n', history: [{ role: 'user' as const, content: '历史' }],
+      supportsVision: true, imageDataUrls: [`data:image/jpeg;base64,${'YWFh'.repeat(500_000)}`] };
+    const encoder = new TextEncoder();
+    const size = encoder.encode(serializePlaygroundChatRequest(input)).byteLength;
+    const prompt = input.prompt + 'a'.repeat(4 * 1024 * 1024 - size);
+    await playgroundClient.chat({ ...input, prompt });
+    expect(encoder.encode(String(fetchMock.mock.calls[0][1]?.body)).byteLength).toBe(4 * 1024 * 1024);
+    expect(String(fetchMock.mock.calls[0][1]?.body)).toContain('data:image/jpeg;base64,');
+    fetchMock.mockClear();
+    await expect(playgroundClient.chat({ ...input, prompt: prompt + 'x' })).rejects.toMatchObject({ kind: 'request_too_large' });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('preserves long Chinese, emoji, whitespace and tail sentinels in every chat turn', async () => {
     setAuthSession(session());
     const fetchMock = vi.fn().mockResolvedValue(response({ choices: [{ message: { content: 'OK' } }] }));

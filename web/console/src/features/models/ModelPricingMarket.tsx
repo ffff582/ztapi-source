@@ -12,6 +12,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocale } from '../../i18n/locale';
 import { copyTextToClipboard } from '../../utils/clipboard';
 import { ModelConnectivityBadge } from './ModelConnectivityBadge';
+import { ModelVisionBadge } from './ModelVisionBadge';
 import {
   ModelDetailModal,
   renderSavingsLabel,
@@ -21,17 +22,24 @@ import type { PriceDisplay } from './pricing';
 import { VendorIcon } from './VendorIcon';
 import './model-market.css';
 
-export type MarketModalityFilter = 'all' | 'text' | 'image' | 'video' | 'embedding';
+export type MarketModalityFilter = 'all' | 'vision' | 'text' | 'image' | 'video' | 'embedding';
 export type MarketSortMode = 'recommended' | 'savings' | 'price_asc';
 export type MarketViewMode = 'list' | 'grid';
 
 const modalityOptions: ReadonlyArray<{ id: MarketModalityFilter; label: string }> = [
   { id: 'all', label: '全部类型' },
-  { id: 'text', label: '文本模型' },
+  { id: 'vision', label: '视觉理解' },
+  { id: 'text', label: '纯文本' },
   { id: 'image', label: '图片生成' },
   { id: 'video', label: '视频生成' },
   { id: 'embedding', label: '向量模型' },
 ];
+
+const visionSearchTerms = ['vision', 'multimodal', 'image input', 'image understanding', '视觉理解', '看图', '识图', '图像理解', '图片理解', '图片输入', '多模态'];
+
+function entryModality(entry: MarketModelEntry): Exclude<MarketModalityFilter, 'all'> {
+  return entry.modality === 'text' && entry.supportsVision === true ? 'vision' : entry.modality;
+}
 
 function matchesEntrySearch(
   entry: MarketModelEntry,
@@ -48,6 +56,7 @@ function matchesEntrySearch(
     entry.description ?? '',
     entry.supportedOptionsText ?? '',
     ...entry.endpoints.flatMap((ep) => [ep.key, ep.label, ep.endpoint ?? '']),
+    ...(entryModality(entry) === 'vision' ? visionSearchTerms : []),
     ...extraTerms,
   ].some((text) => text.toLocaleLowerCase().includes(needle));
 }
@@ -156,6 +165,7 @@ export function ModelPricingMarket({
   const modalityCounts = useMemo(() => {
     const counts: Record<MarketModalityFilter, number> = {
       all: 0,
+      vision: 0,
       text: 0,
       image: 0,
       video: 0,
@@ -163,22 +173,19 @@ export function ModelPricingMarket({
     };
     for (const entry of vendorFiltered) {
       counts.all += 1;
-      counts[entry.modality] += 1;
+      counts[entryModality(entry)] += 1;
     }
-    const distinct = (['text', 'image', 'video', 'embedding'] as const).filter(
-      (id) => counts[id] > 0,
-    ).length;
-    return { counts, showFilter: distinct > 1 };
+    return counts;
   }, [vendorFiltered]);
 
   const effectiveModality =
-    modalityCounts.showFilter && modalityCounts.counts[modality] > 0 ? modality : 'all';
+    modalityCounts[modality] > 0 ? modality : 'all';
 
   const visibleEntries = useMemo(() => {
     const filtered =
       effectiveModality === 'all'
         ? [...vendorFiltered]
-        : vendorFiltered.filter((entry) => entry.modality === effectiveModality);
+        : vendorFiltered.filter((entry) => entryModality(entry) === effectiveModality);
 
     if (sortMode === 'savings') {
       filtered.sort(
@@ -307,29 +314,28 @@ export function ModelPricingMarket({
           </span>
         </div>
 
-        {modalityCounts.showFilter && (
-          <div className="market-filter-block">
+        <div className="market-filter-block">
             <p className="market-filter-title">{t('模型类型')}</p>
             <div className="market-filter-list" role="group" aria-label={t('模型类型')}>
               {modalityOptions
-                .filter((opt) => opt.id === 'all' || modalityCounts.counts[opt.id] > 0)
+                .filter((opt) => opt.id === 'all' || opt.id === 'vision' || opt.id === 'text' || modalityCounts[opt.id] > 0)
                 .map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
                     className={effectiveModality === opt.id ? 'is-active' : undefined}
                     aria-pressed={effectiveModality === opt.id}
+                    disabled={opt.id !== 'all' && modalityCounts[opt.id] === 0}
                     onClick={() => setModality(opt.id)}
                   >
                     <span>{t(opt.label)}</span>
-                    <span className="market-filter-count" aria-hidden="true">
-                      {modalityCounts.counts[opt.id]}
+                    <span className="market-filter-count">
+                      {modalityCounts[opt.id]}
                     </span>
                   </button>
                 ))}
             </div>
-          </div>
-        )}
+        </div>
 
         {vendorOrder.length > 0 && (
           <div className="market-filter-block">
@@ -444,6 +450,7 @@ export function ModelPricingMarket({
                         </div>
                         <div className="market-identity-sub">
                           <span className="market-vendor-text">{entry.vendorLabel}</span>
+                          {entryModality(entry) === 'vision' && <ModelVisionBadge />}
                           <ModelConnectivityBadge status={entry.connectivityStatus} />
                         </div>
                       </div>
@@ -577,6 +584,7 @@ export function ModelPricingMarket({
 
                   <div className="market-card__tags">
                     <span className="market-chip">{t(entry.modalityLabel)}</span>
+                    {entryModality(entry) === 'vision' && <ModelVisionBadge />}
                     {entry.endpoints.slice(0, 2).map((ep) => (
                       <span className="market-chip" key={ep.key}>
                         {t(ep.label)}

@@ -17,6 +17,7 @@ import (
 
 type Pricing struct {
 	Modality               string                        `json:"modality,omitempty"`
+	SupportsVision         bool                          `json:"supports_vision"`
 	ModelName              string                        `json:"model_name"`
 	Description            string                        `json:"description,omitempty"`
 	Icon                   string                        `json:"icon,omitempty"`

@@ -21,17 +21,28 @@ func operatingSupplier(baseURL string) string {
 }
 
 type frozenPricing struct {
-	PriceSourceID int64
-	SourceModel   string
-	Modality      string
+	PriceSourceID      int64
+	XcloudCostSourceID int64 `json:"xcloud_cost_source_id"`
+	SourceModel        string
+	Modality           string
+	AllowedChannelIDs  []int
 }
 
-func quotedCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, provider string, fxFactor *decimal.Decimal) quote {
+func quotedCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, provider string, fxFactor *decimal.Decimal, channel int) quote {
 	var frozen frozenPricing
-	if p == nil || json.Unmarshal([]byte(s.PriceSnapshotJSON), &frozen) != nil ||
-		frozen.PriceSourceID != p.ID || frozen.SourceModel != p.SourceModel ||
+	if p == nil || json.Unmarshal([]byte(s.PriceSnapshotJSON), &frozen) != nil || frozen.SourceModel != p.SourceModel ||
 		frozen.Modality != "text" || p.MediaPriceContractJSON != "" {
 		return quote{}
+	}
+	selected, ok := frozen.routeCostSource(provider, channel)
+	if !ok || selected != p.ID {
+		return quote{}
+	}
+	if frozen.XcloudCostSourceID != 0 && provider == "Xcloud" {
+		group, _ := model.ZTAPIXcloudChannelGroup20261128(channel)
+		if p.SpendTier != group || p.PricePolicy != string(model.ZTAPIPricePolicyXcloud20261128) {
+			return quote{}
+		}
 	}
 	var rules []json.RawMessage
 	if p.TokenPriceRulesJSON != "" && json.Unmarshal([]byte(p.TokenPriceRulesJSON), &rules) != nil {
@@ -91,6 +102,25 @@ func quotedCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, 
 		sum = sum.Add(unit.Mul(n))
 	}
 	return quote{value: sum.Mul(scale).Shift(-6), upper: len(rules) > 1, present: true}
+}
+
+func (f frozenPricing) routeCostSource(provider string, channel int) (int64, bool) {
+	if f.XcloudCostSourceID == 0 {
+		return f.PriceSourceID, f.PriceSourceID > 0
+	}
+	primary := model.ZTAPIStabilityPrimary20261211(f.SourceModel)
+	if primary == 0 || len(f.AllowedChannelIDs) != 2 || !(f.AllowedChannelIDs[0] == 2 && f.AllowedChannelIDs[1] == primary ||
+		f.AllowedChannelIDs[1] == 2 && f.AllowedChannelIDs[0] == primary) || f.XcloudCostSourceID == f.PriceSourceID {
+		return 0, false
+	}
+	switch {
+	case channel == 2 && provider == "Yunxin":
+		return f.PriceSourceID, f.PriceSourceID > 0
+	case channel == primary && provider == "Xcloud":
+		return f.XcloudCostSourceID, f.XcloudCostSourceID > 0
+	default:
+		return 0, false
+	}
 }
 
 func parsePositive(s string) decimal.Decimal {

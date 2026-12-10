@@ -1,10 +1,12 @@
-import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDollarSign, Copy, Download, FilePlus2, Image as ImageIcon, Images, MessageCircle, Paperclip, Play, Plus, RefreshCw, RotateCcw, Send, Settings2, Sparkles, Video as VideoIcon } from 'lucide-react';
-import { ChangeEvent, DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDollarSign, Copy, Download, FilePlus2, Image as ImageIcon, ImagePlus, Images, MessageCircle, Paperclip, Play, Plus, RefreshCw, RotateCcw, Send, Settings2, Sparkles, Video as VideoIcon, X } from 'lucide-react';
+import { ChangeEvent, type ClipboardEvent, DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { apiClient, getAuthSession, subscribeAuthSession } from '../../api/client';
+import { apiClient, getAuthSession, getAuthSessionLifecycle, subscribeAuthSession } from '../../api/client';
 import { parseUserLogPage, parseUserModelCatalog, type UserModelCatalogItem, type UserModelSupportedOptions } from '../../api/contracts';
 import {
   PlaygroundClientError,
+  PLAYGROUND_VISION_MAX_IMAGES,
+  PLAYGROUND_VISION_MIME_TYPES,
   playgroundClient,
   serializePlaygroundChatRequest,
   type PlaygroundChatResult,
@@ -16,6 +18,7 @@ import { copyTextToClipboard } from '../../utils/clipboard';
 import { markModelSelected } from '../onboarding/onboarding';
 import { useWorkbenchKeys } from './useWorkbenchKeys';
 import { useVideoTask } from './useVideoTask';
+import { useVisionAttachments } from './useVisionAttachments';
 import { approvedImageRequests, estimateImagePromptTokens, referenceImagePixels, validatePartialImageRequest } from './image-sale-policy';
 import './image-sale-workbench.css';
 
@@ -60,7 +63,11 @@ function testErrorMessage(error: unknown) {
       case 'rate_limited':
         return '请求较多，请稍后再试。';
       case 'request_too_large':
-        return '完整聊天请求（含历史记录）超过 4 MiB，未发送。请减少内容或新建对话，草稿和历史记录已保留。';
+        return '完整聊天请求（含历史和图片）超过 4 MiB，未发送。草稿和历史记录已保留。';
+      case 'vision_unavailable':
+        return '当前模型未确认支持图片输入。';
+      case 'invalid_vision_images':
+        return '图片附件无效，未发送请求。';
       case 'unauthorized':
         return '登录状态已失效，请重新登录。';
       case 'invalid_response':
@@ -380,6 +387,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   const [referenceImages, setReferenceImages] = useState<ReferenceImage[]>([]);
   const [referenceError, setReferenceError] = useState('');
   const textAttachmentInput = useRef<HTMLInputElement>(null);
+  const visionInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
   const referenceImagesRef = useRef<ReferenceImage[]>([]);
   const requestSequence = useRef(0);
@@ -426,6 +434,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   ), [catalogStatus, imageSize, selectedImageRenderOption, imageResponseFormat, mode, model, selectedCatalog, selectedOptions, videoDuration, videoSize]);
   const prompt = promptByMode[mode];
   const userID = useSyncExternalStore(subscribeAuthSession, getAuthSession, getAuthSession)?.user.id;
+  const authLifecycle = useSyncExternalStore(subscribeAuthSession, getAuthSessionLifecycle, getAuthSessionLifecycle);
+  const canAttachImages = mode === 'text' && userID !== undefined && catalogOwnerID === userID &&
+    catalogStatus === 'ready' && selectedCatalog?.supports_vision === true;
+  const vision = useVisionAttachments(canAttachImages ? `${authLifecycle}:${model}` : null);
   const keys = useWorkbenchKeys(userID);
   const video = useVideoTask(userID, mode === 'video', workbench, keys.canQuery);
   const videoTask = video.task;
@@ -596,6 +608,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     setElapsedMs(null);
     setErrorMessage('');
     setTextAttachmentError('');
+    vision.clear();
   }
 
   function handleModeChange(nextMode: PlaygroundMode) {
@@ -695,12 +708,32 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     }));
   }
 
+  function handleVisionFiles(event: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (requestStatus !== 'sending') void vision.add(files);
+  }
+
+  function handleVisionPaste(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = Array.from(clipboard.files ?? []).filter((file) => file.type.startsWith('image/'));
+    const images = files.length > 0 ? files : Array.from(clipboard.items ?? [])
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile()).filter((file): file is File => file !== null);
+    if (images.length === 0) return;
+    // A mixed clipboard still gets its normal text insertion at the cursor.
+    if (!clipboard.getData('text/plain')) event.preventDefault();
+    if (requestStatus !== 'sending') void vision.add(images);
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const normalizedPrompt = mode === 'text' ? prompt : prompt.trim();
     if (requestStatus === 'sending' || !canRun || prompt.trim() === '') return;
     if (userID === undefined || userID !== getAuthSession()?.user.id) return;
     if (workbench && mode === 'text' && !textHistoryIsCurrent) return;
+    if (mode === 'text' && vision.reading) return;
 
     if (mode === 'image' && partialSale) {
       const validation = validatePartialImageRequest(partialSale, { size: imageSize, quality: imageQuality,
@@ -714,6 +747,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       model,
       prompt: normalizedPrompt,
       ...(workbench ? { history: activeTextConversation?.messages ?? [] } : {}),
+      ...(mode === 'text' && vision.attachments.length > 0 ? {
+        supportsVision: canAttachImages,
+        imageDataUrls: vision.attachments.map((image) => image.dataUrl),
+      } : {}),
     };
     if (mode === 'text') {
       try {
@@ -725,6 +762,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       }
     }
 
+    const visionVersion = vision.version();
     const sequence = ++requestSequence.current;
     textAttachmentSequence.current += 1;
     const startedAt = performance.now();
@@ -743,8 +781,17 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
         return;
       }
       if (mode === 'text') {
+        if (chatInput.imageDataUrls && (visionVersion !== vision.version() || authLifecycle !== getAuthSessionLifecycle())) {
+          setRequestStatus('idle');
+          return;
+        }
         const value = await playgroundClient.chat(chatInput);
         if (sequence !== requestSequence.current || userID !== getAuthSession()?.user.id) return;
+        if (chatInput.imageDataUrls && (visionVersion !== vision.version() || authLifecycle !== getAuthSessionLifecycle())) {
+          setRequestStatus('idle');
+          return;
+        }
+        vision.clear();
         setElapsedMs(Math.max(0, Math.round(performance.now() - startedAt)));
         setChatResult(value);
         if (workbench) {
@@ -998,7 +1045,49 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   }
 
   function renderModelOptions() {
-    return <>{model !== '' && selectedCatalog === null && <option value={model}>{model}（不可用）</option>}{modeModels.map((item) => <option key={item.model_name} value={item.model_name}>{item.model_name}</option>)}</>;
+    return <>{model !== '' && selectedCatalog === null && <option value={model}>{model}（不可用）</option>}{modeModels.map((item) => (
+      <option key={item.model_name} value={item.model_name}>
+        {item.model_name}{mode === 'text' && item.supports_vision === true ? ` · ${t('视觉理解')}` : ''}
+      </option>
+    ))}</>;
+  }
+
+  function renderVisionPicker() {
+    if (!canAttachImages) return null;
+    return <>
+      <button aria-label={t('添加图片附件')} title={t('添加图片附件')} type="button"
+        className={workbench ? 'zt-workbench__icon-button' : 'console-button console-button--secondary playground-vision__picker'}
+        disabled={requestStatus === 'sending' || vision.reading || vision.attachments.length >= PLAYGROUND_VISION_MAX_IMAGES}
+        onClick={() => visionInput.current?.click()}>
+        <ImagePlus aria-hidden="true" size={17} />
+        {!workbench && t('添加图片附件')}
+      </button>
+      <input ref={visionInput} aria-label={t('上传图片附件')} accept={PLAYGROUND_VISION_MIME_TYPES.join(',')}
+        hidden multiple type="file" onChange={handleVisionFiles} />
+    </>;
+  }
+
+  function renderVisionAttachments() {
+    return <>
+      {canAttachImages && vision.attachments.length > 0 && (
+        <ul className="playground-vision__list" aria-label={t('已选图片附件')}>
+          {vision.attachments.map((image, index) => (
+            <li key={image.id}>
+              <img src={image.dataUrl} alt={t('图片附件 {{index}}', { index: index + 1 })} />
+              <span title={image.name}>{image.name}</span>
+              <button type="button" className="zt-workbench__icon-button"
+                aria-label={t('移除图片附件 {{index}}', { index: index + 1 })} title={t('移除图片附件 {{index}}', { index: index + 1 })}
+                disabled={requestStatus === 'sending' || vision.reading}
+                onClick={() => vision.remove(image.id)}>
+                <X aria-hidden="true" size={15} />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {vision.reading && <p className="console-field__help" role="status">{t('正在读取图片...')}</p>}
+      {vision.error !== '' && <div className="console-alert playground-result-alert" role="alert">{t(vision.error)}</div>}
+    </>;
   }
 
   function renderTextWorkbench() {
@@ -1046,13 +1135,15 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           </div>
           <form className="zt-workbench__composer" onSubmit={handleSubmit}>
             <div className="zt-workbench__composer-title">询问 ZTAPI</div>
-            <textarea aria-label="输入消息" id="workbench-text-prompt" value={prompt} wrap={prompt.length > LONG_TEXT_INLINE_LENGTH ? 'off' : 'soft'} onChange={(event) => setPrompt(event.target.value)} />
+            <textarea aria-label="输入消息" id="workbench-text-prompt" value={prompt} wrap={prompt.length > LONG_TEXT_INLINE_LENGTH ? 'off' : 'soft'} onChange={(event) => setPrompt(event.target.value)} onPaste={handleVisionPaste} />
+            {renderVisionAttachments()}
             <div className="zt-workbench__composer-toolbar">
               <div className="zt-workbench__composer-left">
                 <button aria-label="添加附件" className="zt-workbench__icon-button" title="添加文本附件" type="button" onClick={() => textAttachmentInput.current?.click()}>
                   <Paperclip aria-hidden="true" size={17} />
                 </button>
                 <input ref={textAttachmentInput} accept=".txt,.md,.json,.csv" hidden type="file" onChange={handleTextAttachment} />
+                {renderVisionPicker()}
                 <label className="zt-workbench__select-wrap" htmlFor="workbench-text-model">
                   <span className="sr-only">文本模型</span>
                   <select id="workbench-text-model" aria-label="文本模型" value={model} onChange={(event) => handleModelChange(event.target.value)}>
@@ -1061,7 +1152,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                 </label>
                 {textAttachmentName !== '' && <span className="zt-workbench__attachment" title={textAttachmentName}><FilePlus2 aria-hidden="true" size={14} />{textAttachmentName}</span>}
               </div>
-              <button className="zt-workbench__send" disabled={requestStatus === 'sending' || !canRun || prompt.trim() === '' || !textHistoryIsCurrent} type="submit">
+              <button className="zt-workbench__send" disabled={requestStatus === 'sending' || vision.reading || !canRun || prompt.trim() === '' || !textHistoryIsCurrent} type="submit">
                 {requestStatus === 'sending' ? <RefreshCw aria-hidden="true" className="playground-status__spin" size={16} /> : <Send aria-hidden="true" size={16} />}
                 <span>{requestStatus === 'sending' ? '发送中' : '发送'}</span>
               </button>
@@ -1243,12 +1334,13 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                   <div className="console-field">
                     <label htmlFor={mode === 'text' ? 'playground-model' : `playground-${mode}-model`}>{mode === 'text' ? t('测试模型') : `${mode === 'image' ? '图片' : '视频'}模型`}</label>
                     <select id={mode === 'text' ? 'playground-model' : `playground-${mode}-model`} value={model} onChange={(event) => handleModelChange(event.target.value)}>
-                      {modeModels.map((item) => <option key={item.model_name} value={item.model_name}>{item.model_name}</option>)}
+                      {renderModelOptions()}
                     </select>
                   </div>
                   <div className="console-field">
                     <label htmlFor={mode === 'text' ? 'playground-prompt' : `playground-${mode}-prompt`}>{mode === 'text' ? t('测试问题') : `${mode === 'image' ? '图片' : '视频'}提示词`}</label>
-                    <textarea id={mode === 'text' ? 'playground-prompt' : `playground-${mode}-prompt`} maxLength={mode === 'text' ? undefined : partialSale ? 8_000 : 4_000} rows={mode === 'text' ? 7 : 5} value={prompt} wrap={mode === 'text' ? prompt.length > LONG_TEXT_INLINE_LENGTH ? 'off' : 'soft' : undefined} onChange={(event) => setPrompt(event.target.value)} />
+                    <textarea id={mode === 'text' ? 'playground-prompt' : `playground-${mode}-prompt`} maxLength={mode === 'text' ? undefined : partialSale ? 8_000 : 4_000} rows={mode === 'text' ? 7 : 5} value={prompt} wrap={mode === 'text' ? prompt.length > LONG_TEXT_INLINE_LENGTH ? 'off' : 'soft' : undefined} onChange={(event) => setPrompt(event.target.value)} onPaste={mode === 'text' ? handleVisionPaste : undefined} />
+                    {mode === 'text' && <>{renderVisionAttachments()}{renderVisionPicker()}</>}
                     {mode !== 'text' && <p className="console-field__help">{t('{{count}} / 4000 字符', { count: prompt.length })}</p>}
                   </div>
                   {mode === 'image' && renderImageReferenceField()}
@@ -1265,7 +1357,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                       <div className="console-field"><label htmlFor="playground-video-duration">视频时长</label><select id="playground-video-duration" value={videoDuration} onChange={(event) => setVideoDuration(Number(event.target.value))}>{selectedOptions.duration_seconds?.map((duration) => <option key={duration} value={duration}>{duration} 秒</option>)}</select></div>
                     </div>
                   )}
-                  <button className="console-button console-button--primary" disabled={requestStatus === 'sending' || !canRun || prompt.trim() === ''} type="submit">
+                  <button className="console-button console-button--primary" disabled={requestStatus === 'sending' || (mode === 'text' && vision.reading) || !canRun || prompt.trim() === ''} type="submit">
                     <Play aria-hidden="true" size={16} />
                     {requestStatus === 'sending' ? (mode === 'video' ? '正在等待任务...' : t('正在调用...')) : mode === 'image' ? '生成图片' : mode === 'video' ? '生成视频' : t('发送测试请求')}
                   </button>

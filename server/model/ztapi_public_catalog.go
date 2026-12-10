@@ -20,6 +20,7 @@ import (
 // intentionally absent.
 type ZTAPIPublicCatalogItem struct {
 	Modality               string                        `json:"modality"`
+	SupportsVision         bool                          `json:"supports_vision"`
 	ModelName              string                        `json:"model_name"`
 	ProviderFamily         string                        `json:"provider_family"`
 	ProviderName           string                        `json:"provider_name"`
@@ -404,6 +405,7 @@ type ZTAPIRuntimePublication struct {
 	ModelConfigID          int
 	SnapshotID             int64
 	PriceSourceID          int64
+	XcloudCostSourceID     int64
 	PriceSourceVersion     uint64
 	SaleMultiplier         string
 	Version                uint64
@@ -683,6 +685,9 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 		if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) && ztapiValidateYunxinBTierSnapshot20261210(&source, &snapshot) != nil {
 			continue
 		}
+		if err := validateZTAPIStabilityAlternatePrice20261211(db, &snapshot); err != nil {
+			continue
+		}
 		sourceMultiplier, multiplierErr := ztapiNormalizedSaleMultiplier(source.SaleMultiplier)
 		snapshotMultiplier, snapshotMultiplierErr := ztapiNormalizedSaleMultiplier(snapshot.SaleMultiplier)
 		if multiplierErr != nil || snapshotMultiplierErr != nil || !sourceMultiplier.Equal(snapshotMultiplier) {
@@ -743,8 +748,9 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 			PricePolicy:   source.PricePolicy,
 			ModelConfigID: configs[i].ID, SnapshotID: snapshot.ID, Version: snapshot.ModelVersion,
 			PriceSourceID: source.ID, PriceSourceVersion: source.Version, SaleMultiplier: sourceMultiplier.StringFixed(10),
-			Modality:    ZTAPIModelModality(snapshot.SourceModel),
-			SourceModel: snapshot.SourceModel, PublicName: snapshot.PublicName,
+			XcloudCostSourceID: snapshot.XcloudCostSourceID,
+			Modality:           ZTAPIModelModality(snapshot.SourceModel),
+			SourceModel:        snapshot.SourceModel, PublicName: snapshot.PublicName,
 			ProviderFamily: snapshot.ProviderFamily, Protocol: snapshot.Protocol,
 			Groups: groups, AllowedChannelIDs: channels,
 			InputPricePerMillion: snapshot.InputPricePerMillion, OutputPricePerMillion: snapshot.OutputPricePerMillion,
@@ -791,9 +797,10 @@ func runtimePublicationFromCache(publication ztapiPublishedModel) ZTAPIRuntimePu
 		PricePolicy:   publication.PricePolicy,
 		ModelConfigID: publication.ModelConfigID, SnapshotID: publication.SnapshotID, Version: publication.Version,
 		PriceSourceID: publication.PriceSourceID, PriceSourceVersion: publication.PriceSourceVersion,
-		SaleMultiplier: publication.SaleMultiplier,
-		Modality:       publication.Modality,
-		SourceModel:    publication.SourceModel, PublicName: publication.PublicName,
+		XcloudCostSourceID: publication.XcloudCostSourceID,
+		SaleMultiplier:     publication.SaleMultiplier,
+		Modality:           publication.Modality,
+		SourceModel:        publication.SourceModel, PublicName: publication.PublicName,
 		ProviderFamily: publication.ProviderFamily, Protocol: publication.Protocol,
 		Groups:                append([]string(nil), publication.Groups...),
 		AllowedChannelIDs:     append([]int(nil), publication.AllowedChannelIDs...),
@@ -864,6 +871,7 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 	for _, publication := range publications {
 		item := ZTAPIPublicCatalogItem{
 			Modality:               publication.Modality,
+			SupportsVision:         publication.supportsVision20261211(),
 			ModelName:              publication.PublicName,
 			ProviderFamily:         publication.ProviderFamily,
 			ProviderName:           ztapiProviderName(publication.ProviderFamily),

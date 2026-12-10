@@ -32,11 +32,11 @@ func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Reque
 		}
 		if info.ZTAPIPublicationSnapshot.PricePolicy == types.ZTAPIYunxinBTierPolicy20261210 {
 			allowed := info.ZTAPIPublicationSnapshot.AllowedChannelIDs
-			if len(allowed) != 1 || allowed[0] != info.ChannelId {
+			if len(allowed) != 1 && info.ZTAPIPublicationSnapshot.XcloudCostSourceID <= 0 {
 				err = errors.New("yunxin_b_tier_singleton_route_mismatch")
 				return
 			}
-			err = model.ValidateZTAPIYunxinBTierRoute20261210(info.ZTAPIPublicationSnapshot.SourceModel,
+			err = model.ValidateZTAPIYunxinBTierPublicationRoute20261211(info.ZTAPIPublicationSnapshot.SourceModel, allowed,
 				info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
 			return
 		}

@@ -155,6 +155,118 @@ describe('PlaygroundPage', () => {
     vi.useRealTimers();
   });
 
+  function stubVisionChat() {
+    const catalog = [
+      { ...catalogItem('verified-chat'), supports_vision: true },
+      catalogItem('unverified-chat'),
+      { ...catalogItem('other-verified-chat'), supports_vision: true },
+    ];
+    const sent = vi.fn();
+    stubFetch('fetch', async (input, init) => {
+      if (input.toString() === '/api/user/models') return jsonResponse({
+        success: true, data: catalog.map((item) => item.model_name), catalog,
+      });
+      if (input.toString() === '/pg/chat/completions') {
+        sent(JSON.parse(String(init?.body)));
+        return jsonResponse({ choices: [{ message: { content: '收到' } }] });
+      }
+      throw new Error('unexpected route');
+    });
+    return sent;
+  }
+
+  it.each([false, true])('uploads and pastes vision images without changing text; removes only the selected image (workbench=%s)', async (workbench) => {
+    const sent = stubVisionChat();
+    render(<MemoryRouter><PlaygroundPage workbench={workbench} /></MemoryRouter>);
+    const prompt = await screen.findByLabelText(workbench ? '输入消息' : '测试问题');
+    fireEvent.change(prompt, { target: { value: '  请看图片😀\n  ' } });
+    const upload = await screen.findByLabelText('上传图片附件');
+    fireEvent.change(upload, { target: { files: [new File(['png'], 'first.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('img', { name: '图片附件 1' })).toBeVisible();
+    const pasted = new File(['webp'], 'paste.webp', { type: 'image/webp' });
+    fireEvent.paste(prompt, { clipboardData: {
+      items: [{ kind: 'file', type: 'image/webp', getAsFile: () => pasted }], files: [], getData: () => '',
+    } });
+    expect(await screen.findByRole('img', { name: '图片附件 2' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '移除图片附件 1' }));
+    expect(prompt).toHaveValue('  请看图片😀\n  ');
+    const send = screen.getByRole('button', { name: workbench ? '发送' : '发送测试请求' });
+    await waitFor(() => expect(send).toBeEnabled());
+    fireEvent.click(send);
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][0].messages.at(-1).content).toEqual([
+      { type: 'text', text: '  请看图片😀\n  ' },
+      { type: 'image_url', image_url: { url: 'data:image/webp;base64,d2VicA==' } },
+    ]);
+    await waitFor(() => expect(screen.queryByRole('img', { name: /图片附件/ })).toBeNull());
+    expect(Object.values(window.localStorage).join(' ')).not.toContain('data:image');
+  });
+
+  it('clears stale images on model switch, rejects unsupported paste and preserves the text draft', async () => {
+    const sent = stubVisionChat();
+    render(<MemoryRouter><PlaygroundPage workbench /></MemoryRouter>);
+    const prompt = screen.getByLabelText('输入消息');
+    const model = screen.getByLabelText('文本模型');
+    const png = new File(['png'], 'private.png', { type: 'image/png' });
+    fireEvent.change(prompt, { target: { value: 'do not erase' } });
+    fireEvent.change(await screen.findByLabelText('上传图片附件'), { target: { files: [png] } });
+    await screen.findByRole('img', { name: '图片附件 1' });
+    fireEvent.change(model, { target: { value: 'unverified-chat' } });
+    expect(screen.queryByRole('img', { name: /图片附件/ })).toBeNull();
+    expect(screen.queryByLabelText('上传图片附件')).toBeNull();
+    fireEvent.paste(prompt, { clipboardData: { files: [png], getData: () => '' } });
+    expect(await screen.findByText('当前模型未确认支持图片输入。')).toBeVisible();
+    expect(prompt).toHaveValue('do not erase');
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    await waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
+    expect(sent.mock.calls[0][0].messages.at(-1)).toEqual({ role: 'user', content: 'do not erase' });
+    fireEvent.change(model, { target: { value: 'other-verified-chat' } });
+    expect(await screen.findByLabelText('上传图片附件')).toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: /图片附件/ })).toBeNull();
+  });
+
+  it('discards a late file read when the selected vision model changes', async () => {
+    stubVisionChat();
+    let finish!: () => void;
+    const reader = vi.spyOn(FileReader.prototype, 'readAsDataURL').mockImplementation(function (this: FileReader) {
+      finish = () => {
+        Object.defineProperty(this, 'result', { value: 'data:image/png;base64,YQ==' });
+        this.dispatchEvent(new ProgressEvent('load'));
+      };
+    });
+    render(<MemoryRouter><PlaygroundPage workbench /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('上传图片附件'), {
+      target: { files: [new File(['a'], 'private.png', { type: 'image/png' })] },
+    });
+    expect(reader).toHaveBeenCalledTimes(1);
+    fireEvent.change(screen.getByLabelText('文本模型'), { target: { value: 'other-verified-chat' } });
+    await act(async () => { finish(); });
+    expect(screen.queryByRole('img', { name: /图片附件/ })).toBeNull();
+    expect(screen.getByRole('button', { name: '添加图片附件' })).toBeEnabled();
+  });
+
+  it('rejects invalid or excess images and retains an oversize multimodal draft without dispatch', async () => {
+    const sent = stubVisionChat();
+    render(<MemoryRouter><PlaygroundPage workbench /></MemoryRouter>);
+    const prompt = screen.getByLabelText('输入消息');
+    const upload = await screen.findByLabelText('上传图片附件');
+    fireEvent.change(upload, { target: { files: [new File(['gif'], 'bad.gif', { type: 'image/gif' })] } });
+    expect(await screen.findByText('仅支持 PNG、JPEG 或 WebP 图片。')).toBeVisible();
+    const png = new File(['a'.repeat(2_900_000)], 'large.png', { type: 'image/png' });
+    fireEvent.change(upload, { target: { files: [png, png, png, png] } });
+    expect(await screen.findByText('最多添加 3 张图片。')).toBeVisible();
+    fireEvent.change(upload, { target: { files: [png] } });
+    await screen.findByRole('img', { name: '图片附件 1' });
+    fireEvent.change(prompt, { target: { value: '中'.repeat(130_000) } });
+    await waitFor(() => expect(screen.getByRole('button', { name: '发送' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: '发送' }));
+    expect(await screen.findByText(/超过 4 MiB/)).toBeVisible();
+    expect(screen.getByRole('img', { name: '图片附件 1' })).toBeVisible();
+    expect(prompt).toHaveValue('中'.repeat(130_000));
+    expect(sent).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['none', [], /没有可用 Key/],
     ['expired', [keyMetadata({ expired_time: 1 })], /Key 已过期/],

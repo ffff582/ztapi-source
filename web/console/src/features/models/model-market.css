@@ -179,9 +179,14 @@
   transition: background-color var(--fast) var(--ease), color var(--fast) var(--ease);
 }
 
-.market-filter-list button:hover {
+.market-filter-list button:hover:not(:disabled) {
   background: var(--surface-2);
   color: var(--text);
+}
+
+.market-filter-list button:disabled {
+  cursor: default;
+  opacity: 0.65;
 }
 
 .market-filter-list button.is-active {
@@ -346,6 +351,11 @@
   line-height: 1.45;
   max-width: 100%;
   overflow-wrap: anywhere;
+}
+
+.market-chip--vision {
+  gap: 4px;
+  color: var(--text);
 }
 
 .market-chip--muted {

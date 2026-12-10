@@ -133,3 +133,35 @@ func TestZTAPIChannelSelectionOnlyUsesPublicationTrustedChannels(t *testing.T) {
 	require.Equal(t, "default", selectedGroup)
 	require.Equal(t, trusted.Id, channel.Id)
 }
+
+func TestZTAPIStability20261211PrimaryAndSingleFallbackOnly(t *testing.T) {
+	previous, previousCache := model.DB, common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = true
+	db, err := gorm.Open(sqlite.Open("file:stability_select_20261211?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	model.DB = db
+	t.Cleanup(func() { model.DB, common.MemoryCacheEnabled = previous, previousCache })
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	for _, item := range []struct {
+		id       int
+		priority int64
+	}{{2, 20}, {4, 30}, {6, 99}} {
+		channel := model.Channel{Id: item.id, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled,
+			Key: "test-only", Name: "test-only", Models: "claude-fable-5-1", Group: "default", Priority: &item.priority}
+		require.NoError(t, db.Create(&channel).Error)
+		require.NoError(t, channel.AddAbilities(db))
+	}
+	model.InitChannelCache()
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	p := &RetryParam{Ctx: c, TokenGroup: "default", ModelName: "claude-fable-5-1", AllowedChannelIDs: []int{4, 2}, Managed: true}
+	for _, want := range []int{4, 2} {
+		channel, group, err := CacheGetRandomSatisfiedChannel(p)
+		require.NoError(t, err)
+		require.NotNil(t, channel)
+		require.Equal(t, "default", group)
+		require.Equal(t, want, channel.Id)
+		require.NoError(t, p.RecordAttempt(want))
+	}
+	require.False(t, p.HasMoreAttempts())
+	require.Error(t, p.RecordAttempt(6))
+}
