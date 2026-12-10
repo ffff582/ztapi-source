@@ -465,6 +465,13 @@ func ValidateZTAPIQuotationIdentity(sourceModel, publicName, protocol, providerF
 		}
 		return nil
 	}
+	if checksum == ZTAPIYunxinBTierWorkbook20261210SHA256 {
+		spec, ok := ztapiYunxinBTierSpecs20261210[sourceModel]
+		if !ok || publicName != spec.publicName || protocol != ZTAPIProtocolOpenAICompatible || providerFamily != spec.providerFamily {
+			return ErrZTAPIQuotationIdentityMismatch
+		}
+		return nil
+	}
 	if checksum == ZTAPISupplierWorkbook20261019SHA256 {
 		if name, _, found := ztapiSupplierAdmissionPriceForSource20261019(sourceModel); found {
 			identity, err := FindZTAPISupplierAdmissionModel20261019(name)
@@ -617,6 +624,9 @@ func ztapiQuotationChecksumsAllowingStaleABPrice(db *gorm.DB, ids []int64, allow
 			basisPermitted = quoteErr == nil
 		} else if row.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
 			_, quoteErr := ztapiYunxinFullCostGuardRules20261210(&row.ZTAPIModelPriceSource)
+			basisPermitted = quoteErr == nil
+		} else if row.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+			_, _, quoteErr := ztapiYunxinBTierRules20261210(&row.ZTAPIModelPriceSource)
 			basisPermitted = quoteErr == nil
 		} else if row.SourceDocumentChecksum == ZTAPISupplierWorkbook20261019SHA256 {
 			basisPermitted = ValidateZTAPISupplierPriceSource20261019(db, &row.ZTAPIModelPriceSource) == nil

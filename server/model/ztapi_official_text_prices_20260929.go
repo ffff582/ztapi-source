@@ -155,6 +155,7 @@ var ztapiSupplementalOfficialBenchmarks20261128 = map[string]ztapiSupplementalOf
 		},
 		Tiers: []map[string]string{
 			{"input_tokens": "8", "output_tokens": "40", "cache_read": "0.4", "cache_write": "10", "cache_write_1h": "20"},
+			{"input_tokens": "16", "output_tokens": "60", "cache_read": "0.8", "cache_write": "20", "cache_write_1h": "40"},
 		},
 	},
 	"gpt-6.2-sol": {
@@ -169,6 +170,7 @@ var ztapiSupplementalOfficialBenchmarks20261128 = map[string]ztapiSupplementalOf
 		},
 		Tiers: []map[string]string{
 			{"input_tokens": "2", "output_tokens": "10", "cache_read": "0.1", "cache_write": "2.5", "cache_write_1h": "5"},
+			{"input_tokens": "4", "output_tokens": "15", "cache_read": "0.2", "cache_write": "5", "cache_write_1h": "10"},
 		},
 	},
 	"gpt-6.1-terra": {
@@ -183,6 +185,136 @@ var ztapiSupplementalOfficialBenchmarks20261128 = map[string]ztapiSupplementalOf
 		},
 		Tiers: []map[string]string{
 			{"input_tokens": "1", "output_tokens": "5", "cache_read": "0.05", "cache_write": "1.25", "cache_write_1h": "2.5"},
+			{"input_tokens": "2", "output_tokens": "7.5", "cache_read": "0.1", "cache_write": "2.5", "cache_write_1h": "5"},
+		},
+	},
+	"gpt-6-luna": {
+		PublicName: "zt-gpt-6-luna",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "0.1", "cache_read": "0.01", "cache_write": "0.125", "output_tokens": "0.5"},
+			{"input_tokens": "0.2", "cache_read": "0.02", "cache_write": "0.25", "output_tokens": "0.75"},
+		},
+	},
+	"gpt-5.6-sol": {
+		PublicName: "zt-gpt-5.6-sol",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网标准价格快照（促销期后标准价）；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "5", "cache_read": "0.5", "cache_write": "6.25", "output_tokens": "30"},
+			{"input_tokens": "10", "cache_read": "1", "cache_write": "12.5", "output_tokens": "45"},
+		},
+	},
+	"gpt-5.6-terra": {
+		PublicName: "zt-gpt-5.6-terra",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://developers.openai.com/api/docs/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价格快照；不含充值赠额，非原厂直连承诺。",
+			OriginalCurrency:    "USD",
+			OriginalUnitsPerUSD: "1",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "2", "cache_read": "0.2", "cache_write": "2.5", "output_tokens": "12"},
+			{"input_tokens": "4", "cache_read": "0.4", "cache_write": "5", "output_tokens": "18"},
+		},
+	},
+	"glm-5.3": {
+		PublicName: "zt-glm-5.3",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://docs.bigmodel.cn/cn/guide/start/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "1.2066365008", "cache_read": "0.3016591252", "output_tokens": "4.2232277526"},
+		},
+	},
+	"glm-5.3-flash": {
+		PublicName: "zt-glm-5.3-flash",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://docs.bigmodel.cn/cn/guide/start/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "0.1206636501", "cache_read": "0.0346907994", "output_tokens": "0.4223227753"},
+		},
+	},
+	"glm-5.2": {
+		PublicName: "zt-glm-5.2",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://docs.bigmodel.cn/cn/guide/start/pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "1.2066365008", "cache_read": "0.3016591252", "output_tokens": "4.2232277526"},
+		},
+	},
+	"kimi-k3": {
+		PublicName: "zt-kimi-k3",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://www.kimi.com/resources/kimi-k3-1-pro-pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "3.0165912519", "cache_read": "0.3016591252", "output_tokens": "15.0829562594"},
+		},
+	},
+	"kimi-k3.1-pro": {
+		PublicName: "zt-kimi-k3.1-pro",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://www.kimi.com/resources/kimi-k3-1-pro-pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "1.9607843137", "cache_read": "0.1960784314", "output_tokens": "10.2564102564"},
+		},
+	},
+	"kimi-k3.1-pro-highspeed": {
+		PublicName: "zt-kimi-k3.1-pro-highspeed",
+		Reference: ZTAPIPublicOfficialReference{
+			URL:                 "https://www.kimi.com/resources/kimi-k3-1-pro-pricing",
+			CheckedAt:           "2026-12-10",
+			Kind:                "official_snapshot",
+			Note:                "同型号、同规格官网价；人民币按 1U=6.63元换算。",
+			OriginalCurrency:    "CNY",
+			OriginalUnitsPerUSD: "6.63",
+		},
+		Tiers: []map[string]string{
+			{"input_tokens": "3.9215686275", "cache_read": "0.1960784314", "output_tokens": "20.5128205128"},
 		},
 	},
 	"claude-fable-5-2": {

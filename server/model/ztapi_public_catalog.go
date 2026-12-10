@@ -680,6 +680,9 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 		if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) && ztapiValidateYunxinFullCostGuardSnapshot20261210(&source, &snapshot) != nil {
 			continue
 		}
+		if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) && ztapiValidateYunxinBTierSnapshot20261210(&source, &snapshot) != nil {
+			continue
+		}
 		sourceMultiplier, multiplierErr := ztapiNormalizedSaleMultiplier(source.SaleMultiplier)
 		snapshotMultiplier, snapshotMultiplierErr := ztapiNormalizedSaleMultiplier(snapshot.SaleMultiplier)
 		if multiplierErr != nil || snapshotMultiplierErr != nil || !sourceMultiplier.Equal(snapshotMultiplier) {
@@ -890,8 +893,10 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 				for index := range item.TokenPriceRules {
 					item.TokenPriceRules[index].OfficialUSD = copyZTAPIStringMap(publication.TokenOfficialRules[index].OfficialUSD)
 				}
-			} else if verified := ztapiPublicVerifiedOfficialTokenPrices(publication.SourceModel, item.TokenPriceRules); len(verified) > 0 {
-				item.TokenPriceRules = verified
+			} else if publication.PricePolicy != string(ZTAPIPricePolicyYunxinBTier20261210) {
+				if verified := ztapiPublicVerifiedOfficialTokenPrices(publication.SourceModel, item.TokenPriceRules); len(verified) > 0 {
+					item.TokenPriceRules = verified
+				}
 			}
 			item.InputPricePerMillion = ""
 			item.OutputPricePerMillion = ""

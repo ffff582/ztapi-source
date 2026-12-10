@@ -349,6 +349,11 @@ func ValidateZTAPIModelPriceSource(source *ZTAPIModelPriceSource) error {
 			return err
 		}
 	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		if _, _, err := ztapiYunxinBTierRules20261210(source); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -392,6 +397,9 @@ func BuildZTAPIModelPricePreview(source *ZTAPIModelPriceSource) (*ZTAPIModelPric
 	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinFullCostGuard20261210 {
 		frozenRetail, _ = ztapiYunxinFullCostGuardRules20261210(source)
 	}
+	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinBTier20261210 {
+		_, frozenRetail, _ = ztapiYunxinBTierRules20261210(source)
+	}
 	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyPoolOfficial78Sep2026 {
 		firstParty78 = map[string]decimal.Decimal{}
 		price, ok := ztapiOfficialTextPrices20260929[source.SourceModel]
@@ -423,7 +431,8 @@ func BuildZTAPIModelPricePreview(source *ZTAPIModelPriceSource) (*ZTAPIModelPric
 		preview.CostUSD[dimension] = cost.StringFixed(10)
 		var sale decimal.Decimal
 		if IsZTAPIXcloud20261128Policy(source.PricePolicy) || source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) || isZTAPIDatedRetailPolicy20261107(source.PricePolicy) || isZTAPICashMarginPolicy20261030(source.PricePolicy) || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyQuoteFrozenRetail20261019 ||
-			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicySupplierAdmission20261019 || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinFullCostGuard20261210 {
+			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicySupplierAdmission20261019 || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinFullCostGuard20261210 ||
+			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinBTier20261210 {
 			sale = frozenRetail[dimension]
 		} else if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyPoolOfficial78Sep2026 {
 			var ok bool
@@ -617,7 +626,8 @@ func ImportZTAPIModelPriceSource(input ZTAPIModelPriceSourceImport) (*ZTAPIModel
 		return nil, nil, nil, errors.New("dated reduction sources require the controlled dated publisher")
 	}
 	if input.Source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) || IsZTAPIXcloud20261128Policy(input.Source.PricePolicy) ||
-		input.Source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
+		input.Source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) ||
+		input.Source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
 		return nil, nil, nil, errors.New("Xcloud price source requires its controlled publisher")
 	}
 	input.Source.SourceModel = strings.TrimSpace(input.Source.SourceModel)
@@ -993,6 +1003,25 @@ func (snapshot *ZTAPIModelPublicationSnapshot) BeforeCreate(tx *gorm.DB) error {
 			}
 		}
 		if err := ztapiValidateYunxinFullCostGuardSnapshot20261210(&source, snapshot); err != nil {
+			return err
+		}
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		if err := tx.First(&source, snapshot.PriceSourceID).Error; err != nil {
+			return err
+		}
+		if snapshot.ID == 0 {
+			if snapshot.PricePolicy == "" {
+				snapshot.PricePolicy = source.PricePolicy
+			}
+			if snapshot.TokenPriceRulesJSON == "" {
+				snapshot.TokenPriceRulesJSON = source.TokenPriceRulesJSON
+			}
+			if snapshot.SaleMultiplier == "" {
+				snapshot.SaleMultiplier = source.SaleMultiplier
+			}
+		}
+		if err := ztapiValidateYunxinBTierSnapshot20261210(&source, snapshot); err != nil {
 			return err
 		}
 	}

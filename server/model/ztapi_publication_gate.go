@@ -258,6 +258,7 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 	var priceSource ZTAPIModelPriceSource
 	priceErr := tx.Where("model_config_id = ?", config.ID).Order("version DESC, id DESC").First(&priceSource).Error
 	xcloud20261128 := priceErr == nil && IsZTAPIXcloud20261128Policy(priceSource.PricePolicy)
+	yunxinBTier20261210 := priceErr == nil && priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210)
 	cutoff := time.Now().UTC().Add(-ztapiPublicationEvidenceMaxAge).Unix()
 	// A channel may rename the catalog source model on its way upstream through
 	// model_mapping (for example "claude-opus-5" -> "claude-opus-5-hc" once the
@@ -266,7 +267,7 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 	// name for those channels; matching the catalog name alone makes a correctly
 	// mapped channel look undiscovered and silently blocks publication.
 	mappedByChannel, err := ztapiMappedUpstreamModelByChannelTx(tx, config.SourceModel,
-		config.SourceModel == ZTAPIGLM53FlashSource || xcloud20261128 ||
+		config.SourceModel == ZTAPIGLM53FlashSource || xcloud20261128 || yunxinBTier20261210 ||
 			priceErr == nil && (priceSource.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) ||
 				priceSource.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) ||
 				priceSource.PricePolicy == string(ZTAPIPricePolicyXcloudGLM53) ||
@@ -310,7 +311,7 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 		}
 		freshDiscoveryChannels[row.ChannelID] = struct{}{}
 	}
-	if config.SourceModel == ZTAPIGLM53FlashSource && !xcloud20261128 {
+	if config.SourceModel == ZTAPIGLM53FlashSource && !xcloud20261128 && !yunxinBTier20261210 {
 		var enterprise Channel
 		channelErr := tx.Select("id", "base_url", "type", "ztapi_managed").
 			Where("id = ? AND status = ?", 1, common.ChannelStatusEnabled).Take(&enterprise).Error
@@ -347,6 +348,19 @@ func ztapiPublicationBlockersTx(tx *gorm.DB, config *ZTAPIModelConfig) ([]string
 				physical = mapped
 			}
 			if err != nil || !channel.ZTAPIManaged || ValidateZTAPIYunxinFullCostGuardRoute20261210(config.SourceModel, id, channel.GetBaseURL(), physical) != nil {
+				delete(freshDiscoveryChannels, id)
+			}
+		}
+	}
+	if yunxinBTier20261210 {
+		for id := range freshDiscoveryChannels {
+			var channel Channel
+			err := tx.Select("id", "base_url", "ztapi_managed", "status").Where("id = ? AND status = ?", id, common.ChannelStatusEnabled).Take(&channel).Error
+			physical := config.SourceModel
+			if mapped, ok := mappedByChannel[id]; ok {
+				physical = mapped
+			}
+			if err != nil || !channel.ZTAPIManaged || ValidateZTAPIYunxinBTierRoute20261210(config.SourceModel, id, channel.GetBaseURL(), physical) != nil {
 				delete(freshDiscoveryChannels, id)
 			}
 		}
@@ -711,6 +725,10 @@ func ztapiPublicationPriceBasisPermittedTx(tx *gorm.DB, source *ZTAPIModelPriceS
 		_, err := ztapiYunxinFullCostGuardRules20261210(source)
 		return err == nil
 	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		_, _, err := ztapiYunxinBTierRules20261210(source)
+		return err == nil
+	}
 	if source.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) {
 		_, _, err := ztapiSupplierAdmissionFrozenRules20261019(source)
 		return err == nil
@@ -791,15 +809,21 @@ func createZTAPIModelPublicationSnapshotTx(
 		return nil, err
 	}
 	if evidence.CacheWritePricingMode == "" {
-		var previous ZTAPIModelPublicationSnapshot
-		// Ordinary PUTs omit the pointer, and unpublishing clears it. Recover
-		// the approved policy from immutable history for this exact identity.
-		if err := tx.Where("model_config_id = ? AND source_model = ? AND public_name = ? AND protocol = ? AND provider_family = ? AND cache_write_pricing_mode <> ?",
-			config.ID, config.SourceModel, config.PublicNameValue(), config.Protocol, config.ProviderFamily, "").
-			Order("model_version DESC, id DESC").Limit(1).Find(&previous).Error; err != nil {
-			return nil, err
+		var boundSource ZTAPIModelPriceSource
+		skipInherit := evidence.PriceSourceID > 0 &&
+			tx.Select("price_policy").First(&boundSource, evidence.PriceSourceID).Error == nil &&
+			boundSource.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210)
+		if !skipInherit {
+			var previous ZTAPIModelPublicationSnapshot
+			// Ordinary PUTs omit the pointer, and unpublishing clears it. Recover
+			// the approved policy from immutable history for this exact identity.
+			if err := tx.Where("model_config_id = ? AND source_model = ? AND public_name = ? AND protocol = ? AND provider_family = ? AND cache_write_pricing_mode <> ?",
+				config.ID, config.SourceModel, config.PublicNameValue(), config.Protocol, config.ProviderFamily, "").
+				Order("model_version DESC, id DESC").Limit(1).Find(&previous).Error; err != nil {
+				return nil, err
+			}
+			evidence.CacheWritePricingMode = previous.CacheWritePricingMode
 		}
-		evidence.CacheWritePricingMode = previous.CacheWritePricingMode
 	}
 	channels, _ := json.Marshal(evidence.AllowedChannelIDs)
 	verifications, _ := json.Marshal(evidence.VerificationIDs)

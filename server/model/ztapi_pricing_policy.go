@@ -23,6 +23,7 @@ const (
 	ZTAPIPricePolicyCashEnterprise20261030             ZTAPIPricePolicy = "cash_enterprise_20_20261030"
 	ZTAPIPricePolicyCashPool20261030                   ZTAPIPricePolicy = "cash_pool_30_20261030"
 	ZTAPIPricePolicyYunxinFullCostGuard20261210        ZTAPIPricePolicy = types.ZTAPIYunxinFullCostGuardPolicy20261210
+	ZTAPIPricePolicyYunxinBTier20261210                ZTAPIPricePolicy = types.ZTAPIYunxinBTierPolicy20261210
 )
 
 var (
@@ -94,7 +95,7 @@ func ValidateZTAPIPricePolicy(resourceType string, policy ZTAPIPricePolicy) erro
 		if resourceType == "pool" {
 			return nil
 		}
-	case ZTAPIPricePolicySupplierAdmission20261019, ZTAPIPricePolicyYunxinFullCostGuard20261210:
+	case ZTAPIPricePolicySupplierAdmission20261019, ZTAPIPricePolicyYunxinFullCostGuard20261210, ZTAPIPricePolicyYunxinBTier20261210:
 		if resourceType == "pool" {
 			return nil
 		}
