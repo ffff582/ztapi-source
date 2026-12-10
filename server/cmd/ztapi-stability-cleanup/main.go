@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"flag"
@@ -122,13 +123,10 @@ func expandSchema(ctx context.Context, db *gorm.DB, f flags) (map[string]any, er
 	if err != nil || idErr != nil || before != proof.CatalogSHA256 || checkReady(ctx, db) != nil {
 		return nil, errors.New("candidate_schema_baseline_not_verified")
 	}
-	type shape struct{ DataType, IsNullable, DefaultValue string }
-	read := func(db *gorm.DB) (shape, error) {
-		var v shape
-		result := db.Raw(`SELECT DATA_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '') AS default_value
+	read := func(db *gorm.DB) (schemaColumnShape, error) {
+		return scanSchemaColumnShape(db.Raw(`SELECT DATA_TYPE, IS_NULLABLE, COALESCE(COLUMN_DEFAULT, '')
 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='ztapi_model_publication_snapshots'
-AND COLUMN_NAME='xcloud_cost_source_id'`).Scan(&v)
-		return v, result.Error
+AND COLUMN_NAME='xcloud_cost_source_id'`).Row())
 	}
 	added := false
 	err = db.WithContext(ctx).Connection(func(conn *gorm.DB) error {
@@ -160,6 +158,18 @@ ADD COLUMN xcloud_cost_source_id BIGINT NOT NULL DEFAULT 0, ALGORITHM=INSTANT`).
 		return nil, errors.New("schema_mutation_changed_catalog_identity")
 	}
 	return map[string]any{"action": f.action, "added": added, "before_catalog_sha256": before, "after_catalog_sha256": after, "paidCalls": 0}, nil
+}
+
+type schemaColumnShape struct{ DataType, IsNullable, DefaultValue string }
+
+func scanSchemaColumnShape(row *sql.Row) (schemaColumnShape, error) {
+	var v schemaColumnShape
+	// MySQL returns INFORMATION_SCHEMA labels in uppercase. Scan by position.
+	err := row.Scan(&v.DataType, &v.IsNullable, &v.DefaultValue)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return v, err
 }
 
 // Blue and green run different source SHAs. Give green its own exact baseline

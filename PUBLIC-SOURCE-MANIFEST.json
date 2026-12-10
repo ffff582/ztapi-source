@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "aec17567b64db0b9a93f338e8ff1b184c021a7af",
+  "release_commit": "b06b900fb6c09171acc0100583401566f1c6ed97",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-aec17567b64db0b9a93f338e8ff1b184c021a7af",
+  "source_tag": "production-b06b900fb6c09171acc0100583401566f1c6ed97",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "1cb20387ccd4b97db4bc36b592071ede719086e382938051633705a82ea38ae1",
+      "sha256": "79dcb976dafa6a784c6b1a2f44f42cf28b94e591271fa714235e9d8fc835f57c",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "6aaa1175c8d37586d85f5ec424e709e2db137d36cb0a0a8f426f3c19e333ef04",
+      "sha256": "d4fba4d8543fc4cdb8bd3c11e50d2806966a84adc7c5fed971843a7ad50fd2d2",
       "size": 942
     },
     {
@@ -631,8 +631,13 @@
     },
     {
       "path": "server/cmd/ztapi-stability-cleanup/main.go",
-      "sha256": "aed88d60f3aeab0f25c0d70105846d750fe989755b269ac8622951801c97908f",
-      "size": 14326
+      "sha256": "1256aad4d563e58cee3d886c857be733ccdd5c6707dfc8eac39aa1ae46f8ac20",
+      "size": 14629
+    },
+    {
+      "path": "server/cmd/ztapi-stability-cleanup/schema_test.go",
+      "sha256": "1e5fdd39d2012866c9e751b51bb1a21e72e5f9f33b389e86a6f70cb87ba0bb4a",
+      "size": 852
     },
     {
       "path": "server/cmd/ztapi-support-fixture/main.go",
