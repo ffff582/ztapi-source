@@ -54,7 +54,10 @@ import AdminLogsPage from './features/logs/AdminLogsPage.jsx';
 import AuditLogPage from './features/logs/AuditLogPage.jsx';
 import SupportTicketsPage from './features/support/SupportTicketsPage.jsx';
 import AdminSettingsPage from './features/settings/AdminSettingsPage.jsx';
+import './styles/tokens.css';
 import './styles/admin.css';
+import './styles/admin-v3.css';
+import './styles/admin-v3-layout.css';
 
 function SectionPage({ title }) {
   return (
@@ -184,7 +187,8 @@ function AdminRoutes() {
         path='/overview'
         element={
           <ProtectedPage permission={AdminPermission.overviewRead} title='概览'>
-            <AdminOverviewPage canViewOperatingPnl={financeCanRead} />
+            <AdminOverviewPage canViewOperatingPnl={financeCanRead} username={auth.session?.user?.username}
+              canViewChannels={hasAdminPermission(auth.session?.user?.role, AdminPermission.channelRead)} />
           </ProtectedPage>
         }
       />

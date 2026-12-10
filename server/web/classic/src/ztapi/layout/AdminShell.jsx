@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Menu, X } from 'lucide-react';
+import { ChevronDown, Menu, RefreshCw, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
-import ZtapiLogo from '../../assets/logo.tsx';
+import { AdminBrand, Aurora, ThemeToggle } from './AdminV3Chrome.jsx';
 import { hasAdminPermission } from '../auth/admin-permission-policy';
 import { activeAdminRoute, activeTab, adminNavigation } from './admin-navigation.js';
 
@@ -9,19 +9,19 @@ function Navigation({ role, label, onNavigate }) {
   const route = activeAdminRoute(useLocation());
 
   return (
-    <nav className='ztapi-admin-navigation' aria-label={label}>
+    <nav className='ztapi-admin-navigation v3-nav' aria-label={label}>
       {adminNavigation.map((group) => {
         const items = group.items.filter((item) => hasAdminPermission(role, item.permission));
         if (!items.length) return null;
         return (
           <div className='ztapi-admin-nav-group' role='group' aria-label={group.label} key={group.label}>
-            <span className='ztapi-admin-nav-group-label' aria-hidden='true'>{group.label}</span>
+            <span className='ztapi-admin-nav-group-label v3-nav-group-label' aria-hidden='true'>{group.label}</span>
             {items.map((item) => {
               const Icon = item.icon;
               const active = item.route === route || Boolean(activeTab(item, route));
               return (
                 <Link
-                  className={`ztapi-admin-nav-link${active ? ' is-active' : ''}`}
+                  className={`ztapi-admin-nav-link v3-nav-link${active ? ' is-active v3-active' : ''}`}
                   key={item.route}
                   to={item.route}
                   aria-current={active ? 'page' : undefined}
@@ -48,9 +48,9 @@ function SectionNavigation({ role }) {
   const selected = activeTab(section, route);
   return (
     <>
-      <nav className='ztapi-section-tabs' aria-label={section.tabLabel}>
+      <nav className='ztapi-section-tabs v3-tabs' aria-label={section.tabLabel}>
         {section.tabs.filter(allowed).map((tab) => (
-          <Link key={tab.route} to={tab.route} aria-current={tab === selected ? 'page' : undefined}>
+          <Link key={tab.route} to={tab.route} className={tab === selected ? 'v3-on' : undefined} aria-current={tab === selected ? 'page' : undefined}>
             {tab.label}
           </Link>
         ))}
@@ -71,6 +71,13 @@ function SectionNavigation({ role }) {
 export default function AdminShell({ user, onLogout, children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const route = activeAdminRoute(useLocation());
+  const visibleItem = adminNavigation.flatMap((group) => group.items)
+    .find((item) => hasAdminPermission(user.role, item.permission) && (item.route === route || activeTab(item, route)));
+  const tab = visibleItem && activeTab(visibleItem, route);
+  const crumb = tab && hasAdminPermission(user.role, tab.permission) ? tab.label : null;
+  const hasPageRefresh = route === '/overview' || route === '/finance/overview';
   const drawerRef = useRef(null);
   const menuTriggerRef = useRef(null);
   const closeButtonRef = useRef(null);
@@ -81,6 +88,16 @@ export default function AdminShell({ user, onLogout, children }) {
     import.meta.env.VITE_ZTAPI_SOURCE_URL || '/.well-known/source';
 
   const closeDrawer = () => setDrawerOpen(false);
+
+  useEffect(() => {
+    const update = () => setOnline(navigator.onLine);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
 
   const openDrawer = () => {
     restoreMenuFocusRef.current = true;
@@ -139,16 +156,11 @@ export default function AdminShell({ user, onLogout, children }) {
 
   return (
     <div className='ztapi-admin-app'>
-      <aside className='ztapi-admin-sidebar'>
-        <div className='ztapi-admin-brand'>
-          <span className='ztapi-admin-brand-mark'>
-            <ZtapiLogo />
-          </span>
-          <span>ZTAPI</span>
-        </div>
+      <aside className='ztapi-admin-sidebar v3-sidebar'>
+        <AdminBrand><strong>ZTAPI</strong><span>管理后台</span></AdminBrand>
         <Navigation role={user.role} label='主导航' />
       </aside>
-      <header className='ztapi-admin-header'>
+      <header className='ztapi-admin-header v3-topbar'>
         <button
           className='ztapi-admin-icon-button ztapi-admin-menu-toggle'
           ref={menuTriggerRef}
@@ -159,16 +171,25 @@ export default function AdminShell({ user, onLogout, children }) {
         >
           <Menu aria-hidden='true' size={20} />
         </button>
-        <span className='ztapi-admin-environment'>{environment}</span>
-        <div className='ztapi-admin-header-actions'>
-          <div className='ztapi-admin-control'>
+        <span className='v3-crumbs'>管理后台{visibleItem ? <> / <b>{visibleItem.label}</b></> : null}{crumb && crumb !== visibleItem.label ? <> / <b>{crumb}</b></> : null}</span>
+        <div className='ztapi-admin-header-actions v3-topbar-actions'>
+          <span className='ztapi-admin-environment v3-env-tag'>{environment}</span>
+          <ThemeToggle />
+          {hasPageRefresh ? <button type='button' className='ztapi-admin-icon-button v3-icon-btn' title='刷新' aria-label='刷新当前页面'
+            onClick={() => document.querySelector('[data-ztapi-page-refresh]')?.click()}><RefreshCw aria-hidden='true' /></button> : null}
+          <div className='ztapi-admin-control v3-shell-account'>
+            <div className='v3-status-chip' title='当前浏览器网络状态'>
+              <span className={`v3-pulse${online ? '' : ' v3-warn'}`} aria-hidden='true' />
+              <strong>{online ? '系统在线' : '网络离线'}</strong>
+            </div>
             <button
-              className='ztapi-admin-account-button'
+              className='ztapi-admin-account-button v3-account'
               type='button'
               aria-label={`${user.username} 账户菜单`}
               aria-expanded={accountOpen}
               onClick={() => setAccountOpen((open) => !open)}
             >
+              <span className='v3-avatar' aria-hidden='true'>{user.username?.slice(0, 1).toUpperCase()}</span>
               <span className='ztapi-admin-account-name'>{user.username}</span>
               <ChevronDown aria-hidden='true' size={16} />
             </button>
@@ -211,12 +232,7 @@ export default function AdminShell({ user, onLogout, children }) {
             aria-modal='true'
           >
             <div className='ztapi-admin-drawer-header'>
-              <div className='ztapi-admin-brand'>
-                <span className='ztapi-admin-brand-mark'>
-                  <ZtapiLogo />
-                </span>
-                <span>ZTAPI</span>
-              </div>
+              <AdminBrand><strong>ZTAPI</strong><span>管理后台</span></AdminBrand>
               <button
                 className='ztapi-admin-icon-button'
                 ref={closeButtonRef}
@@ -237,6 +253,7 @@ export default function AdminShell({ user, onLogout, children }) {
         </div>
       ) : null}
       <main className='ztapi-admin-content'>
+        <Aurora />
         <SectionNavigation role={user.role} />
         {children}
       </main>

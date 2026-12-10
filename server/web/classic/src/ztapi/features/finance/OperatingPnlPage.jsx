@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, RefreshCw } from 'lucide-react';
+import { Activity, Coins, Gauge, Pencil, RefreshCw, Search, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { adminRequest } from '../../auth/admin-session.js';
 import { formatMetric } from '../../format-metric.js';
+import { trackLight } from '../../layout/AdminV3Chrome.jsx';
 import SupplierBalanceEditor from './supplier-balance-editor.jsx';
+import { BalanceRing, chartNumber, MarginBar, OverviewPanels, Periods, RollingNumber, Sparkline } from './operating-v3.jsx';
 
 const metrics = {
   cash_in_u: '现金流入',
@@ -51,6 +53,9 @@ const currencyLabels = { CNY_POINT: '积分', USD_CREDIT: '名义美元' };
 const beijingDate = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit',
 });
+const overviewFields = ['quoted_contribution_u', 'paid_earned_u', 'quoted_cost_u', 'quoted_gross_margin_pct'];
+const icons = { quoted_contribution_u: TrendingUp, paid_earned_u: Coins, quoted_cost_u: Activity, quoted_gross_margin_pct: Gauge };
+const renderProfit = (value) => measure(value, 'quoted_contribution_u');
 
 function operatingURL(period) {
   const url = '/api/admin/operating-pnl';
@@ -61,9 +66,23 @@ function operatingURL(period) {
   return `${url}?from=${from}&to=${day(p.day - (period === 'yesterday' ? 1 : 0))}`;
 }
 
-function SupplierWatermarks({ rows, fresh, editor }) {
+function SupplierWatermarks({ rows, fresh, editor, rings = false }) {
+  if (rings) return <section className='v3-glass v3-panel' aria-label='供应商余额水位' onPointerMove={trackLight}>
+    <div className='v3-panel-head'><h2>供应商余额水位</h2></div>
+    {rows?.length ? <div className='v3-rings'>{rows.filter(Boolean).map((row, index) => (
+      <div className='v3-ring-card' key={row.supplier ?? index}>
+        <BalanceRing days={row.estimated_days} index={index} />
+        <div className='v3-ring-meta'><h3>{supplierNames[row.supplier] ?? row.supplier ?? '未核'}{row.stale ? <span className='v3-pill v3-warn'>快照过期</span> : null}</h3>
+          <div className='v3-amount'>{row.currency ? formatMetric(row.balance, currencyLabels[row.currency] ?? row.currency) : '未核'}</div>
+          <div className='v3-small'>{row.source === 'manual' ? '人工登记' : '原币余额'}</div>
+        </div>
+        <div className='v3-ring-side'><div className='v3-amount'>{formatMetric(row.cash_balance_u, 'U')}</div><div className='v3-small'>折算现金</div></div>
+      </div>
+    ))}</div> : <p className='ztapi-pnl-muted'>暂无余额快照</p>}
+    {fresh === false && rows?.length ? <p className='v3-footnote'>部分余额缺失或已过期</p> : null}
+  </section>;
   return (
-    <section className='ztapi-pnl-section' aria-label='供应商余额水位'>
+    <section className='ztapi-pnl-section v3-extra-panel' id='supplier-balances' aria-label='供应商余额水位'>
       <div className='ztapi-pnl-section-heading'>
         <h2>供应商余额水位</h2>
         {editor}
@@ -173,24 +192,39 @@ function XcloudFactorEditor({ current, onSaved, onSaving, saving }) {
   );
 }
 
-function MetricValue({ row, field }) {
+function MetricValue({ row, field, emphasized = false, animate = false }) {
   if (field === 'quoted_contribution_u') return <>
-    <span>{row?.[field] == null ? '无可用报价' : measure(row[field], field)}</span>
+    {emphasized ? <strong className='v3-grad'>{row?.[field] == null ? '无可用报价' : animate ? <RollingNumber value={row[field]} render={renderProfit} /> : measure(row[field], field)}</strong> :
+      <span>{row?.[field] == null ? '无可用报价' : measure(row[field], field)}</span>}
     {row?.quoted_contribution_cny != null ? (
       <small className='ztapi-pnl-subvalue'>≈ ¥{formatMetric(row.quoted_contribution_cny)}</small>
     ) : null}
   </>;
   if (field === 'quoted_gross_margin_pct') return <>
-    <span>{row?.[field] == null ? '不适用' : measure(row[field], field)}</span>
+    {emphasized ? <strong>{row?.[field] == null ? '不适用' : measure(row[field], field)}</strong> : <span>{row?.[field] == null ? '不适用' : measure(row[field], field)}</span>}
     {row?.settled_count > 0 && row.quoted_coverage_pct != null ? (
       <small className='ztapi-pnl-subvalue'>报价覆盖 {row.quoted_count}/{row.settled_count}（{formatMetric(row.quoted_coverage_pct, '%')}）</small>
     ) : null}
   </>;
-  if (field === 'quoted_cost_u' && row?.[field] == null) return '无可用报价';
-  return measure(row?.[field], field);
+  const value = field === 'quoted_cost_u' && row?.[field] == null ? '无可用报价' : measure(row?.[field], field);
+  return emphasized ? <strong>{value}</strong> : value;
 }
 
-function MetricGrid({ totals, fields }) {
+function MetricGrid({ totals, fields, presentation, daily }) {
+  if (presentation) {
+    const isOverview = presentation === 'overview';
+    return <dl className={isOverview ? 'v3-kpis' : 'v3-mini-kpis'}>
+      {fields.map((field, index) => {
+        const Icon = icons[field];
+        const hero = isOverview && field === 'quoted_contribution_u';
+        return <div className={`v3-glass${isOverview ? ' v3-kpi' : ''}${hero ? ' v3-hero-kpi' : ''}`} key={field} onPointerMove={trackLight}>
+          <dt className='v3-kpi-label'>{isOverview ? <Icon size={15} aria-hidden='true' /> : null}{metrics[field]}</dt>
+          <dd className={isOverview ? 'v3-kpi-value' : undefined}><MetricValue row={totals} field={field} emphasized animate={hero} /></dd>
+          {isOverview ? <Sparkline rows={daily} field={field} index={index} /> : null}
+        </div>;
+      })}
+    </dl>;
+  }
   return (
     <dl className='ztapi-pnl-metrics'>
       {fields.map((field) => (
@@ -204,28 +238,50 @@ function MetricGrid({ totals, fields }) {
 }
 
 function Breakdown({ title, dimension, rows, label, fields = breakdownFields }) {
+  const [search, setSearch] = useState('');
+  const [lossOnly, setLossOnly] = useState(false);
+  const isModels = dimension === '模型';
+  const known = Array.isArray(rows);
+  const matches = known ? rows.filter((row) => !isModels ||
+    (String(row && label(row) || '').toLowerCase().includes(search.trim().toLowerCase()) &&
+      (!lossOnly || chartNumber((row?.totals ?? row)?.quoted_contribution_u) < 0))) : [];
   return (
-    <section className='ztapi-pnl-section' aria-label={title}>
-      <h2>{title}</h2>
-      {!Array.isArray(rows) ? <p className='ztapi-pnl-muted'>未核</p> : !rows.length ? (
+    <section className='ztapi-pnl-section v3-glass v3-table-wrap v3-breakdown' aria-label={title}>
+      <div className='v3-toolbar'><h2>{title}</h2>
+        {isModels && rows?.length ? <div className='v3-table-controls'>
+          <label className='v3-search'><Search aria-hidden='true' /><input aria-label='搜索模型' placeholder='搜索模型…' value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+          <select className='v3-select' aria-label='按毛利筛选' value={lossOnly ? 'loss' : 'all'} onChange={(event) => setLossOnly(event.target.value === 'loss')}>
+            <option value='all'>全部毛利</option><option value='loss'>仅亏损</option>
+          </select>
+        </div> : null}
+      </div>
+      {!known ? <p className='ztapi-pnl-muted'>未核</p> : !matches.length ? (
         <p className='ztapi-pnl-muted'>暂无记录</p>
       ) : (
         <div className='ztapi-ops-table-wrap ztapi-pnl-table' tabIndex={0} role='group' aria-label={`${title}明细`}>
-          <table className='ztapi-ops-table'>
+          <table className='ztapi-ops-table v3-data-table'>
             <thead>
               <tr>
                 <th scope='col'>{dimension}</th>
+                {isModels ? <th scope='col'>已结算请求</th> : null}
                 {fields.map((field) => <th scope='col' key={field}>{metrics[field]}</th>)}
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, index) => {
+              {matches.map((row, index) => {
                 const heading = row && label(row);
+                const amounts = row?.totals ?? row;
+                const profit = chartNumber(amounts?.quoted_contribution_u);
+                const loss = profit !== null && profit < 0;
                 return (
-                  <tr key={`${heading}:${index}`}>
-                    <th scope='row'>{heading ?? '未核'}</th>
+                  <tr key={`${heading}:${index}`} className={loss ? 'v3-loss' : undefined}>
+                    <th scope='row'>{isModels && heading ? <span className='v3-model'><span className='v3-logo' aria-hidden='true'>{heading.replace(/^zt-/, '').slice(0, 1).toUpperCase()}</span><strong>{heading}</strong></span> : heading ?? '未核'}</th>
+                    {isModels ? <td>{formatMetric(amounts?.settled_count)}</td> : null}
                     {fields.map((field) => (
-                      <td key={field}><MetricValue row={row?.totals ?? row} field={field} /></td>
+                      <td key={field} className={field === 'quoted_contribution_u' ? (loss ? 'v3-neg' : profit > 0 ? 'v3-pos' : undefined) : undefined}>
+                        {field === 'quoted_gross_margin_pct' ? <div className='v3-margin-cell'><MarginBar value={amounts?.[field]} /><div><MetricValue row={amounts} field={field} /></div></div> :
+                          <MetricValue row={amounts} field={field} />}
+                      </td>
                     ))}
                   </tr>
                 );
@@ -265,7 +321,7 @@ function Coverage({ value }) {
   );
 }
 
-export default function OperatingPnlPage({ summary = false, canEditFactor = false }) {
+export default function OperatingPnlPage({ summary = false, canEditFactor = false, overview, username, canViewChannels }) {
   const [revision, setRevision] = useState(0);
   const [period, setPeriod] = useState('all');
   const [data, setData] = useState(undefined);
@@ -301,29 +357,29 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
     setRevision((current) => current + 1);
   };
   const title = summary ? '经营盈亏' : '盈亏与毛利总表';
-  const Heading = summary ? 'h2' : 'h1';
-
+  const snapshot = new Date(data?.as_of ?? '');
+  const hasSnapshot = Number.isFinite(snapshot.getTime());
   return (
-    <section className='ztapi-pnl ztapi-ops-page' aria-label={title}>
-      <header className='ztapi-ops-heading'>
+    <section className={`ztapi-pnl ztapi-ops-page v3-operating${summary ? ' v3-overview' : ''}`} aria-label={title}>
+      <header className={summary ? 'v3-hero' : 'v3-page-head'}>
         <div>
-          <Heading>{title}</Heading>
+          <span className='v3-eyebrow'>{summary ? <><span className='v3-pulse' aria-hidden='true' /> 经营大盘</> : '财务与毛利'}</span>
+          {summary ? <><h1 id='ztapi-page-title' aria-label='概览'>您好{username ? `，${username}` : ''}</h1>
+            <p>{hasSnapshot ? <>数据截至 <b>{observedTime.format(snapshot)}</b>（北京时间）</> : '经营盈亏'}</p></> :
+            <h1>{title}</h1>}
         </div>
-        <div className='ztapi-ops-actions'>
-          {summary ? <Link to='/finance/overview'>查看经营总表</Link> : null}
-          <button type='button' disabled={saving} onClick={() => {
+        <div className='v3-head-controls'>
+          {summary ? <Link className='v3-pnl-link' to='/finance/overview'>查看经营总表</Link> : null}
+          <button type='button' className='v3-icon-btn v3-page-refresh' data-ztapi-page-refresh='' disabled={saving} onClick={() => {
             setFactorSaved(false);
             setSupplierSaved(false);
             refresh();
-          }} aria-label='刷新经营盈亏'>
+          }} aria-label='刷新经营盈亏' title='刷新经营盈亏'>
             <RefreshCw size={15} aria-hidden='true' />
-            刷新
           </button>
-        </div>
-      </header>
-      <div className='ztapi-pnl-periods' role='group' aria-label='经营时间窗口'>
+      <Periods value={period}>
         {periods.map(([value, label]) => (
-          <button key={value} type='button' aria-pressed={value === period} disabled={saving}
+          <button key={value} type='button' className={value === period ? 'v3-on' : undefined} aria-pressed={value === period} disabled={saving}
             onClick={() => {
               if (value === period) return;
               setData(undefined);
@@ -331,7 +387,9 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
               setPeriod(value);
             }}>{label}</button>
         ))}
-      </div>
+      </Periods>
+        </div>
+      </header>
       {factorSaved ? <p role='status'>折算系数已保存，已请求刷新经营数据。</p> : null}
       {supplierSaved ? <p role='status'>供应商余额快照已保存。</p> : null}
       {failed ? <p role='alert'>经营盈亏加载失败。</p> : !data ? (
@@ -339,19 +397,25 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
       ) : (
         <>
           <section aria-label='经营总表'>
-            <MetricGrid totals={data.totals} fields={summaryFields} />
-            <p className='ztapi-pnl-muted'>报价毛利仅按已覆盖请求计算，未扣返利，不等于供应商实扣毛利。</p>
+            <MetricGrid totals={data.totals} fields={summary ? overviewFields : summaryFields} daily={data.daily_series}
+              presentation={summary ? 'overview' : 'finance'} />
           </section>
-          {!summary || Array.isArray(data.supplier_balances) ? (
+          {summary ? <OverviewPanels report={data} overview={overview} canViewChannels={canViewChannels}
+            balances={<SupplierWatermarks rows={Array.isArray(data.supplier_balances) ? data.supplier_balances : []} fresh={data.coverage?.supplier_balance_fresh} rings />} /> : null}
+          {!summary ? (
+            <>
+              <Breakdown title='按模型' dimension='模型' rows={data.by_model}
+                label={(row) => row.model ?? row.model_name ?? row.public_model} />
+              <Breakdown title='每日经营明细' dimension='日期' rows={data.daily_series}
+                label={(row) => row.date ?? row.day} />
+              <Breakdown title='按渠道' dimension='渠道' rows={data.by_channel}
+                label={(row) => row.channel_name || row.channel || (row.channel_id != null ? `#${row.channel_id}` : null)} />
             <SupplierWatermarks rows={data.supplier_balances} fresh={data.coverage?.supplier_balance_fresh}
               editor={!summary && canEditFactor ? <SupplierBalanceEditor current={data.manual_supplier_snapshot} initialDraft={data.manual_supplier_draft}
                 saving={savingSupplier} onSaving={setSavingSupplier} onSaved={() => {
                   setSupplierSaved(true);
                   refresh();
                 }} /> : null} />
-          ) : null}
-          {!summary ? (
-            <>
               <details className='ztapi-pnl-section ztapi-pnl-evidence'>
                 <summary>实扣、返利与核验口径</summary>
                 <MetricGrid totals={data.totals} fields={detailFields} />
@@ -364,14 +428,9 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
                     refresh();
                   }} />
               ) : null}
-              <Breakdown title='每日经营明细' dimension='日期' rows={data.daily_series}
-                label={(row) => row.date ?? row.day} />
-              <Breakdown title='按模型' dimension='模型' rows={data.by_model}
-                label={(row) => row.model ?? row.model_name ?? row.public_model} />
-              <Breakdown title='按渠道' dimension='渠道' rows={data.by_channel}
-                label={(row) => row.channel_name || row.channel || (row.channel_id != null ? `#${row.channel_id}` : null)} />
             </>
           ) : null}
+          <p className='v3-footnote'>报价毛利仅按已覆盖请求计算，未扣返利，不等于供应商实扣毛利。</p>
         </>
       )}
     </section>

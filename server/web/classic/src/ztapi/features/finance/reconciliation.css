@@ -5,7 +5,7 @@
 .ztapi-reconciliation-tabs {
   display: flex;
   gap: 18px;
-  border-bottom: 1px solid #d8dee5;
+  border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
 .ztapi-reconciliation-attempts {
@@ -26,9 +26,9 @@
   gap: 6px;
   min-height: 36px;
   padding: 0 12px;
-  border: 1px solid #c5ced8;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
 }
 .ztapi-reconciliation .ztapi-reconciliation-evidence {
   width: min(720px, 100%);
@@ -59,10 +59,10 @@
   min-width: 0;
   height: 36px;
   box-sizing: border-box;
-  border: 1px solid #bdc7d2;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
   padding: 6px 8px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   font: inherit;
 }
@@ -86,9 +86,9 @@
   min-height: 36px;
   justify-self: start;
   padding: 6px 10px;
-  border: 1px solid #c5ced8;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
 }
 .ztapi-reconciliation-usage-row button {
@@ -159,21 +159,21 @@
 .ztapi-reconciliation-evidence footer button {
   min-height: 36px;
   padding: 6px 12px;
-  border: 1px solid #c5ced8;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
 }
 .ztapi-reconciliation-tabs button {
   padding: 10px 0;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #536170;
+  color: var(--text-2);
   cursor: pointer;
 }
 .ztapi-reconciliation-tabs [aria-selected='true'] {
-  border-bottom-color: #087ea4;
-  color: #087ea4;
+  border-bottom-color: var(--action);
+  color: var(--brand);
   font-weight: 600;
 }
 .ztapi-reconciliation .ztapi-ops-table {
@@ -214,7 +214,7 @@
 .ztapi-reconciliation-detail {
   display: grid;
   gap: 14px;
-  border-top: 1px solid #d8dee5;
+  border-top: 1px solid var(--border);
   padding-top: 18px;
 }
 .ztapi-reconciliation-detail > header {
@@ -236,9 +236,9 @@
 }
 .ztapi-reconciliation-detail button {
   min-height: 36px;
-  border: 1px solid #c5ced8;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
 }
 .ztapi-reconciliation button:disabled {
@@ -254,7 +254,7 @@
 }
 .ztapi-reconciliation-fields dt {
   margin-bottom: 4px;
-  color: #536170;
+  color: var(--text-2);
 }
 .ztapi-reconciliation-fields dd {
   margin: 0;
@@ -275,7 +275,7 @@
   min-height: 70px;
   box-sizing: border-box;
   padding: 8px 10px;
-  border: 1px solid #bdc7d2;
+  border: 1px solid var(--border-2);
   border-radius: 6px;
   resize: vertical;
 }

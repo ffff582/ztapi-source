@@ -64,24 +64,32 @@ export default function SupplierBalanceEditor({ current, initialDraft, onSaved, 
         <Pencil size={14} aria-hidden='true' />登记余额快照
       </button>
       {draft ? (
-        <dialog ref={modal} className='ztapi-pnl-dialog' aria-labelledby={title} onCancel={(event) => {
+        <dialog ref={modal} className='ztapi-pnl-dialog v3-dialog' aria-labelledby={title} onCancel={(event) => {
           event.preventDefault();
           dismiss();
         }}>
           <form className='ztapi-user-inline-form ztapi-pnl-supplier-form' onSubmit={save}>
             <h2 id={title}>登记供应商余额</h2>
-            <label>云信剩余积分
-              <input inputMode='decimal' maxLength={23} required value={draft.points} disabled={saving || conflict}
+            <p className='v3-sub'>手工登记的快照只用于估算可用天数，不会记账。</p>
+            <div className='v3-field'>
+              <label htmlFor={`${title}-points`}>云信剩余积分</label>
+              <span className='v3-input'>
+              <input id={`${title}-points`} inputMode='decimal' maxLength={23} required value={draft.points} disabled={saving || conflict}
                 onChange={(event) => setDraft({ ...draft, points: event.target.value })} />
-            </label>
-            <label>Xcloud 剩余名义美元
-              <input inputMode='decimal' maxLength={23} required value={draft.nominal} disabled={saving || conflict}
+              <span className='v3-unit' aria-hidden='true'>积分</span></span>
+            </div>
+            <div className='v3-field'>
+              <label htmlFor={`${title}-nominal`}>Xcloud 剩余名义美元</label>
+              <span className='v3-input'>
+              <input id={`${title}-nominal`} inputMode='decimal' maxLength={23} required value={draft.nominal} disabled={saving || conflict}
                 onChange={(event) => setDraft({ ...draft, nominal: event.target.value })} />
-            </label>
+              <span className='v3-unit' aria-hidden='true'>名义美元</span></span>
+            </div>
+            <p className='v3-hint'>按近 7 个完整日的报价成本估算，超过 24 小时的快照会标为过期。</p>
             {error ? <p role='alert'>{error}</p> : null}
-            <div className='ztapi-ops-actions'>
-              <button type='button' className='ztapi-user-secondary-button' disabled={saving} onClick={dismiss}>取消</button>
-              <button type='submit' className='ztapi-user-primary-button' disabled={saving || conflict || !valid(draft.points) || !valid(draft.nominal)}>
+            <div className='ztapi-ops-actions v3-dialog-actions'>
+              <button type='button' className='ztapi-user-secondary-button v3-btn' disabled={saving} onClick={dismiss}>取消</button>
+              <button type='submit' className='ztapi-user-primary-button v3-btn v3-primary' disabled={saving || conflict || !valid(draft.points) || !valid(draft.nominal)}>
                 {saving ? '正在保存…' : '保存快照'}
               </button>
             </div>

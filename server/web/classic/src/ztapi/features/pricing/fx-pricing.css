@@ -4,9 +4,9 @@
 }
 
 .ztapi-fx-card {
-  border: 1px solid var(--semi-color-border, #e3e8ee);
+  border: 1px solid var(--semi-color-border, var(--border));
   border-radius: 10px;
-  background: var(--semi-color-bg-1, #fff);
+  background: var(--semi-color-bg-1, var(--surface));
   padding: 18px 20px;
   display: grid;
   gap: 14px;
@@ -21,7 +21,7 @@
 .ztapi-fx-card p {
   margin: 0;
   font-size: 13.5px;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
 }
 
 .ztapi-fx-current {
@@ -37,7 +37,7 @@
 
 .ztapi-fx-figure span {
   font-size: 12.5px;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
 }
 
 .ztapi-fx-figure strong {
@@ -46,7 +46,7 @@
 }
 
 .ztapi-fx-figure.pending strong {
-  color: #a8610a;
+  color: var(--warning-ink);
 }
 
 .ztapi-fx-form {
@@ -64,7 +64,7 @@
 
 .ztapi-fx-field label {
   font-size: 12.5px;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
 }
 
 .ztapi-fx-field input,
@@ -73,9 +73,9 @@
   padding: 7px 9px;
   font-size: 14px;
   font-variant-numeric: tabular-nums;
-  border: 1px solid var(--semi-color-border, #e3e8ee);
+  border: 1px solid var(--semi-color-border, var(--border));
   border-radius: 6px;
-  background: var(--semi-color-bg-0, #fff);
+  background: var(--semi-color-bg-0, var(--surface));
   color: inherit;
 }
 
@@ -87,9 +87,9 @@
 }
 
 .ztapi-fx-button {
-  border: 1px solid var(--semi-color-border, #e3e8ee);
+  border: 1px solid var(--semi-color-border, var(--border));
   border-radius: 6px;
-  background: var(--semi-color-bg-0, #fff);
+  background: var(--semi-color-bg-0, var(--surface));
   color: inherit;
   padding: 7px 14px;
   font-size: 14px;
@@ -102,9 +102,9 @@
 }
 
 .ztapi-fx-button.primary {
-  background: #0a7660;
-  border-color: #0a7660;
-  color: #fff;
+  background: var(--success-ink);
+  border-color: var(--success-ink);
+  color: var(--action-ink);
 }
 
 .ztapi-fx-message {
@@ -112,16 +112,16 @@
 }
 
 .ztapi-fx-message.error {
-  color: #b42318;
+  color: var(--danger-ink);
 }
 
 .ztapi-fx-message.ok {
-  color: #0a7660;
+  color: var(--success-ink);
 }
 
 .ztapi-fx-quotes {
   font-size: 13px;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
   font-variant-numeric: tabular-nums;
 }
 
@@ -137,7 +137,7 @@
 
 .ztapi-fx-table th,
 .ztapi-fx-table td {
-  border-bottom: 1px solid var(--semi-color-border, #e3e8ee);
+  border-bottom: 1px solid var(--semi-color-border, var(--border));
   padding: 8px 10px;
   text-align: left;
   white-space: nowrap;
@@ -146,7 +146,7 @@
 .ztapi-fx-table th {
   font-size: 12.5px;
   font-weight: 600;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
 }
 
 .ztapi-fx-table td.num {
@@ -162,23 +162,23 @@
 }
 
 .ztapi-fx-status.reprice {
-  background: #fdf0d5;
-  color: #8a5406;
+  background: var(--warning-soft);
+  color: var(--warning-ink);
 }
 
 .ztapi-fx-status.unchanged {
-  background: #e6efeb;
-  color: #3d6355;
+  background: var(--success-soft);
+  color: var(--success-ink);
 }
 
 .ztapi-fx-status.blocked {
-  background: #fbe3e0;
-  color: #b42318;
+  background: var(--danger-soft);
+  color: var(--danger-ink);
 }
 
 .ztapi-fx-history {
   font-size: 13px;
-  color: var(--semi-color-text-2, #5a6572);
+  color: var(--semi-color-text-2, var(--text-2));
   display: grid;
   gap: 4px;
 }

@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useAdminAuth } from './AdminAuthProvider';
+import { AdminBrand, Aurora, ThemeToggle, trackLight } from '../layout/AdminV3Chrome.jsx';
 
 export default function AdminLoginPage(props) {
   const auth = useAdminAuth();
@@ -29,8 +31,11 @@ export default function AdminLoginPage(props) {
   };
 
   return (
-    <main className='ztapi-admin-login'>
-      <h1>管理员登录</h1>
+    <main className='ztapi-admin-login v3-login'>
+      <Aurora />
+      <div className='v3-login-actions'><ThemeToggle /></div>
+      <section className='v3-glass v3-login-card' onPointerMove={trackLight}>
+      <AdminBrand><h1 aria-label='管理员登录'>ZTAPI 指挥中心</h1><p>管理员登录</p></AdminBrand>
       <form onSubmit={submit}>
         <label htmlFor='admin-username'>用户名</label>
         <input
@@ -51,11 +56,13 @@ export default function AdminLoginPage(props) {
           onChange={updateField('password')}
           required
         />
-        <button type='submit' disabled={pending}>
-          {pending ? '登录中...' : '登录'}
+        <button type='submit' className='v3-btn v3-primary' aria-label={pending ? undefined : '登录'} disabled={pending}>
+          {pending ? '登录中...' : '登录指挥中心'}<ArrowRight aria-hidden='true' size={16} />
         </button>
         {error ? <p role='alert'>{error}</p> : null}
       </form>
+      <div className='v3-login-foot'><span><LockKeyhole aria-hidden='true' size={13} /> 管理员访问</span><span>{window.location.hostname}</span></div>
+      </section>
     </main>
   );
 }

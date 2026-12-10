@@ -32,7 +32,7 @@ function isOverviewResponse(value) { return value && typeof value === 'object' &
 function Stat({ value, label }) { return <div className='ztapi-overview-stat'><strong>{typeof value === 'string' ? value : formatNumber(value)}</strong><span>{label}</span></div>; }
 function EmptyList({ children }) { return <p className='ztapi-overview-empty-list'>{children}</p>; }
 
-export default function AdminOverviewPage({ canViewOperatingPnl = false }) {
+export default function AdminOverviewPage({ canViewOperatingPnl = false, canViewChannels = false, username }) {
   const quotaPerUnit = useQuotaPerUnit();
   const [state, setState] = useState({ status: 'loading', data: null });
   const requestRef = useRef({ generation: 0, controller: null });
@@ -56,7 +56,7 @@ export default function AdminOverviewPage({ canViewOperatingPnl = false }) {
 
   useEffect(() => { load(); return () => { requestRef.current.generation += 1; requestRef.current.controller?.abort(); }; }, []);
 
-  const pnl = canViewOperatingPnl ? <OperatingPnlPage summary /> : null;
+  const pnl = canViewOperatingPnl ? <OperatingPnlPage summary overview={state.data} username={username} canViewChannels={canViewChannels} /> : null;
   const isReady = state.status === 'ready';
 
   const data = state.data ?? {};
@@ -69,8 +69,8 @@ export default function AdminOverviewPage({ canViewOperatingPnl = false }) {
   const maxQuota = hasSeries ? Math.max(...data.series.map((item) => item.billed_quota ?? 0), 1) : 1;
   const money = (value) => value == null ? '未核' : formatU(value, quotaPerUnit);
   return <section className='ztapi-admin-page ztapi-overview' aria-labelledby='ztapi-page-title'>
-    <div className='ztapi-overview-heading'><div><h1 id='ztapi-page-title'>概览</h1><p>最近 7 天请求与运营情况</p></div><button type='button' className='ztapi-overview-refresh' onClick={load}>{state.status === 'error' ? '重试概览' : '刷新概览'}</button></div>
     {pnl}
+    <div className='ztapi-overview-heading'><div>{pnl ? <h2>运营诊断</h2> : <h1 id='ztapi-page-title'>概览</h1>}<p>最近 7 天请求与运营情况</p></div><button type='button' className='ztapi-overview-refresh' data-ztapi-page-refresh={pnl ? undefined : ''} onClick={load}>{state.status === 'error' ? '重试概览' : '刷新概览'}</button></div>
     {state.status === 'loading' ? <div className='ztapi-overview-skeleton' data-testid='overview-loading' style={{ minHeight: 360 }} aria-busy='true'><div className='ztapi-overview-skeleton-band' /><div className='ztapi-overview-skeleton-main' /></div> : null}
     {state.status === 'error' ? <p role='alert'>无法加载运营概览。</p> : null}
     {isReady ? (

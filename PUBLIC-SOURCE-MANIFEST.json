@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "4cc27162be7f8d2e758366582c8523230a22ec48",
+  "release_commit": "3a216adfe005c793b63459e4ffbabfa279b93d28",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-4cc27162be7f8d2e758366582c8523230a22ec48",
+  "source_tag": "production-3a216adfe005c793b63459e4ffbabfa279b93d28",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "5c84cefc673b35736499d237c0def4593c56dc4339e6e3b7f209dc2cb08649ce",
+      "sha256": "3a004668e4f9a7016694ff25e049c02663e88456794fe7fb6814a56d5653fa91",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "30d0afcb7b65e31367768cede4412839135d994a447907b63ff94b6867b951fa",
+      "sha256": "cd89be2b6374fc0f3ade681adb68e841c321b31890f0290b32ad0bdc45fafd0e",
       "size": 942
     },
     {
@@ -10961,8 +10961,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/AdminApp.jsx",
-      "sha256": "f3ffdcb6ff13a2153bdf5872b8e35cf7ec5301f84e0acc9f12fdbcf9a584d8f5",
-      "size": 11890
+      "sha256": "30669aa3fb9820a854f41a5ff4b9315758092b58b065aa4b2d093371ad2459a2",
+      "size": 12137
     },
     {
       "path": "server/web/classic/src/ztapi/admin-build.test.jsx",
@@ -10996,8 +10996,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/auth/AdminLoginPage.jsx",
-      "sha256": "8398de0a1846bd00a7994ff5abf4fff32b4a07d668acea5af739f576099378ee",
-      "size": 1703
+      "sha256": "b9446ea57f5e1ab40a7566823d90063337e4cd46940c1e86ac397d9925055b0f",
+      "size": 2397
     },
     {
       "path": "server/web/classic/src/ztapi/auth/admin-permission-policy.js",
@@ -11076,8 +11076,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/OperatingPnlPage.jsx",
-      "sha256": "a58121b038325adcf87181866afa8e3db23229ef80517a1b7e3cc7ccb00c06e3",
-      "size": 16461
+      "sha256": "5deb46a07de4faa048f6854dca94443eebc3167522f67a2311591a654918d27c",
+      "size": 22489
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/OperatingPnlPage.test.jsx",
@@ -11150,14 +11150,19 @@
       "size": 6906
     },
     {
+      "path": "server/web/classic/src/ztapi/features/finance/operating-v3.jsx",
+      "sha256": "a3c6721b020b038e6ea1fe60af708ac276a32c6f3ea0919aa3ddef450f7fb23a",
+      "size": 12335
+    },
+    {
       "path": "server/web/classic/src/ztapi/features/finance/overview.css",
-      "sha256": "4cf96fa7b2784712ef9bac19dd7b621fef1a71cc644413c86851b2ffc051697b",
-      "size": 7298
+      "sha256": "ce18f433c72a8162f0c4efedefa1bd65b55983be476062f407eb105688224974",
+      "size": 7665
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/reconciliation.css",
-      "sha256": "8229094d922dcf811e71176bd6ee43732f088bb85a5f8cd28a980b0c2b100af4",
-      "size": 6979
+      "sha256": "fad23edb2ae74c0d8ac42dbb53015287d146d016a88f1bd05320974e04d070fd",
+      "size": 7112
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/referral-browser-launch-options.mjs",
@@ -11176,13 +11181,13 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/referrals.css",
-      "sha256": "e9aa00d0365c8dcd8023b5130790e8f3491632770ef2a6f81f352d9d81f49ce5",
-      "size": 2350
+      "sha256": "6506a4d06acac20f0477608fc2da4061c137beb3c6dc603923b40fdf4c41b560",
+      "size": 2376
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/supplier-balance-editor.jsx",
-      "sha256": "5ba42ddab60b1abe3eba01a5dfa33e5e69ceaa0cf650fb3f37e2f275c7cdc1e3",
-      "size": 3786
+      "sha256": "b2b058c07f9226b8f18bb5138e61c0be04cacfaea7915e00d6499f840de8d814",
+      "size": 4520
     },
     {
       "path": "server/web/classic/src/ztapi/features/logs/AdminLogsPage.jsx",
@@ -11261,8 +11266,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/overview/AdminOverviewPage.jsx",
-      "sha256": "d2927db916499acad60a867befe2032826bdce70a2f1bbabc9df14f3c3e7bfd5",
-      "size": 7289
+      "sha256": "1b4714907a6998b968e6b504ec3dc66ec567dfb5ba0824a7df30011e32ee3110",
+      "size": 7479
     },
     {
       "path": "server/web/classic/src/ztapi/features/overview/AdminOverviewPage.test.jsx",
@@ -11281,8 +11286,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/pricing/fx-pricing.css",
-      "sha256": "2419741dd28ee7f4be3131c0c2da5b6529cf5990ec23ce739025e2639105cf9d",
-      "size": 3029
+      "sha256": "a14ff9e4d5bb1a66c9c891fe90fd8b5713d6fb77a483cf8d2441a00a25561b3b",
+      "size": 3253
     },
     {
       "path": "server/web/classic/src/ztapi/features/settings/AdminSettingsPage.jsx",
@@ -11321,8 +11326,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/support/support.css",
-      "sha256": "eca3d9d8b8f0ae62087ce6185d4af8588f0c846051953e7249b60238fcaac23b",
-      "size": 4039
+      "sha256": "0432f95c2d24a7977c4c66fc654b27d05989b999d39221e89ae2f98447f84de1",
+      "size": 4165
     },
     {
       "path": "server/web/classic/src/ztapi/features/users/AdminUsersPage.jsx",
@@ -11366,13 +11371,18 @@
     },
     {
       "path": "server/web/classic/src/ztapi/layout/AdminShell.jsx",
-      "sha256": "c80b0c7d3d1ea86c003bc981fd431a3f3086ef3010e9b1500cff481bfb0de687",
-      "size": 8090
+      "sha256": "13b6bf3805879ac7aff72b836b0d8417fbbf9d1383509ee907213f514372a7ea",
+      "size": 9810
     },
     {
       "path": "server/web/classic/src/ztapi/layout/AdminShell.test.jsx",
       "sha256": "5f300d96a55dd9f5d39fbd2880ce07467206bdf54fe7e4d97002c7c62ee6b7f6",
       "size": 13674
+    },
+    {
+      "path": "server/web/classic/src/ztapi/layout/AdminV3Chrome.jsx",
+      "sha256": "7233e3127324d40fe3c4c9bd6ee438671e0b720223eab8e9c74798a53228b776",
+      "size": 1670
     },
     {
       "path": "server/web/classic/src/ztapi/layout/admin-navigation.js",
@@ -11385,9 +11395,24 @@
       "size": 3067
     },
     {
+      "path": "server/web/classic/src/ztapi/styles/admin-v3-layout.css",
+      "sha256": "366cbb4936d7c08b1dead042cd6f5462927e44c8fd2d7497550b223e7c3b2919",
+      "size": 14285
+    },
+    {
+      "path": "server/web/classic/src/ztapi/styles/admin-v3.css",
+      "sha256": "874236dbfe6011f8b45a0f71c57a40f5f02967fff9d981f742136482e9fb1d7f",
+      "size": 23556
+    },
+    {
       "path": "server/web/classic/src/ztapi/styles/admin.css",
-      "sha256": "86241d2018483ac6b0ecb5183276c225e85549e738273a6d7ad6e36a7ac5182a",
-      "size": 53508
+      "sha256": "ac1b8c9eb38c69b59feed739990fa9b94eb2ef3dbdcb7dbcabb4f16f0f6fe2e2",
+      "size": 55922
+    },
+    {
+      "path": "server/web/classic/src/ztapi/styles/tokens.css",
+      "sha256": "702695ced06a03e352bf8400cf1a350b6e224ac99f6a86dd7278fc4d06712c6d",
+      "size": 5628
     },
     {
       "path": "server/web/classic/src/ztapi/test/referral-vitest.config.mjs",

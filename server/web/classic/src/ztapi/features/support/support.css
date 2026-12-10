@@ -36,7 +36,7 @@
   min-width: 0;
 }
 .ztapi-support-inbox {
-  border-right: 1px solid #dce2e8;
+  border-right: 1px solid var(--border);
   padding-right: 20px;
 }
 .ztapi-support-page label {
@@ -50,9 +50,9 @@
   width: 100%;
   min-width: 0;
   padding: 9px;
-  border: 1px solid #dce2e8;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   font: inherit;
 }
@@ -66,9 +66,9 @@
   gap: 6px;
   min-height: 34px;
   padding: 7px 10px;
-  border: 1px solid #dce2e8;
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
   color: inherit;
   font: inherit;
   cursor: pointer;
@@ -91,12 +91,12 @@
   min-width: 0;
 }
 .ztapi-support-inbox button[aria-current] {
-  background: #edf7fa;
-  border-color: #087ea4;
+  background: var(--brand-soft);
+  border-color: var(--action);
 }
 .ztapi-support-inbox button span {
   font-size: 12px;
-  color: #536170;
+  color: var(--text-2);
 }
 .ztapi-support-pagination {
   display: flex;
@@ -125,7 +125,7 @@
   gap: 8px;
 }
 .ztapi-support-evidence dt {
-  color: #536170;
+  color: var(--text-2);
 }
 .ztapi-support-evidence dd {
   margin: 0;
@@ -139,11 +139,11 @@
 .ztapi-support-messages {
   max-height: 50vh;
   overflow-y: auto;
-  border-block: 1px solid #dce2e8;
+  border-block: 1px solid var(--border);
 }
 .ztapi-support-messages article {
   padding: 12px 0;
-  border-bottom: 1px solid #dce2e8;
+  border-bottom: 1px solid var(--border);
 }
 .ztapi-support-messages article header {
   display: flex;
@@ -153,7 +153,7 @@
   font-size: 12px;
 }
 .ztapi-support-messages time {
-  color: #536170;
+  color: var(--text-2);
 }
 .ztapi-support-reply {
   display: grid;
@@ -170,13 +170,13 @@
   gap: 12px;
   margin-top: 20px;
   padding-block: 16px;
-  border-top: 1px solid #dce2e8;
+  border-top: 1px solid var(--border);
 }
 .ztapi-support-page [role='alert'] {
   padding: 10px;
-  border-left: 3px solid #b42318;
-  color: #b42318;
-  background: #fff;
+  border-left: 3px solid var(--danger-ink);
+  color: var(--danger-ink);
+  background: var(--surface);
   overflow-wrap: anywhere;
 }
 @media (max-width: 1100px) {
@@ -195,7 +195,7 @@
   .ztapi-support-inbox {
     border-right: 0;
     padding-right: 0;
-    border-bottom: 1px solid #dce2e8;
+    border-bottom: 1px solid var(--border);
     padding-bottom: 16px;
   }
   .ztapi-support-inbox > nav:not(.ztapi-support-pagination) {

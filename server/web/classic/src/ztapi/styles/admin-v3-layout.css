@@ -1,0 +1,231 @@
+:root {
+  --v3-chart-blue: var(--v3-blue);
+  --v3-chart-cyan: var(--v3-cyan);
+  --v3-chart-violet: var(--v3-violet);
+  --v3-chart-green: var(--success);
+  --v3-chart-neutral: var(--text-3);
+  --v3-glass-surface: linear-gradient(180deg, var(--v3-paint-14), var(--v3-paint-15));
+}
+:root[data-ztapi-admin-theme='light'] {
+  --v3-chart-blue: var(--brand-hover);
+  --v3-chart-cyan: var(--brand-hover);
+  --v3-chart-violet: var(--violet);
+  --v3-chart-green: var(--success-ink);
+}
+.ztapi-admin-app,
+.ztapi-admin-login.v3-login { font: 14px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+.ztapi-admin-sidebar.v3-sidebar { position: fixed; width: 248px; overflow-y: auto; padding-bottom: 128px; }
+.v3-sidebar .ztapi-admin-navigation,
+.ztapi-admin-drawer .ztapi-admin-navigation { padding: 0; }
+.ztapi-admin-nav-link.v3-nav-link { overflow: visible; }
+.ztapi-admin-nav-link.v3-active { color: var(--v3-nav-active); }
+.v3-sidebar .v3-brand-text span { color: var(--text-2); }
+.ztapi-admin-header.v3-topbar {
+  position: fixed; left: 248px; justify-content: flex-start;
+  z-index: 22; padding: 0 32px; background: transparent; backdrop-filter: none;
+}
+.v3-topbar::before {
+  content: ''; position: absolute; inset: 0; z-index: -1;
+  background: var(--v3-paint-9); backdrop-filter: blur(16px) saturate(140%);
+}
+.v3-topbar .v3-env-tag {
+  padding: 0 10px; line-height: 24px; border-radius: var(--r-pill);
+  border-color: var(--v3-paint-10); background: var(--warning-soft); color: var(--warning-ink);
+}
+.v3-topbar .v3-icon-btn,
+.v3-login-actions .v3-icon-btn {
+  width: 36px; height: 36px; border: 1px solid var(--border);
+  border-radius: var(--r-md); background: var(--surface); color: var(--text-2);
+}
+.v3-icon-btn:hover { background: var(--surface-2); color: var(--text); }
+.v3-shell-account .v3-status-chip { display: none; }
+.v3-shell-account .v3-account { color: var(--text); }
+.v3-account > svg { flex: none; margin-left: auto; }
+.v3-avatar { flex: 0 0 32px; }
+.v3-crumbs { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ztapi-admin-content { position: relative; isolation: isolate; margin-left: 248px; padding: 88px 32px 48px; }
+.ztapi-admin-content > :not(.v3-aurora):not(.v3-grid-lines) { position: relative; z-index: 1; }
+.ztapi-admin-content > .ztapi-admin-page,
+.ztapi-admin-content .v3-operating { max-width: none; width: 100%; min-width: 0; }
+.ztapi-admin-content:not(:has(.ztapi-overview)) > .v3-aurora { display: none; }
+.ztapi-admin-content > .ztapi-section-tabs { margin-bottom: 20px; gap: 4px; }
+.ztapi-section-tabs.v3-tabs a { padding: 10px 14px 12px; border: 0; color: var(--text-2); }
+.ztapi-section-tabs.v3-tabs a.v3-on { color: var(--text); }
+.v3-aurora {
+  background: radial-gradient(ellipse 84% 70% at 45% -12%, color-mix(in srgb, var(--v3-blue) 20%, transparent), transparent 84%),
+    linear-gradient(115deg, color-mix(in srgb, var(--v3-cyan) 10%, transparent), transparent 49%, color-mix(in srgb, var(--v3-violet) 9%, transparent));
+}
+.v3-login .v3-aurora {
+  background: radial-gradient(ellipse 115% 85% at 12% 18%, color-mix(in srgb, var(--v3-blue) 23%, transparent), transparent 63%),
+    linear-gradient(135deg, color-mix(in srgb, var(--v3-cyan) 13%, transparent), transparent 61%, color-mix(in srgb, var(--v3-violet) 21%, transparent));
+}
+.ztapi-admin-login.v3-login { margin: 0; width: 100%; padding: 64px 16px; background: var(--bg); }
+.v3-login-actions { position: absolute; z-index: 3; top: 24px; right: 24px; }
+.ztapi-admin-login .v3-login-card { max-width: 100%; }
+.ztapi-admin-login .v3-login-card form { margin: 0; width: 100%; gap: 6px; }
+.v3-login-card label { color: var(--text-2); font-size: 13px; }
+.v3-login-card input { height: 40px; margin-bottom: 8px; border-radius: var(--r-sm); background: var(--input); }
+.v3-login-card .v3-brand { display: grid; justify-items: center; }
+.v3-login-foot { gap: 8px; }
+.v3-login-foot span { overflow-wrap: anywhere; }
+.v3-login-foot svg { display: inline-block; vertical-align: -.15em; }
+.v3-operating.ztapi-ops-page { display: block; }
+.v3-operating .v3-hero h1 { margin: 6px 0 4px; font-size: 30px; line-height: 1.2; overflow-wrap: anywhere; }
+.v3-operating .v3-page-head h1 { margin: 4px 0 0; font-size: 26px; }
+.v3-hero .v3-eyebrow .v3-pulse { width: 7px; height: 7px; }
+.v3-head-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; max-width: 100%; }
+.v3-pnl-link { color: var(--v3-nav-active); font-size: 13px; }
+.v3-segmented.ztapi-pnl-periods { gap: 2px; flex-wrap: nowrap; justify-content: space-between; }
+.v3-segmented.ztapi-pnl-periods button { height: 32px; min-height: 32px; border: 0; padding: 0 14px; background: transparent; font-size: 13px; }
+.v3-segmented.ztapi-pnl-periods button[aria-pressed='true'] { background: transparent; color: var(--action-ink); }
+.v3-segmented .v3-indicator { pointer-events: none; }
+.v3-kpis, .v3-mini-kpis { margin-top: 0; }
+.v3-kpis > div, .v3-mini-kpis > div { min-width: 0; overflow-wrap: anywhere; }
+.v3-kpis > div { min-height: 178px; }
+.v3-kpis dd, .v3-mini-kpis dd { margin-inline: 0; font-variant-numeric: tabular-nums; }
+.v3-kpis dd { flex-direction: column; gap: 0; }
+.v3-mini-kpis dd { margin-top: 0; }
+.v3-kpi-label svg { flex: none; }
+.v3-kpis .ztapi-pnl-subvalue { margin-top: 4px; }
+.v3-kpis .v3-spark { flex: 0 0 52px; }
+.v3-mini-kpis strong.v3-grad { background-clip: text; color: transparent; }
+.v3-panel h2, .v3-breakdown h2 { margin-bottom: 0; font-size: 15px; }
+.v3-panel .v3-panel-head > .v3-link { color: var(--v3-nav-active); }
+.v3-row-2, .v3-row-3 { align-items: stretch; }
+.v3-row-2 > *, .v3-row-3 > * { min-width: 0; }
+.v3-rings, .v3-channels { margin: 0; padding: 0; list-style: none; }
+.v3-ring-card { min-width: 0; }
+.v3-ring-meta h3 { flex-wrap: wrap; white-space: normal; }
+.v3-ring-card .v3-amount, .v3-channel b { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.v3-ring-side { min-width: 0; white-space: normal; }
+.v3-channel { min-height: 52px; height: auto; padding-block: 6px; grid-template-columns: 12px minmax(66px, 1.35fr) repeat(3,minmax(0,1fr)); }
+.v3-channel .v3-name, .v3-channel .v3-metric { min-width: 0; }
+.v3-neutral.v3-pulse { background: var(--text-3); box-shadow: none; }
+.v3-neutral.v3-pulse::after { display: none; }
+.v3-chart-hit { position: absolute; inset: 0 3% 16px 8%; }
+.v3-chart .v3-tooltip { left: 12%; top: 7%; z-index: 2; pointer-events: none; }
+.v3-trend .v3-panel-head { flex-wrap: wrap; }
+.v3-legend { flex-wrap: wrap; }
+.v3-todo .v3-count { flex: 0 1 auto; text-align: right; overflow-wrap: anywhere; }
+.v3-footnote { color: var(--text-2); }
+.v3-overview + .ztapi-overview-heading { margin-top: 28px; }
+.v3-breakdown { padding: 0; margin: 0 0 16px; border-top: 1px solid var(--border); }
+.v3-toolbar { justify-content: space-between; flex-wrap: wrap; }
+.v3-table-controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; max-width: 100%; }
+.v3-search { max-width: 100%; }
+.v3-search input { flex: 1; min-width: 0; background: transparent; border: none; color: var(--text); }
+.v3-search input::placeholder { color: var(--text-2); opacity: 1; }
+.v3-breakdown .ztapi-pnl-muted { padding: 8px 16px 12px; }
+.v3-breakdown .ztapi-pnl-table { border: 0; border-radius: 0; background: transparent; }
+.v3-breakdown .v3-data-table thead th { position: static; background: var(--v3-paint-29); }
+.v3-breakdown .v3-data-table th, .v3-breakdown .v3-data-table td { vertical-align: middle; }
+.v3-breakdown .v3-data-table :is(th:not(:first-child), td) { text-align: right; }
+.v3-breakdown tbody th:first-child { padding-inline: 16px; background: transparent; }
+.v3-breakdown tbody tr.v3-loss > th:first-child { box-shadow: inset 3px 0 0 var(--danger); }
+.v3-breakdown .v3-model { display: flex; align-items: center; gap: 10px; color: var(--text); font-family: var(--mono); }
+.v3-model .v3-logo { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--surface-3); color: var(--text-2); font-family: var(--font); }
+.v3-margin-cell .v3-bar { min-width: 36px; }
+.v3-extra-panel, .ztapi-pnl-evidence { margin: 16px 0; }
+.ztapi-pnl-dialog.v3-dialog { width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px); color: var(--text); }
+.ztapi-pnl-dialog.v3-dialog::backdrop { background: var(--v3-paint-31); backdrop-filter: blur(2px); }
+.ztapi-pnl-dialog h2 { margin: 0 0 4px; font-size: 17px; }
+.ztapi-pnl-dialog .v3-sub { margin: 0 0 18px; color: var(--text-2); font-size: 13px; }
+.ztapi-pnl-dialog .ztapi-pnl-supplier-form { display: block; padding: 0; border: 0; background: none; }
+.ztapi-pnl-dialog .ztapi-pnl-supplier-form > .v3-field {
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;
+  gap: 6px; margin-bottom: 14px; color: var(--text-2);
+}
+.ztapi-pnl-dialog .v3-input:focus-within { border-color: var(--v3-paint-36); box-shadow: var(--ring); }
+.ztapi-pnl-supplier-form .v3-input input { border: 0; padding: 0; background: transparent; outline: none; color: var(--text); }
+.ztapi-pnl-supplier-form .v3-unit { padding-left: 8px; white-space: nowrap; }
+.ztapi-admin-app .ztapi-user-primary-button:not(:disabled),
+.ztapi-admin-app .ztapi-pnl-dialog .v3-primary:not(:disabled),
+.ztapi-admin-login .v3-btn.v3-primary { background: var(--gradient-action); color: var(--action-ink); }
+.ztapi-admin-app .ztapi-user-primary-button:disabled { color: var(--text-2); background: var(--surface-3); }
+.ztapi-admin-app .ztapi-user-secondary-button,
+.ztapi-admin-app .ztapi-ops-table-wrap { border-radius: var(--r-sm); }
+.ztapi-admin-app .ztapi-ops-table-wrap { background: var(--v3-glass-surface); }
+.ztapi-admin-app .v3-breakdown .ztapi-ops-table-wrap { background: transparent; border-radius: 0; }
+.ztapi-admin-app :where(button, a, select, input, [tabindex]):focus-visible,
+.ztapi-admin-login :where(button, input):focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+:root[data-ztapi-admin-theme='light'] .ztapi-admin-app,
+:root[data-ztapi-admin-theme='light'] .ztapi-admin-login { --text-3: var(--text-2); }
+:root[data-ztapi-admin-theme='light'] .v3-mini-kpis strong.v3-grad,
+:root[data-ztapi-admin-theme='light'] .v3-hero-kpi .v3-kpi-value strong { color: var(--brand-hover); background: none; filter: none; }
+:root[data-ztapi-admin-theme='light'] .v3-data-table td.v3-pos { color: var(--success-ink); }
+:root[data-ztapi-admin-theme='light'] .v3-data-table td.v3-neg { color: var(--danger-ink); }
+:root[data-ztapi-admin-theme='light'] .v3-pill.v3-warn { color: var(--warning-ink); }
+
+@media (min-width: 769px) {
+  .ztapi-admin-content:has(.ztapi-overview) { padding-top: 72px; }
+  .ztapi-admin-control.v3-shell-account {
+    position: fixed; left: 12px; bottom: 16px; width: 223px; display: grid; gap: 10px;
+  }
+  .v3-shell-account .v3-status-chip { display: flex; }
+  .v3-shell-account .v3-account { width: 100%; max-width: none; padding: 6px 8px; gap: 10px; }
+  .v3-shell-account .ztapi-admin-account-menu { top: auto; right: 0; bottom: calc(100% + 6px); left: 0; }
+}
+@media (max-width: 1180px) {
+  .v3-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .v3-row-2 { grid-template-columns: minmax(0, 1fr); }
+  .v3-row-3 { grid-template-columns: minmax(0, 1fr); }
+  .v3-head-controls { align-self: flex-end; }
+  .v3-hero { flex-wrap: wrap; }
+}
+@media (max-width: 980px) {
+  .ztapi-admin-content { padding-inline: 24px; }
+  .ztapi-admin-header.v3-topbar { padding-inline: 24px; }
+  .v3-page-head { flex-wrap: wrap; }
+}
+@media (max-width: 768px) {
+  .ztapi-admin-sidebar.v3-sidebar { display: none; }
+  .ztapi-admin-content { margin-left: 0; padding: 76px 16px 32px; }
+  .ztapi-admin-header.v3-topbar { left: 0; padding: 0 12px; gap: 8px; }
+  .ztapi-admin-env-tag { flex: none; }
+  .ztapi-admin-drawer-header { padding-block: 16px; }
+  .ztapi-admin-drawer .ztapi-admin-navigation { padding: 8px 12px; }
+  .v3-tabs { overflow: auto; scrollbar-width: thin; }
+}
+@media (max-width: 540px) {
+  .ztapi-admin-header-actions.v3-topbar-actions { flex: none; gap: 6px; }
+  .v3-topbar .ztapi-admin-account-name { display: none; }
+  .v3-account { padding: 0 4px; }
+  .v3-topbar .v3-env-tag { display: none; }
+  .v3-hero, .v3-page-head { gap: 12px; }
+  .v3-head-controls { width: 100%; justify-content: flex-start; gap: 8px; }
+  .v3-head-controls > .v3-segmented { order: 2; width: 100%; }
+  .v3-segmented.ztapi-pnl-periods button { padding-inline: 7px; font-size: 12px; }
+  .v3-kpis, .v3-mini-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .v3-kpis .v3-hero-kpi, .v3-kpis > :last-child { grid-column: 1 / -1; }
+  .v3-kpis > div { min-height: 138px; }
+  .v3-kpi { padding-inline: 12px; }
+  .v3-kpi .v3-spark { width: calc(100% + 24px); margin-left: -12px; }
+  .v3-kpi-value strong { font-size: 23px; }
+  .v3-kpi.v3-hero-kpi .v3-kpi-value strong { font-size: 34px; }
+  .v3-mini-kpis .v3-glass, .v3-panel { padding: 12px; }
+  .v3-mini-kpis strong { font-size: 20px; }
+  .v3-ring-card { gap: 8px; padding: 8px; }
+  .v3-ring { width: 62px; height: 62px; }
+  .v3-ring .v3-center strong, .v3-ring-side .v3-amount, .v3-ring-meta .v3-amount { font-size: 14px; }
+  .v3-ring .v3-center span { font-size: 10px; }
+  .v3-channel { padding-inline: 8px; column-gap: 6px; grid-template-columns: 8px minmax(0, 1.2fr) repeat(3,minmax(0,1fr)); }
+  .v3-channel .v3-pulse { width: 7px; height: 7px; }
+  .v3-channel .v3-metric b { font-size: 12px; }
+  .v3-channel .v3-metric small { font-size: 10px; }
+  .v3-legend { margin-left: 0; gap: 4px 10px; }
+  .v3-chart svg { height: 184px; }
+  .v3-login-card { padding: 24px 20px; }
+  .v3-login-actions { top: 13px; right: 13px; }
+}
+@media (max-width: 390px) {
+  .ztapi-admin-content { padding-inline: 12px; }
+  .v3-login .v3-login-card { padding-inline: 20px; }
+  .v3-dialog.ztapi-pnl-dialog { padding-inline: 16px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .v3-aurora { animation: v3-aurora-shift 40s var(--ease) infinite alternate; }
+  .v3-ring circle.v3-val { animation: v3-runway 900ms var(--ease) both; }
+  @keyframes v3-aurora-shift { to { background-position: 100% 5px; opacity: .86; } }
+  @keyframes v3-runway { from { stroke-dashoffset: 30; } to { stroke-dashoffset: var(--v3-runway-offset); } }
+}
