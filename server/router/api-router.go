@@ -218,6 +218,7 @@ func SetApiRouter(router *gin.Engine) {
 			adminBalanceRoute.GET("/overview", middleware.AdminPermissionAuth(common.PermissionOverviewRead), controller.GetAdminOverview)
 			adminBalanceRoute.GET("/operating-pnl", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetAdminOperatingPnL)
 			adminBalanceRoute.PUT("/operating-pnl/xcloud-factor", middleware.AdminPermissionAuth(common.PermissionSystemWrite), middleware.CriticalRateLimit(), controller.SetAdminOperatingCostFactor)
+			adminBalanceRoute.PUT("/operating-pnl/supplier-balances", middleware.AdminPermissionAuth(common.PermissionSystemWrite), middleware.CriticalRateLimit(), controller.SetAdminOperatingSupplierBalances)
 			adminBalanceRoute.GET("/topups", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetAdminTopUps)
 			adminBalanceRoute.GET("/payments/cny/orders", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetAdminCNYTopUpOrders)
 			adminBalanceRoute.GET("/payment/watched-addresses", middleware.AdminPermissionAuth(common.PermissionFinanceRead), controller.GetZTAPIWatchedReceivingAddresses)

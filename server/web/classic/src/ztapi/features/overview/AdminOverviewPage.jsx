@@ -70,12 +70,12 @@ export default function AdminOverviewPage({ canViewOperatingPnl = false }) {
   const money = (value) => value == null ? '未核' : formatU(value, quotaPerUnit);
   return <section className='ztapi-admin-page ztapi-overview' aria-labelledby='ztapi-page-title'>
     <div className='ztapi-overview-heading'><div><h1 id='ztapi-page-title'>概览</h1><p>最近 7 天请求与运营情况</p></div><button type='button' className='ztapi-overview-refresh' onClick={load}>{state.status === 'error' ? '重试概览' : '刷新概览'}</button></div>
+    {pnl}
     {state.status === 'loading' ? <div className='ztapi-overview-skeleton' data-testid='overview-loading' style={{ minHeight: 360 }} aria-busy='true'><div className='ztapi-overview-skeleton-band' /><div className='ztapi-overview-skeleton-main' /></div> : null}
     {state.status === 'error' ? <p role='alert'>无法加载运营概览。</p> : null}
     {isReady ? (
     <div className='ztapi-overview-stat-band'><Stat value={data.requests.total} label='请求数' /><Stat value={data.requests.success} label='成功' /><Stat value={data.requests.failure} label='失败' />{hasFinancials ? <><Stat value={money(data.billed_quota)} label='已计费' /><Stat value={money(data.user_balance_total)} label='用户余额' /><Stat value={data.pending_top_ups} label='待处理充值' /></> : null}</div>
     ) : null}
-    {pnl}
     {isReady ? <>
     {data.requests.total === 0 ? <p className='ztapi-overview-empty'>所选范围内暂无运营记录。</p> : null}
     <section className='ztapi-overview-panel ztapi-overview-chart' aria-label='请求量和已计费额度图表'><h2>请求量和已计费额度</h2>{hasSeries ? <div className='ztapi-overview-chart-points'>{data.series.map((item) => <div className='ztapi-overview-chart-point' key={item.start} aria-label={`${formatDay(item.start)}：${item.requests} 次请求，${item.billed_quota ?? '未核'} 已计费额度`}><span>{formatDay(item.start)}</span><div className='ztapi-overview-chart-track'><i className='is-requests' style={{ width: `${(item.requests / maxRequests) * 100}%` }} />{Number.isFinite(item.billed_quota) && <i className='is-quota' style={{ width: `${(item.billed_quota / maxQuota) * 100}%` }} />}</div><strong>{formatNumber(item.requests)} / {money(item.billed_quota)}</strong></div>)}</div> : <EmptyList>所选范围内暂无图表数据。</EmptyList>}</section>

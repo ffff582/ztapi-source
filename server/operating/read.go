@@ -63,6 +63,14 @@ func ReadReport(ctx context.Context, db *gorm.DB, w Window) (Report, error) {
 			b.report.Coverage.CostBasis = "supplier_projection_invalid"
 		}
 		b.supplierEvidence(projection)
+		snapshot, _, err := ReadManualSupplierSnapshot(tx)
+		if err != nil {
+			return err
+		}
+		b.manualSupplierEvidence(snapshot)
+		if snapshot == nil {
+			b.report.ManualSupplierDraft = manualSupplierDraftFromEnv(w.cutoff)
+		}
 		r = b.finish()
 		return nil
 	}, t)
@@ -206,7 +214,7 @@ func (b *book) read(tx *gorm.DB) error {
 	requests := make(map[reqKey]final, len(settlements))
 	for _, s := range settlements {
 		ch := supplier[attemptKey{s.ID, s.FinalAttempt}]
-		e := costEvent{model: s.PublicModel, channel: ch, amount: s.ChargedQuota}
+		e := costEvent{model: s.PublicModel, channel: ch, provider: families[ch], amount: s.ChargedQuota}
 		if t := delivered[s.OperationID]; t > 0 {
 			e.posted = time.Unix(t, 0)
 		}

@@ -31,6 +31,12 @@ type supplierWatermark struct {
 	Balance      *decimal.Decimal `json:"balance"`
 	CashBalanceU *decimal.Decimal `json:"cash_balance_u"`
 	RunwayDays   *decimal.Decimal `json:"estimated_days"`
+	Source       string           `json:"source,omitempty"`
+	RunwayBasis  string           `json:"runway_basis,omitempty"`
+	DailyQuoteU  *decimal.Decimal `json:"daily_quote_u,omitempty"`
+	QuoteCount   int              `json:"quoted_count,omitempty"`
+	SettledCount int              `json:"settled_count,omitempty"`
+	Stale        bool             `json:"stale,omitempty"`
 }
 
 type supplierVerifiedDay struct {
@@ -65,7 +71,8 @@ func fromSupplierFile(now time.Time) (*supplierProjection, error) {
 	for _, a := range p.Balances {
 		if (a.Supplier != "yunxin" || a.Currency != "CNY") && (a.Supplier != "xcloud" || a.Currency != "USD_CREDIT") ||
 			a.ObservedAt.IsZero() || a.ObservedAt.After(now) || seen[a.Supplier] || !saneSupplierNum(a.Balance) ||
-			a.CashBalanceU != nil || a.RunwayDays != nil {
+			a.CashBalanceU != nil || a.RunwayDays != nil || a.Source != "" || a.RunwayBasis != "" ||
+			a.DailyQuoteU != nil || a.QuoteCount != 0 || a.SettledCount != 0 || a.Stale {
 			return nil, errors.New("invalid or duplicate operating supplier balance")
 		}
 		seen[a.Supplier] = true
@@ -145,7 +152,9 @@ func (b *book) supplierEvidence(p *supplierProjection) {
 		if covered && a.CashBalanceU != nil && week.IsPositive() {
 			days := u.Mul(decimal.NewFromInt(7)).DivRound(week, 2)
 			a.RunwayDays = &days
+			a.RunwayBasis = "verified_7_closed_days"
 		}
+		a.Source = "verified"
 		b.report.SupplierBalances = append(b.report.SupplierBalances, a)
 	}
 	b.report.Coverage.SupplierBalanceFresh = len(b.report.SupplierBalances) == 2

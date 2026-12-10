@@ -1,0 +1,78 @@
+package operating
+
+import (
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDashboardQuoteMetricsUseMatchedRevenue(t *testing.T) {
+	now := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	w, err := NewWindow("today", "", "", now)
+	require.NoError(t, err)
+	b := newBook(w)
+	rate := decimal.NewFromInt(7)
+	b.report.Totals.CNYPerU = &rate
+	b.usage(costEvent{model: "one", channel: 2, posted: now, amount: 100, quote: quote{present: true, value: decimal.NewFromInt(3)}},
+		allocated{quota: 100, paid: decimal.NewFromInt(5)}, false)
+	b.usage(costEvent{model: "one", channel: 2, posted: now}, allocated{paid: decimal.NewFromInt(20)}, false)
+	b.usage(costEvent{model: "gift", channel: 6, posted: now, amount: 100, quote: quote{present: true, value: decimal.NewFromInt(1)}},
+		allocated{quota: 100}, true)
+	report := b.finish()
+	require.Equal(t, "20", report.Totals.QuotedGrossMarginPct.String())
+	require.Equal(t, "7", report.Totals.QuotedContributionCNY.String())
+	require.Equal(t, "66.666667", report.Totals.QuotedCoveragePct.String())
+	require.Equal(t, "40", report.Channels[0].QuotedGrossMarginPct.String())
+	require.Equal(t, "-7", report.Channels[1].QuotedContributionCNY.String())
+	require.Nil(t, report.Channels[1].QuotedGrossMarginPct)
+	require.Nil(t, report.Totals.ActualCostU)
+}
+
+func TestDashboardManualRunwayUsesSupplierWeekAndNotSelectedWindow(t *testing.T) {
+	now := time.Date(2026, 12, 10, 4, 0, 0, 0, time.UTC)
+	w, err := NewWindow("today", "", "", now)
+	require.NoError(t, err)
+	b := newBook(w)
+	fx, cash := decimal.NewFromInt(7), decimal.RequireFromString("0.5")
+	b.report.Totals.CNYPerU = &fx
+	b.report.Coverage.XcloudCashFactor = &cash
+	for _, item := range []struct {
+		provider string
+		days     int
+		cost     int64
+	}{
+		{"Yunxin", 7, 14}, {"Xcloud", 1, 7}, {"Yunxin", 8, 100}, {"Xcloud", 0, 100},
+	} {
+		b.usage(costEvent{provider: item.provider, posted: now.AddDate(0, 0, -item.days), amount: 1,
+			quote: quote{present: true, value: decimal.NewFromInt(item.cost)}}, allocated{quota: 1}, false)
+	}
+	snapshot, err := NewManualSupplierSnapshot("14000", "28", now)
+	require.NoError(t, err)
+	b.manualSupplierEvidence(&snapshot)
+	balances := b.finish().SupplierBalances
+	require.Len(t, balances, 2)
+	require.Equal(t, "CNY_POINT", balances[0].Currency)
+	require.Equal(t, "20", balances[0].CashBalanceU.String())
+	require.Equal(t, "10", balances[0].RunwayDays.String())
+	require.Equal(t, "14", balances[1].RunwayDays.String())
+	require.Equal(t, "quote_7_closed_days", balances[0].RunwayBasis)
+	require.Nil(t, b.report.Totals.ActualCostU)
+}
+
+func TestDashboardSnapshotValidationAndMissingRunway(t *testing.T) {
+	now := time.Now()
+	for _, bad := range []string{"", "-1", "1e2", "1.0000000000001", "1000000001", "NaN"} {
+		_, err := NewManualSupplierSnapshot(bad, "10", now)
+		require.Error(t, err, bad)
+	}
+	snapshot, err := NewManualSupplierSnapshot("0", "18.25", now)
+	require.NoError(t, err)
+	w, err := NewWindow("today", "", "", now)
+	require.NoError(t, err)
+	b := newBook(w)
+	b.manualSupplierEvidence(&snapshot)
+	require.Nil(t, b.report.SupplierBalances[0].RunwayDays)
+	require.Nil(t, b.report.SupplierBalances[1].CashBalanceU)
+}

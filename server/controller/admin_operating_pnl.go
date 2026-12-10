@@ -104,3 +104,54 @@ func SetAdminOperatingCostFactor(c *gin.Context) {
 	recordManageAudit(c, "settings.operating_cost_factor", map[string]interface{}{"previous": req.Expected, "value": next})
 	common.ApiSuccess(c, gin.H{"xcloud_cash_factor": next})
 }
+
+func SetAdminOperatingSupplierBalances(c *gin.Context) {
+	var req struct {
+		YunxinPoints     string  `json:"yunxin_points"`
+		XcloudNominalUSD string  `json:"xcloud_nominal_usd"`
+		ExpectedRevision *string `json:"expected_revision"`
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 2048)
+	if c.ShouldBindJSON(&req) != nil || req.ExpectedRevision == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid supplier balance payload"})
+		return
+	}
+	next, err := operating.NewManualSupplierSnapshot(req.YunxinPoints, req.XcloudNominalUSD, time.Now())
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "invalid supplier balances"})
+		return
+	}
+	prev, raw, err := operating.ReadManualSupplierSnapshot(model.DB.WithContext(c.Request.Context()))
+	if err != nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "supplier balance snapshot unavailable"})
+		return
+	}
+	revision := ""
+	if prev != nil {
+		revision = prev.Revision
+	}
+	if revision != *req.ExpectedRevision {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "supplier balance snapshot changed"})
+		return
+	}
+	encoded, err := common.Marshal(next)
+	if err == nil {
+		err = model.UpdateOptionIfMatches(operating.ManualSupplierOption, raw, string(encoded), "")
+	}
+	if errors.Is(err, model.ErrOptionValueConflict) {
+		c.JSON(http.StatusConflict, gin.H{"success": false, "message": "supplier balance snapshot changed"})
+		return
+	}
+	if err != nil && !errors.Is(err, model.ErrOptionRuntimeSyncPending) {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": "supplier balance snapshot not saved"})
+		return
+	}
+	operatingCache.Lock()
+	operatingCache.revision++
+	operatingCache.Unlock()
+	recordManageAudit(c, "settings.operating_supplier_balances", map[string]interface{}{
+		"yunxin_points": next.YunxinPoints, "xcloud_nominal_usd": next.XcloudNominalUSD, "previous_revision": revision,
+	})
+	common.ApiSuccess(c, next)
+}

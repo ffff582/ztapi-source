@@ -29,7 +29,9 @@ it('reads all-period operating figures and distinguishes unverified from zero', 
     return {
       currency: 'U',
       totals: { cash_in_u: 25, paid_earned_u: 18, supplier_actual_cost_u: null,
-        quoted_cost_u: 0, gross_u: null, gross_margin_pct: null, cny_per_u: '7.25' },
+        quoted_cost_u: 0, quoted_contribution_u: 3, quoted_contribution_cny: '21.75',
+        quoted_gross_margin_pct: '25', quoted_coverage_pct: '50', quoted_count: 1, settled_count: 2,
+        gross_u: null, gross_margin_pct: null, cny_per_u: '7.25' },
       daily_series: [{ date: '2026-12-09', paid_earned_u: 18 }],
       by_model: [{ model: 'example-model', gross_u: null }],
       by_channel: null,
@@ -38,10 +40,12 @@ it('reads all-period operating figures and distinguishes unverified from zero', 
   });
   render(<AdminApp />);
   const totals = await screen.findByRole('region', { name: '经营总表' });
-  expect(within(totals).getByText('25 U')).toBeVisible();
   expect(within(totals).getByText('0 U')).toBeVisible();
-  expect(within(totals).getAllByText('未核').length).toBeGreaterThan(1);
-  expect(within(totals).getByText('7.25 CNY/U')).toBeVisible();
+  expect(within(totals).getByText('3 U')).toBeVisible();
+  expect(within(totals).getByText('≈ ¥21.75')).toBeVisible();
+  expect(within(totals).getByText('25%')).toBeVisible();
+  expect(within(totals).getByText('报价覆盖 1/2（50%）')).toBeVisible();
+  expect(within(totals).queryByText('供应商实际成本')).toBeNull();
   expect(screen.getByText('2026-12-09')).toBeVisible();
   expect(screen.getByText('example-model')).toBeVisible();
   expect(screen.getByRole('region', { name: '按渠道' })).toHaveTextContent('未核');
@@ -79,8 +83,47 @@ it('separates supplier balance, cash conversion, runway and quote-only totals wi
   expect(table.getByText('2.5 天')).toBeVisible();
   expect(table.getAllByText('未核')).toHaveLength(3);
   expect(screen.getByText('3.1 U')).toBeVisible();
-  expect(screen.getByText('1.1 U')).toBeVisible();
+  expect(screen.getByText('1.1 U')).not.toBeVisible();
   expect(screen.queryByRole('button', { name: '编辑 Xcloud 折算系数' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '登记余额快照' })).toBeNull();
+});
+
+it.each(['/finance/overview', '/overview'])('switches to a Beijing calendar range on %s', async (path) => {
+  vi.setSystemTime(new Date('2026-12-10T16:30:00Z'));
+  try {
+    useRole(100, path);
+    adminRequest.mockImplementation(async ({ url }) => url.includes('/operating-pnl') ? {
+      currency: 'U', totals: {},
+    } : { requests: { total: 0, success: 0, failure: 0 } });
+    render(<AdminApp />);
+    await screen.findByRole('region', { name: '经营总表' });
+    fireEvent.click(screen.getByRole('button', { name: '昨日' }));
+    expect(screen.getByRole('button', { name: '昨日' })).toHaveAttribute('aria-pressed', 'true');
+    expect(adminRequest).toHaveBeenCalledWith(expect.objectContaining({
+      url: '/api/admin/operating-pnl?from=2026-12-10&to=2026-12-10',
+    }));
+    await screen.findByRole('region', { name: '经营总表' });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('pre-fills unregistered supplier amounts without writing until explicitly saved', async () => {
+  adminRequest.mockImplementation(async ({ method }) => method === 'PUT' ? {} : {
+    currency: 'U', totals: {}, manual_supplier_draft: { yunxin_points: '121.5', xcloud_nominal_usd: '18.25' },
+  });
+  render(<AdminApp />);
+  fireEvent.click(await screen.findByRole('button', { name: '登记余额快照' }));
+  const dialog = screen.getByRole('dialog', { name: '登记供应商余额' });
+  expect(within(dialog).getByLabelText('云信剩余积分')).toHaveValue('121.5');
+  expect(within(dialog).getByLabelText('Xcloud 剩余名义美元')).toHaveValue('18.25');
+  expect(adminRequest.mock.calls.filter(([r]) => r.method === 'PUT')).toHaveLength(0);
+  fireEvent.click(within(dialog).getByRole('button', { name: '保存快照' }));
+  expect(await screen.findByText('供应商余额快照已保存。')).toBeVisible();
+  expect(adminRequest).toHaveBeenCalledWith(expect.objectContaining({
+    method: 'PUT', url: '/api/admin/operating-pnl/supplier-balances',
+    body: JSON.stringify({ yunxin_points: '121.5', xcloud_nominal_usd: '18.25', expected_revision: '' }),
+  }));
 });
 
 it.each([['0.35', '0.35'], [null, '']])('sends the authoritative expected factor %s and re-reads the report', async (before, expected) => {
@@ -96,7 +139,9 @@ it.each([['0.35', '0.35'], [null, '']])('sends the authoritative expected factor
   fireEvent.click(await screen.findByRole('button', { name: '编辑 Xcloud 折算系数' }));
   fireEvent.change(screen.getByLabelText('Xcloud 现金折算系数'), { target: { value: '0.46' } });
   fireEvent.click(screen.getByRole('button', { name: '保存折算系数' }));
-  expect(await screen.findByText('0.46')).toBeVisible();
+  await screen.findByText('0.46');
+  fireEvent.click(screen.getByText('实扣、返利与核验口径'));
+  expect(screen.getByText('0.46')).toBeVisible();
   expect(adminRequest).toHaveBeenCalledWith(expect.objectContaining({
     method: 'PUT', url: '/api/admin/operating-pnl/xcloud-factor',
     body: JSON.stringify({ value: '0.46', expected_value: expected }),

@@ -2331,6 +2331,53 @@ select {
 .ztapi-pnl > .ztapi-user-secondary-button,
 .ztapi-pnl-factor { justify-self: start; }
 .ztapi-pnl-factor { max-width: 100%; }
+.ztapi-pnl-periods {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.ztapi-pnl-periods button {
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid #dce3ea;
+  border-radius: 999px;
+  background: #fff;
+  color: #344557;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ztapi-pnl-periods button[aria-pressed='true'] {
+  border-color: #0b687d;
+  background: #e4f3f5;
+  color: #124d5b;
+  font-weight: 650;
+}
+.ztapi-pnl-periods button:disabled { opacity: .6; cursor: default; }
+.ztapi-pnl-subvalue {
+  display: block;
+  color: #546677;
+  font-size: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.ztapi-pnl-evidence > summary { cursor: pointer; color: #344557; }
+.ztapi-pnl-dialog {
+  box-sizing: border-box;
+  width: min(420px, calc(100% - 32px));
+  max-height: calc(100% - 32px);
+  padding: 20px;
+  border: 1px solid #dce3ea;
+  border-radius: 8px;
+  background: #fff;
+  color: #172033;
+}
+.ztapi-pnl-dialog::backdrop { background: rgb(22 32 45 / 45%); }
+.ztapi-pnl-supplier-form { display: grid; gap: 12px; margin: 0; }
+.ztapi-pnl-supplier-form label { display: grid; gap: 6px; min-width: 0; }
+.ztapi-pnl-supplier-form input { box-sizing: border-box; width: 100%; }
+.ztapi-pnl-supplier-form .ztapi-ops-actions { justify-content: flex-end; }
 .ztapi-pnl-factor input {
   min-width: 0;
   min-height: 36px;
