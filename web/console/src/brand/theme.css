@@ -794,6 +794,12 @@
   font-size: var(--fs-sm);
 }
 
+.account-balance__value p.account-balance__overdraft {
+  margin-top: 2px;
+  color: #f59e0b;
+  font-weight: 500;
+}
+
 .account-balance .console-icon-action {
   position: relative;
   z-index: 1;

@@ -52,6 +52,10 @@ func DoCheckin(c *gin.Context) {
 	}
 
 	userId := c.GetInt("id")
+	if currentUser, err := model.GetUserById(userId, false); err == nil && currentUser != nil && (currentUser.DebtSuspended || currentUser.Quota < 0) {
+		common.ApiErrorMsg(c, "账户当前处于透支停用状态，请先充值补足余额")
+		return
+	}
 
 	checkin, err := model.UserCheckin(userId)
 	if err != nil {

@@ -102,7 +102,13 @@ describe('recharge balance visibility', () => {
     'uses the runtime conversion and preserves signed balance %s', async (quota, divisor, display) => {
       mockAccount(quota, divisor);
       render(<DashboardPage />);
-      expect(await within(screen.getByRole('region', { name: '账户余额' })).findByText(display)).toBeVisible();
+      const region = screen.getByRole('region', { name: '账户余额' });
+      expect(await within(region).findByText(display)).toBeVisible();
+      if (quota < 0) {
+        expect(within(region).getByText('当前账户存在透支余额，API 调用已暂停；充值补足至 0 U 以上后自动恢复。')).toBeVisible();
+      } else {
+        expect(within(region).queryByText('当前账户存在透支余额，API 调用已暂停；充值补足至 0 U 以上后自动恢复。')).toBeNull();
+      }
     },
   );
 

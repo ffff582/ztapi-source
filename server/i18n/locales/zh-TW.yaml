@@ -32,6 +32,7 @@ auth.user_id_not_provided: "無權進行此操作，未提供 New-Api-User"
 auth.user_id_format_error: "無權進行此操作，New-Api-User 格式錯誤"
 auth.user_id_mismatch: "無權進行此操作，New-Api-User 與登入使用者不匹配"
 auth.user_banned: "使用者已被封禁"
+auth.user_debt_suspended: "帳戶餘額已耗盡（目前透支 {{.Debt}} U），請前往控制台儲值補足後自動恢復"
 auth.insufficient_privilege: "無權進行此操作，權限不足"
 
 # Token messages

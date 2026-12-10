@@ -142,7 +142,7 @@ func ZTAPILogin(c *gin.Context) {
 		return
 	}
 	if !userExists || !storedHashValid ||
-		user.Status != common.UserStatusEnabled || !passwordMatches {
+		!user.CanAccessConsoleSelfService() || !passwordMatches {
 		writeZTAPIAuthError(c, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -172,7 +172,7 @@ func ZTAPIRefresh(c *gin.Context) {
 		return
 	}
 	user, err := model.GetUserById(tokens.UserID, false)
-	if err != nil || user.Status != common.UserStatusEnabled {
+	if err != nil || !user.CanAccessConsoleSelfService() {
 		_ = service.RevokeZTAPISessionFamily(tokens.RefreshToken, time.Now().UTC())
 		writeZTAPIAuthError(c, http.StatusUnauthorized, "invalid session")
 		return

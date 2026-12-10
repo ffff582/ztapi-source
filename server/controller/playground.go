@@ -83,6 +83,9 @@ func preparePlayground(c *gin.Context, requireBalance bool) *types.NewAPIError {
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
 	}
+	if userCache.Status != common.UserStatusEnabled {
+		return types.NewErrorWithStatusCode(errors.New("account disabled or debt suspended"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden, types.ErrOptionWithSkipRetry())
+	}
 	userCache.WriteContext(c)
 
 	tokens, err := model.GetAllUserTokens(userID, 0, 100)

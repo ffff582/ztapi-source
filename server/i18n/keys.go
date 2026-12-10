@@ -37,6 +37,7 @@ const (
 	MsgAuthUserIdFormatError     = "auth.user_id_format_error"
 	MsgAuthUserIdMismatch        = "auth.user_id_mismatch"
 	MsgAuthUserBanned            = "auth.user_banned"
+	MsgAuthUserDebtSuspended     = "auth.user_debt_suspended"
 	MsgAuthInsufficientPrivilege = "auth.insufficient_privilege"
 )
 

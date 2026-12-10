@@ -895,6 +895,10 @@ func DeleteSelf(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotDeleteRootUser)
 		return
 	}
+	if user.DebtSuspended || user.Quota < 0 {
+		common.ApiErrorMsg(c, "账户存在未结清透支余额，请先充值结清后再注销账户")
+		return
+	}
 
 	err = model.DeleteUserById(id)
 	if err != nil {

@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "5f9c9e0727ec3ad377289672381cfee5b9bb09c7",
+  "release_commit": "c20e39b487ca5fe7187ff5660e5faf2fa909f601",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-5f9c9e0727ec3ad377289672381cfee5b9bb09c7",
+  "source_tag": "production-c20e39b487ca5fe7187ff5660e5faf2fa909f601",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "842fe5f5cf9af35075f9952ff21b5332202a002f17e8728ffc25e850b7e41bf1",
+      "sha256": "147dd13396391c72b1159ad2972b1c423e52f1d8847dfae4166a7af20b3772fc",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "80695297ad5fa84f626db9ac50c8e1d4a466ac2fc8bed861e9b5ec8a0224a90f",
+      "sha256": "7021d447196b1c087e057995a446ab571fe7377d878be07e4d3d15dc3d589c6e",
       "size": 942
     },
     {
@@ -1371,8 +1371,8 @@
     },
     {
       "path": "server/controller/auth.go",
-      "sha256": "96cd78b8bfcce0e34bdab3a7596fcbe8a652a3871bef22b5b5269ff66a437d78",
-      "size": 16610
+      "sha256": "4561d48ba5d65d9020e6d275a4ec0476d59efdec9078d9ad9e007715e0712dd8",
+      "size": 16602
     },
     {
       "path": "server/controller/auth_password_reset_test.go",
@@ -1441,8 +1441,8 @@
     },
     {
       "path": "server/controller/checkin.go",
-      "sha256": "692e87a8c13d6e2be41202d799c6c7acc5fbc14c43ad72440db45f941bd2b386",
-      "size": 1714
+      "sha256": "ed36f22585d3641e09086faccea5f43230d4f563a060f7c68310969b719b8569",
+      "size": 1966
     },
     {
       "path": "server/controller/claude_count_tokens.go",
@@ -1468,6 +1468,11 @@
       "path": "server/controller/custom_oauth.go",
       "sha256": "db89f118ed576cad99630af3d511ce625ef7b2750814b9bc6084929e6e954e30",
       "size": 17027
+    },
+    {
+      "path": "server/controller/debt_suspended_login_test.go",
+      "sha256": "db12d43e22a03878cfffbad2c182f3c3233191d5a9e1b289aca8b2216387c1f1",
+      "size": 3717
     },
     {
       "path": "server/controller/deployment.go",
@@ -1601,8 +1606,8 @@
     },
     {
       "path": "server/controller/playground.go",
-      "sha256": "3cb681b5f46dd05ec9418f5976084de656cd16d7e1589ce4b430a794c87c4e13",
-      "size": 4157
+      "sha256": "8a151d6a6ceec2f4e98399ca5cc500d300d6d76cf044291cc2664c4410c58ef5",
+      "size": 4391
     },
     {
       "path": "server/controller/playground_test.go",
@@ -1846,8 +1851,8 @@
     },
     {
       "path": "server/controller/user.go",
-      "sha256": "fc7e55afcadaea225ae92fcdd787618afb737301db5b438f8e5c75c413e20eca",
-      "size": 34911
+      "sha256": "d54146205bf4eb466687e6c90edbcf4eae2ff51efb0ed89884d7922e0c5dd40d",
+      "size": 35066
     },
     {
       "path": "server/controller/user_log.go",
@@ -2911,23 +2916,23 @@
     },
     {
       "path": "server/i18n/keys.go",
-      "sha256": "2758e9456fa561896f653c9a88a333f324b0d9300c0143bddfc13d9c32c7b993",
-      "size": 14070
+      "sha256": "8c2e12efb9737638384160d7e7e0eb13ea81f0a9b4dda2bf44590a4c0cd39699",
+      "size": 14129
     },
     {
       "path": "server/i18n/locales/en.yaml",
-      "sha256": "64e92ebd483fe17331ec31e79fcc97c8790d296a717cd44424def1ce7cfac825",
-      "size": 15101
+      "sha256": "2cc7fd53dd425241e01be9c0e4507c6bd69f76f4df512462a05a7da8dd797a59",
+      "size": 15251
     },
     {
       "path": "server/i18n/locales/zh-CN.yaml",
-      "sha256": "c8331f823252532160b310fcd461b3cd57a8e8a5f879f809ac11eb59f8c5224e",
-      "size": 13847
+      "sha256": "ecdc86a67816ba6fafec4b4671f45f5efa23daaeb21806a37076827ece4bfdc3",
+      "size": 13975
     },
     {
       "path": "server/i18n/locales/zh-TW.yaml",
-      "sha256": "aff65005d33231a03a24d3db1e9a51e5cbe8fd2dce53e374916c186cd418edbc",
-      "size": 13977
+      "sha256": "928857b2c5026551c7aeba167f5afe73312092790b26417638a9f4ba05c11443",
+      "size": 14105
     },
     {
       "path": "server/logger/logger.go",
@@ -2971,8 +2976,8 @@
     },
     {
       "path": "server/middleware/auth.go",
-      "sha256": "338ff5d323845cdc09e32aac8f583e0b7c70ae85526437e52509e25129cc863d",
-      "size": 21029
+      "sha256": "a03f0312259d2bc908ab7a9966f7bea1d6c3df65c12c956c9b1ccac4c4a1f9f1",
+      "size": 23175
     },
     {
       "path": "server/middleware/auth_contract_test.go",
@@ -3008,6 +3013,11 @@
       "path": "server/middleware/cors_test.go",
       "sha256": "b042a661870c0bd20a9762f78d302f5a46d8e723fc38442401b12a2de305c5ad",
       "size": 1376
+    },
+    {
+      "path": "server/middleware/debt_suspended_auth_test.go",
+      "sha256": "9ecad62db0ff5b8946144f21c394f4874f5f2e133b8694f86508e6d942c9d3b4",
+      "size": 7810
     },
     {
       "path": "server/middleware/disable-cache.go",
@@ -3151,8 +3161,8 @@
     },
     {
       "path": "server/middleware/user_auth.go",
-      "sha256": "575f2d01dea74a6bfe46c05090862cd884f788ee36ade875a4f88e62fc246880",
-      "size": 1322
+      "sha256": "a4a69e43560dca583f97c80978a9fdb1a9cadb8eb8c853134de27981ea0ee11c",
+      "size": 1318
     },
     {
       "path": "server/middleware/user_auth_test.go",
@@ -3556,13 +3566,23 @@
     },
     {
       "path": "server/model/user.go",
-      "sha256": "8129b7a122106f1d1db3c002c2ec9fe0f0d8707f401947cb00a0b848b67c4b33",
-      "size": 41276
+      "sha256": "f134f37c327a4d08733a935d04d258d43f9108e0e1db6b08df0d45420a386d1d",
+      "size": 41272
     },
     {
       "path": "server/model/user_cache.go",
       "sha256": "abf402cabc51180631d4b5afc9ea8b908e8361fc9a5fd32942f2c3e01b04e534",
       "size": 6164
+    },
+    {
+      "path": "server/model/user_debt_status.go",
+      "sha256": "86eeba0ab9eba8e69b708665618fbb02c0d08f8f2e03886742e3956d108c5bac",
+      "size": 1639
+    },
+    {
+      "path": "server/model/user_debt_status_test.go",
+      "sha256": "6b643e108c8bced6fd7cee48c718bb7a8b892b10a9c4b899007f1b66a4698e31",
+      "size": 1729
     },
     {
       "path": "server/model/user_oauth_binding.go",
@@ -6501,8 +6521,8 @@
     },
     {
       "path": "server/router/relay-router.go",
-      "sha256": "63cf6a6b649673ff9d6af6b12054e652ed87a27c3deb4ccda5f997a1dcc0d465",
-      "size": 13145
+      "sha256": "e0bb003709500eebe5473d6d01d152017d021ade9f6327cc8731f2d84ff89522",
+      "size": 13185
     },
     {
       "path": "server/router/task10_routes_test.go",
@@ -13556,8 +13576,8 @@
     },
     {
       "path": "web/console/src/brand/theme.css",
-      "sha256": "437747adbe75c4fb5f3a92d1ce6a99be471ddc571b5f85fc53de283ef5d1229b",
-      "size": 75288
+      "sha256": "ff51ffec78d1ee3bda9d492dc06da421411b043bd01b639dc6ec7fdd43dc1245",
+      "size": 75403
     },
     {
       "path": "web/console/src/brand/tokens.css",
@@ -14306,8 +14326,8 @@
     },
     {
       "path": "web/console/src/features/wallet/AccountBalance.tsx",
-      "sha256": "36e88dbac76ddfcad67eded1a889b973d830c54395bf9e63226b5db412f2382d",
-      "size": 2062
+      "sha256": "9e492fcbd2cc8ad81d3d5a988aa849e920364c6f297b29ef84bd014aea879e0b",
+      "size": 2335
     },
     {
       "path": "web/console/src/features/wallet/CNYTopUp.test.tsx",
@@ -14341,8 +14361,8 @@
     },
     {
       "path": "web/console/src/features/wallet/WalletBalance.test.tsx",
-      "sha256": "a400bc76b3e78b65cb0e39d2c4c84cd051dd8a7e43c2a1acd41813541a29b2bd",
-      "size": 10361
+      "sha256": "b80dca58c9ad7e28b0fc5c6814f9ba95633c3f60ca73693b1007a03e69d3d419",
+      "size": 10753
     },
     {
       "path": "web/console/src/features/wallet/WalletPage.test.tsx",
@@ -14376,8 +14396,8 @@
     },
     {
       "path": "web/console/src/i18n/locale.tsx",
-      "sha256": "4864655ea6ca77ff2f76b3ad499155b85f4e73c95d0bec87bccd76b45d991cb6",
-      "size": 103000
+      "sha256": "b9cbf10c8fbbdce5b937a6a51364b8318f85d8ab9c6964955ff0f4628ca3280c",
+      "size": 103205
     },
     {
       "path": "web/console/src/main.tsx",

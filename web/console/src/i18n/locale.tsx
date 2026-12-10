@@ -224,6 +224,7 @@ const english: Record<string, string> = {
   '使用前的风险判断': 'Assess risks before use',
   '请求可能经过上游中转。对敏感数据、合规或服务稳定性有严格要求时，请先确认适用的数据处理和服务条款，不要仅因价格较低或页面列出厂商名称就推断具备官方授权或数据保障。': 'Requests may pass through upstream intermediaries. For sensitive data, compliance or strict reliability requirements, first confirm applicable data processing and service terms. Low prices or provider names on a page do not establish official authorization or data protections.',
   '消费预警': 'Spending alerts',
+  '当前账户存在透支余额，API 调用已暂停；充值补足至 0 U 以上后自动恢复。': 'Account is overdrawn and API calls are paused. Top up above 0 U to restore access automatically.',
   '消费通知': 'Spending notifications',
   '消费预警登录凭证已过期或未被接受，主会话未退出。': 'Spending credentials have expired or were not accepted. Your main session has not been signed out.',
   '重新确认登录并刷新页面': 'Recheck login and reload page',

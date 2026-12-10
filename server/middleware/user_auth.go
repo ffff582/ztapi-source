@@ -31,7 +31,7 @@ func ZTAPIUserAuth() gin.HandlerFunc {
 		}
 		user, err := model.GetUserById(userID, false)
 		if err != nil ||
-			user.Status != common.UserStatusEnabled ||
+			!user.CanAccessConsoleSelfService() ||
 			!common.IsValidateRole(user.Role) ||
 			strings.TrimSpace(user.Username) == "" {
 			rejectZTAPIUserAuth(c)

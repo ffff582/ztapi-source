@@ -32,6 +32,11 @@ export function AccountBalance({ refreshKey = '' }: { refreshKey?: string }) {
       <div className="account-balance__value" aria-live="polite" aria-busy={balance.status === 'loading'}>
         <h2>{t('可用余额')} <span>U</span></h2>
         {balance.status === 'ready' && <strong>{formatAccountUnits(balance.data)}</strong>}
+        {balance.status === 'ready' && balance.data < 0 && (
+          <p className="account-balance__overdraft" role="status">
+            {t('当前账户存在透支余额，API 调用已暂停；充值补足至 0 U 以上后自动恢复。')}
+          </p>
+        )}
         {balance.status === 'loading' && <p>{t('正在读取余额...')}</p>}
         {balance.status === 'error' && <p role="status">{t('余额加载失败，请刷新重试。')}</p>}
       </div>

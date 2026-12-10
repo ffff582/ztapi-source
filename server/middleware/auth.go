@@ -52,13 +52,14 @@ func authReauthFailure(message string) gin.H {
 var auditWriter *auditResponseWriter
 
 type authenticatedIdentity struct {
-	username       string
-	role           int
-	id             int
-	status         int
-	group          interface{}
-	useAccessToken bool
-	ztapiJWT       bool
+	username                string
+	role                    int
+	id                      int
+	status                  int
+	group                   interface{}
+	useAccessToken          bool
+	ztapiJWT                bool
+	debtSuspendedCommonUser bool
 }
 
 func loadAuthenticatedIdentity(c *gin.Context) (*authenticatedIdentity, bool) {
@@ -143,6 +144,7 @@ func loadAuthenticatedIdentity(c *gin.Context) (*authenticatedIdentity, bool) {
 		identity.status = user.Status
 		identity.group = user.Group
 		identity.useAccessToken = true
+		identity.debtSuspendedCommonUser = user.IsDebtSuspendedCommonUser()
 	} else {
 		var ok bool
 		identity.username, ok = usernameValue.(string)
@@ -179,6 +181,7 @@ func loadAuthenticatedIdentity(c *gin.Context) (*authenticatedIdentity, bool) {
 		identity.role = currentUser.Role
 		identity.status = currentUser.Status
 		identity.group = currentUser.Group
+		identity.debtSuspendedCommonUser = currentUser.IsDebtSuspendedCommonUser()
 	}
 
 	apiUserIDString := c.Request.Header.Get("New-Api-User")
@@ -207,7 +210,7 @@ func loadAuthenticatedIdentity(c *gin.Context) (*authenticatedIdentity, bool) {
 		c.Abort()
 		return nil, false
 	}
-	if identity.status == common.UserStatusDisabled {
+	if identity.status == common.UserStatusDisabled && !identity.debtSuspendedCommonUser {
 		c.JSON(http.StatusOK, authReauthFailure(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
 		c.Abort()
 		return nil, false
@@ -225,6 +228,7 @@ func setAuthenticatedIdentity(c *gin.Context, identity *authenticatedIdentity) {
 	c.Set("username", identity.username)
 	c.Set("role", identity.role)
 	c.Set("id", identity.id)
+	c.Set("status", identity.status)
 	c.Set("group", identity.group)
 	c.Set("user_group", identity.group)
 	c.Set("use_access_token", identity.useAccessToken)
@@ -249,6 +253,11 @@ func authHelper(c *gin.Context, minRole int) {
 	if !ok {
 		return
 	}
+	if minRole != common.RoleCommonUser && identity.status != common.UserStatusEnabled {
+		c.JSON(http.StatusOK, authReauthFailure(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
+		c.Abort()
+		return
+	}
 	if !legacyRoleAllowed(identity.role, minRole) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
@@ -270,6 +279,11 @@ func AdminPermissionAuth(permission common.AdminPermission) func(c *gin.Context)
 	return func(c *gin.Context) {
 		identity, ok := loadAuthenticatedIdentity(c)
 		if !ok {
+			return
+		}
+		if identity.status != common.UserStatusEnabled {
+			c.JSON(http.StatusOK, authReauthFailure(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
+			c.Abort()
 			return
 		}
 		if !common.HasAdminPermission(identity.role, permission) {
@@ -313,6 +327,47 @@ func AdminAuth() func(c *gin.Context) {
 func RootAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		authHelper(c, common.RoleRootUser)
+	}
+}
+
+func resolveDisabledAccountMessage(c *gin.Context, userID int) (string, types.ErrorCode) {
+	if userID > 0 {
+		if user, err := model.GetUserById(userID, false); err == nil && user != nil && user.DebtSuspended {
+			return common.TranslateMessage(c, i18n.MsgAuthUserDebtSuspended, map[string]any{
+				"Debt": model.FormatOverdraftUnits(user.Quota),
+			}), types.ErrorCodeInsufficientUserQuota
+		}
+	}
+	return common.TranslateMessage(c, i18n.MsgAuthUserBanned), ""
+}
+
+func abortDisabledAccountRelay(c *gin.Context, userID int) {
+	msg, code := resolveDisabledAccountMessage(c, userID)
+	if code != "" {
+		abortWithOpenAiMessage(c, http.StatusForbidden, msg, code)
+		return
+	}
+	abortWithOpenAiMessage(c, http.StatusForbidden, msg)
+}
+
+// RequireActiveUserForRelay blocks session-authenticated relay routes (such as
+// Playground /pg/*) whenever the signed-in account is disabled (including
+// debt-suspended customers who may only use console self-service billing).
+func RequireActiveUserForRelay() func(c *gin.Context) {
+	return func(c *gin.Context) {
+		userID := c.GetInt("id")
+		if statusValue, exists := c.Get("status"); exists {
+			if status, ok := statusValue.(int); ok && status != common.UserStatusEnabled {
+				abortDisabledAccountRelay(c, userID)
+				return
+			}
+		} else if userID > 0 {
+			if userCache, err := model.GetUserCache(userID); err == nil && userCache != nil && userCache.Status != common.UserStatusEnabled {
+				abortDisabledAccountRelay(c, userID)
+				return
+			}
+		}
+		c.Next()
 	}
 }
 
@@ -384,9 +439,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			return
 		}
 		if userCache.Status != common.UserStatusEnabled {
+			msg, _ := resolveDisabledAccountMessage(c, token.UserId)
 			c.JSON(http.StatusForbidden, gin.H{
 				"success": false,
-				"message": common.TranslateMessage(c, i18n.MsgAuthUserBanned),
+				"message": msg,
 			})
 			c.Abort()
 			return
@@ -641,7 +697,7 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		userEnabled := userCache.Status == common.UserStatusEnabled
 		if !userEnabled {
-			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
+			abortDisabledAccountRelay(c, token.UserId)
 			return
 		}
 
