@@ -24,6 +24,7 @@ COPY server/web/default/package.json default/package.json
 RUN bun install --frozen-lockfile --filter react-template
 
 COPY server/web/classic classic
+COPY web/console/public/brand/ztapi-favicon.png /workspace/web/console/public/brand/ztapi-favicon.png
 WORKDIR /workspace/server/web/classic
 ARG VITE_REACT_APP_VERSION
 ARG ZTAPI_SOURCE_COMMIT
@@ -31,7 +32,6 @@ RUN VITE_ZTAPI_ADMIN_APP=true \
     VITE_REACT_APP_VERSION="${VITE_REACT_APP_VERSION:-ztapi}" \
     VITE_ZTAPI_SOURCE_URL="https://github.com/ffff582/ztapi-source/tree/${ZTAPI_SOURCE_COMMIT}" \
     bun run build \
-    && sed -i 's|<title>New API</title>|<title>ZTAPI 管理后台</title>|' dist/index.html \
     && grep -Fq 'ZTAPI 管理后台' dist/index.html
 
 FROM nginx:1.29-alpine

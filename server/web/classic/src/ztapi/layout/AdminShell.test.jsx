@@ -86,6 +86,19 @@ describe('ZTAPI administration shell', () => {
     expect(screen.queryByRole('link', { name: '客服工单' })).toBeNull();
   });
 
+  it('brands the browser title when navigating between protected pages', () => {
+    renderAdminApp({ role: 100, path: '/finance/overview' });
+    expect(document.title).toBe('财务与毛利 · ZTAPI 管理后台');
+    fireEvent.click(screen.getByRole('link', { name: '经营大盘' }));
+    expect(document.title).toBe('经营大盘 · ZTAPI 管理后台');
+  });
+
+  it('brands the browser title during sign-in', async () => {
+    renderAdminApp({ path: '/login' });
+    await screen.findByRole('heading', { name: '管理员登录' });
+    expect(document.title).toBe('登录 · ZTAPI 管理后台');
+  });
+
   it('gives root exactly seven entries in three navigation groups', () => {
     renderAdminApp({ role: 100 });
     const nav = within(screen.getByRole('navigation', { name: '主导航' }));

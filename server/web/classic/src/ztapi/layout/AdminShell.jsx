@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Menu, RefreshCw, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
+import { adminTitle } from '../applicationSelection.js';
 import { AdminBrand, Aurora, ThemeToggle } from './AdminV3Chrome.jsx';
 import { hasAdminPermission } from '../auth/admin-permission-policy';
 import { activeAdminRoute, activeTab, adminNavigation } from './admin-navigation.js';
@@ -77,6 +78,7 @@ export default function AdminShell({ user, onLogout, children }) {
     .find((item) => hasAdminPermission(user.role, item.permission) && (item.route === route || activeTab(item, route)));
   const tab = visibleItem && activeTab(visibleItem, route);
   const crumb = tab && hasAdminPermission(user.role, tab.permission) ? tab.label : null;
+  const title = visibleItem?.route === route ? visibleItem.label : crumb ?? visibleItem?.label;
   const hasPageRefresh = route === '/overview' || route === '/finance/overview';
   const drawerRef = useRef(null);
   const menuTriggerRef = useRef(null);
@@ -88,6 +90,11 @@ export default function AdminShell({ user, onLogout, children }) {
     import.meta.env.VITE_ZTAPI_SOURCE_URL || '/.well-known/source';
 
   const closeDrawer = () => setDrawerOpen(false);
+
+  useEffect(() => {
+    document.title = title ? `${title} · ${adminTitle}` : adminTitle;
+    return () => { document.title = adminTitle; };
+  }, [title]);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);

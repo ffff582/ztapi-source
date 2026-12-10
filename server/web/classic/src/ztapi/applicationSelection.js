@@ -34,14 +34,26 @@ export function createBuildTarget(env) {
   };
 }
 
+export const adminTitle = 'ZTAPI 管理后台';
+
+const adminReleaseStamp = (env) => String(env.VITE_REACT_APP_VERSION || '')
+  .replace(/[^A-Za-z0-9_-]/g, '')
+  .slice(0, 12);
+
+export function createAdminBranding(env) {
+  if (selectApplication(env) !== 'admin') return undefined;
+  return {
+    template: './admin.html',
+    faviconPath: `static/media/ztapi-favicon.${adminReleaseStamp(env) || 'admin'}.png`,
+  };
+}
+
 export function createAdminFilenameConfig(env, isProduction) {
   if (selectApplication(env) !== 'admin' || !isProduction) {
     return undefined;
   }
 
-  const release = String(env.VITE_REACT_APP_VERSION || '')
-    .replace(/[^A-Za-z0-9_-]/g, '')
-    .slice(0, 12);
+  const release = adminReleaseStamp(env);
   if (!release) {
     return undefined;
   }

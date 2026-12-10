@@ -16,7 +16,7 @@ import React, {
 } from 'react';
 import { Activity, FileImage, History, Pencil, Search } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
-import { formatMetric } from '../../format-metric.js';
+import { formatMetric, metricTitle } from '../../format-metric.js';
 import ModelWorkflowDialog from './ModelWorkflowDialog.jsx';
 import ModelHealthDialog from './ModelHealthDialog.jsx';
 import MediaContractDialog from './MediaContractDialog.jsx';
@@ -110,9 +110,9 @@ function ModelRow({ canWrite, canViewProcurement, model, onEdit, onHealth, onMed
       <div role='cell' className='ztapi-model-prices'>
         {model.modality === 'image' || model.modality === 'video'
           ? '按规格计费'
-          : `输入 ${model.input_price_per_million || '—'} / 输出 ${
-              model.output_price_per_million || '—'
-            }`}
+          : <span title={[metricTitle(model.input_price_per_million, 'U'), metricTitle(model.output_price_per_million, 'U')].filter(Boolean).join(' / ') || undefined}>
+              输入 {model.input_price_per_million ? formatMetric(model.input_price_per_million, 'U', false) : '—'} / 输出 {model.output_price_per_million ? formatMetric(model.output_price_per_million, 'U', false) : '—'}
+            </span>}
         {canViewProcurement && model.published ? (
           <details className='ztapi-row-metrics'>
             <summary>冻结报价</summary>
@@ -123,9 +123,9 @@ function ModelRow({ canWrite, canViewProcurement, model, onEdit, onHealth, onMed
                   return (
                     <div key={key}>
                       <dt>{label}（U / 百万 Token）</dt>
-                      <dd>报价成本 {formatMetric(rates?.cost_u_per_million)}</dd>
-                      <dd>售价 {formatMetric(rates?.sale_u_per_million)}</dd>
-                      <dd>扣 5% 返利后报价毛利率 {formatMetric(rates?.gross_after_5pct_referral_pct, '%')}</dd>
+                      <dd title={metricTitle(rates?.cost_u_per_million, 'U')}>报价成本 {formatMetric(rates?.cost_u_per_million, 'U', false)}</dd>
+                      <dd title={metricTitle(rates?.sale_u_per_million, 'U')}>售价 {formatMetric(rates?.sale_u_per_million, 'U', false)}</dd>
+                      <dd title={metricTitle(rates?.gross_after_5pct_referral_pct, '%')}>扣 5% 返利后报价毛利率 {formatMetric(rates?.gross_after_5pct_referral_pct, '%')}</dd>
                     </div>
                   );
                 })}

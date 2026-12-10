@@ -29,7 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
-import { formatMetric } from '../../format-metric.js';
+import { formatMetric, metricTitle } from '../../format-metric.js';
 
 const providerOptions = Object.freeze([
   { type: 1, label: 'OpenAI' },
@@ -651,7 +651,7 @@ export default function AdminChannelsPage({ canWrite = false, canViewProcurement
                 className={`ztapi-channel-status${channel.status === 1 ? ' is-enabled' : ''}`}
               >
                 {channel.status === 1 ? '已启用' : '已禁用'}
-                <small className='ztapi-row-note'>
+                <small className='ztapi-row-note' title={metricTitle(Number.isFinite(channel.success_rate_24h) ? channel.success_rate_24h * 100 : null, '%')}>
                   24h 成功率 {formatMetric(Number.isFinite(channel.success_rate_24h) ? channel.success_rate_24h * 100 : null, '%')}
                 </small>
                 <small className='ztapi-row-note'>样本 {formatMetric(channel.success_sample_count_24h)}</small>
@@ -661,11 +661,11 @@ export default function AdminChannelsPage({ canWrite = false, canViewProcurement
                 <small>在售模型 {formatMetric(channel.active_online_model_count)}</small>
                 {canViewProcurement ? (
                   <details className='ztapi-row-metrics'>
-                    <summary>今日报价成本 {formatMetric(dailyCosts[channel.id]?.quoted_cost_u, 'U')}</summary>
-                    <small>今日已对凭证成本 {formatMetric(dailyCosts[channel.id]?.supplier_sample_cost_u, 'U')}（仅已匹配样本）</small>
-                    <small>已核单位成本 {formatMetric(channel.current_cost?.verified_unit_cost_u, 'U')}</small>
+                    <summary title={metricTitle(dailyCosts[channel.id]?.quoted_cost_u, 'U')}>今日报价成本 {formatMetric(dailyCosts[channel.id]?.quoted_cost_u, 'U')}</summary>
+                    <small title={metricTitle(dailyCosts[channel.id]?.supplier_sample_cost_u, 'U')}>今日已对凭证成本 {formatMetric(dailyCosts[channel.id]?.supplier_sample_cost_u, 'U')}（仅已匹配样本）</small>
+                    <small title={metricTitle(channel.current_cost?.verified_unit_cost_u, 'U')}>已核单位成本 {formatMetric(channel.current_cost?.verified_unit_cost_u, 'U')}</small>
                     {Object.entries(channel.current_cost?.estimated_base_prices ?? {}).map(([model, quote]) => (
-                      <small key={model}>{model} 报价成本：输入 {formatMetric(quote?.input?.cost_u_per_million)} / 输出 {formatMetric(quote?.output?.cost_u_per_million)} U / 百万 Token</small>
+                      <small key={model} title={[metricTitle(quote?.input?.cost_u_per_million, 'U'), metricTitle(quote?.output?.cost_u_per_million, 'U')].filter(Boolean).join(' / ') || undefined}>{model} 报价成本：输入 {formatMetric(quote?.input?.cost_u_per_million, 'U', false)} / 输出 {formatMetric(quote?.output?.cost_u_per_million, 'U', false)} U / 百万 Token</small>
                     ))}
                   </details>
                 ) : null}

@@ -64,6 +64,25 @@ it('reports a failed read without falling back to a financial snapshot or zero',
   expect(adminRequest.mock.calls.filter(([request]) => request.url.includes('/operating-pnl'))).toHaveLength(2);
 });
 
+it('shows concise money and percent labels with the exact original values on hover', async () => {
+  adminRequest.mockResolvedValue({
+    currency: 'U',
+    totals: {
+      quoted_contribution_u: '934.2276887972', quoted_contribution_cny: '6195.930887725436',
+      quoted_gross_margin_pct: '27.061124', quoted_count: 5, settled_count: 10, quoted_coverage_pct: '50',
+    },
+    by_model: [{ model: 'example-model', quoted_cost_u: '0.00001234567', quoted_gross_margin_pct: '53.158196' }],
+  });
+  render(<AdminApp />);
+  const totals = within(await screen.findByRole('region', { name: '经营总表' }));
+  expect(totals.getByText('934.23 U')).toHaveAttribute('title', '934.2276887972 U');
+  expect(totals.getByText('≈ ¥6,195.93')).toHaveAttribute('title', '6195.930887725436 CNY');
+  expect(totals.getByText('27.06%')).toHaveAttribute('title', '27.061124%');
+  const models = within(screen.getByRole('region', { name: '按模型' }));
+  expect(models.getByText('0.00001235 U')).toHaveAttribute('title', '0.00001234567 U');
+  expect(models.getByText('53.16%')).toHaveAttribute('title', '53.158196%');
+});
+
 it('separates supplier balance, cash conversion, runway and quote-only totals without showing finance write controls', async () => {
   useRole(3);
   adminRequest.mockImplementation(async ({ url }) => url.includes('/operating-pnl') ? {

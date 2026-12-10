@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, LockKeyhole } from 'lucide-react';
+import { adminTitle } from '../applicationSelection.js';
 import { useAdminAuth } from './AdminAuthProvider';
 import { AdminBrand, Aurora, ThemeToggle, trackLight } from '../layout/AdminV3Chrome.jsx';
 
@@ -11,6 +12,11 @@ export default function AdminLoginPage(props) {
   });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    document.title = `登录 · ${adminTitle}`;
+    return () => { document.title = adminTitle; };
+  }, []);
 
   const updateField = (field) => (event) => {
     setCredentials((current) => ({ ...current, [field]: event.target.value }));

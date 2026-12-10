@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Activity, Coins, Gauge, Pencil, RefreshCw, Search, TrendingUp } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { adminRequest } from '../../auth/admin-session.js';
-import { formatMetric } from '../../format-metric.js';
+import { formatMetric, metricTitle } from '../../format-metric.js';
 import { trackLight } from '../../layout/AdminV3Chrome.jsx';
 import SupplierBalanceEditor from './supplier-balance-editor.jsx';
 import { BalanceRing, chartNumber, MarginBar, OverviewPanels, Periods, RollingNumber, Sparkline } from './operating-v3.jsx';
@@ -41,9 +41,8 @@ const coverageFields = {
   xcloud_cash_factor: 'Xcloud 现金折算系数',
   supplier_balance_fresh: '供应商余额已更新',
 };
-const measure = (value, field) => formatMetric(value,
-  field.endsWith('_pct') ? '%' : field === 'cny_per_u' ? 'CNY/U' : field === 'gross_cny' ? 'CNY' : 'U',
-);
+const metricUnit = (field) => field.endsWith('_pct') ? '%' : field === 'cny_per_u' ? 'CNY/U' : field === 'gross_cny' ? 'CNY' : 'U';
+const measure = (value, field) => formatMetric(value, metricUnit(field));
 
 const observedTime = new Intl.DateTimeFormat('zh-CN', {
   timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'short',
@@ -73,10 +72,10 @@ function SupplierWatermarks({ rows, fresh, editor, rings = false }) {
       <div className='v3-ring-card' key={row.supplier ?? index}>
         <BalanceRing days={row.estimated_days} index={index} />
         <div className='v3-ring-meta'><h3>{supplierNames[row.supplier] ?? row.supplier ?? '未核'}{row.stale ? <span className='v3-pill v3-warn'>快照过期</span> : null}</h3>
-          <div className='v3-amount'>{row.currency ? formatMetric(row.balance, currencyLabels[row.currency] ?? row.currency) : '未核'}</div>
+          <div className='v3-amount' title={row.currency ? metricTitle(row.balance, currencyLabels[row.currency] ?? row.currency) : undefined}>{row.currency ? formatMetric(row.balance, currencyLabels[row.currency] ?? row.currency) : '未核'}</div>
           <div className='v3-small'>{row.source === 'manual' ? '人工登记' : '原币余额'}</div>
         </div>
-        <div className='v3-ring-side'><div className='v3-amount'>{formatMetric(row.cash_balance_u, 'U')}</div><div className='v3-small'>折算现金</div></div>
+        <div className='v3-ring-side'><div className='v3-amount' title={metricTitle(row.cash_balance_u, 'U')}>{formatMetric(row.cash_balance_u, 'U')}</div><div className='v3-small'>折算现金</div></div>
       </div>
     ))}</div> : <p className='ztapi-pnl-muted'>暂无余额快照</p>}
     {fresh === false && rows?.length ? <p className='v3-footnote'>部分余额缺失或已过期</p> : null}
@@ -107,10 +106,10 @@ function SupplierWatermarks({ rows, fresh, editor, rings = false }) {
                 return (
                   <tr key={`${row.supplier}:${index}`}>
                     <th scope='row'>{supplierNames[row.supplier] ?? row.supplier ?? '未核'}</th>
-                    <td>{row.currency ? formatMetric(row.balance, currencyLabels[row.currency] ?? row.currency) : '未核'}</td>
-                    <td>{formatMetric(row.cash_balance_u, 'U')}</td>
+                    <td title={row.currency ? metricTitle(row.balance, currencyLabels[row.currency] ?? row.currency) : undefined}>{row.currency ? formatMetric(row.balance, currencyLabels[row.currency] ?? row.currency) : '未核'}</td>
+                    <td title={metricTitle(row.cash_balance_u, 'U')}>{formatMetric(row.cash_balance_u, 'U')}</td>
                     <td><span>{formatMetric(row.estimated_days, '天')}</span>
-                      {row.runway_basis === 'quote_7_closed_days' ? <small className='ztapi-pnl-subvalue'>
+                      {row.runway_basis === 'quote_7_closed_days' ? <small className='ztapi-pnl-subvalue' title={metricTitle(row.daily_quote_u, 'U')}>
                         近 7 完整日 · {row.daily_quote_u == null ? '缺报价成本' : `${formatMetric(row.daily_quote_u, 'U')}/天`}
                         {row.settled_count > 0 ? ` · 覆盖 ${row.quoted_count ?? 0}/${row.settled_count}` : ''}
                       </small> : null}
@@ -193,21 +192,23 @@ function XcloudFactorEditor({ current, onSaved, onSaving, saving }) {
 }
 
 function MetricValue({ row, field, emphasized = false, animate = false }) {
-  if (field === 'quoted_contribution_u') return <>
-    {emphasized ? <strong className='v3-grad'>{row?.[field] == null ? '无可用报价' : animate ? <RollingNumber value={row[field]} render={renderProfit} /> : measure(row[field], field)}</strong> :
-      <span>{row?.[field] == null ? '无可用报价' : measure(row[field], field)}</span>}
-    {row?.quoted_contribution_cny != null ? (
-      <small className='ztapi-pnl-subvalue'>≈ ¥{formatMetric(row.quoted_contribution_cny)}</small>
+  const value = row?.[field];
+  const profit = field === 'quoted_contribution_u';
+  const margin = field === 'quoted_gross_margin_pct';
+  const label = value == null && (profit || field === 'quoted_cost_u') ? '无可用报价'
+    : value == null && margin ? '不适用' : measure(value, field);
+  const Tag = emphasized ? 'strong' : 'span';
+  return <>
+    <Tag className={profit && emphasized ? 'v3-grad' : undefined} title={metricTitle(value, metricUnit(field))}>
+      {profit && animate && value != null ? <RollingNumber value={value} render={renderProfit} /> : label}
+    </Tag>
+    {profit && row?.quoted_contribution_cny != null ? (
+      <small className='ztapi-pnl-subvalue' title={metricTitle(row.quoted_contribution_cny, 'CNY')}>≈ ¥{formatMetric(row.quoted_contribution_cny, 'CNY', false)}</small>
+    ) : null}
+    {margin && row?.settled_count > 0 && row.quoted_coverage_pct != null ? (
+      <small className='ztapi-pnl-subvalue' title={metricTitle(row.quoted_coverage_pct, '%')}>报价覆盖 {row.quoted_count}/{row.settled_count}（{formatMetric(row.quoted_coverage_pct, '%')}）</small>
     ) : null}
   </>;
-  if (field === 'quoted_gross_margin_pct') return <>
-    {emphasized ? <strong>{row?.[field] == null ? '不适用' : measure(row[field], field)}</strong> : <span>{row?.[field] == null ? '不适用' : measure(row[field], field)}</span>}
-    {row?.settled_count > 0 && row.quoted_coverage_pct != null ? (
-      <small className='ztapi-pnl-subvalue'>报价覆盖 {row.quoted_count}/{row.settled_count}（{formatMetric(row.quoted_coverage_pct, '%')}）</small>
-    ) : null}
-  </>;
-  const value = field === 'quoted_cost_u' && row?.[field] == null ? '无可用报价' : measure(row?.[field], field);
-  return emphasized ? <strong>{value}</strong> : value;
 }
 
 function MetricGrid({ totals, fields, presentation, daily }) {
@@ -312,7 +313,7 @@ function Coverage({ value }) {
           {entries.map(([key, label]) => (
             <div key={key}>
               <dt>{label}</dt>
-              <dd>{show(key)}</dd>
+              <dd title={key.endsWith('_u') ? metricTitle(value[key], 'U') : undefined}>{show(key)}</dd>
             </div>
           ))}
         </dl>

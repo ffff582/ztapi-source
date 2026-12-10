@@ -20,7 +20,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Download, RefreshCw } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { adminDownload, adminRequest } from '../../auth/admin-session.js';
-import { formatMetric } from '../../format-metric.js';
+import { formatMetric, metricTitle } from '../../format-metric.js';
 
 const logTypes = { 2: '消费', 5: '错误' };
 
@@ -281,12 +281,12 @@ export default function AdminLogsPage({ canViewProcurement = false }) {
                     <td>{item.prompt_tokens}</td>
                     <td>{item.completion_tokens}</td>
                     <td>{item.total_tokens}</td>
-                    <td>{formatMetric(item.billed_amount, 'U')}</td>
-                    <td>{formatMetric(item.sold_u, 'U')}</td>
+                    <td title={metricTitle(item.billed_amount, 'U')}>{formatMetric(item.billed_amount, 'U')}</td>
+                    <td title={metricTitle(item.sold_u, 'U')}>{formatMetric(item.sold_u, 'U')}</td>
                     {canViewProcurement ? (
                       <>
-                        <td>{formatMetric(item.procurement?.supplier_cost_verified_u, 'U')}</td>
-                        <td>{formatMetric(item.procurement?.gross_u, 'U')}</td>
+                        <td title={metricTitle(item.procurement?.supplier_cost_verified_u, 'U')}>{formatMetric(item.procurement?.supplier_cost_verified_u, 'U')}</td>
+                        <td title={metricTitle(item.procurement?.gross_u, 'U')}>{formatMetric(item.procurement?.gross_u, 'U')}</td>
                       </>
                     ) : null}
                   </tr>

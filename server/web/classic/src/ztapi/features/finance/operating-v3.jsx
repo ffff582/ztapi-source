@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, Clock3, ClipboardList, Wallet } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { formatMetric } from '../../format-metric.js';
+import { formatMetric, metricTitle } from '../../format-metric.js';
 import { motionQuery, trackLight } from '../../layout/AdminV3Chrome.jsx';
 
 export const chartNumber = (value) => formatMetric(value) === '未核' ? null : Number(value);
@@ -23,7 +23,7 @@ export function RollingNumber({ value, render }) {
     frame = requestAnimationFrame(tick);
     return () => { cancelAnimationFrame(frame); target.textContent = label; };
   }, [number, label, render]);
-  return <span ref={node} aria-label={label}>{label}</span>;
+  return <span ref={node} aria-label={label} title={metricTitle(value, 'U')}>{label}</span>;
 }
 
 export function Periods({ children, value }) {
@@ -149,7 +149,10 @@ function TrendChart({ rows }) {
       <div className='v3-chart-hit' aria-hidden='true' onPointerMove={choose} onPointerLeave={() => setSelection(null)} />
       {selected ? <div className='v3-tooltip' aria-hidden='true'>
         <div className='v3-t'>{selected.date ?? selected.day}</div>
-        {series.map((item) => <div className='v3-r' key={item.key}>{item.label}<b>{formatMetric(item.values[selection], 'U')}</b></div>)}
+        {series.map((item) => {
+          const value = (selected.totals ?? selected)?.[item.key];
+          return <div className='v3-r' key={item.key}>{item.label}<b title={metricTitle(value, 'U')}>{formatMetric(value, 'U')}</b></div>;
+        })}
       </div> : null}
     </div> : <p className='ztapi-pnl-muted'>暂无走势数据</p>}
   </section>;
@@ -170,8 +173,8 @@ export function OverviewPanels({ report, overview, balances, canViewChannels }) 
             <span className='v3-name'><strong>{row.channel_name || row.channel || (row.channel_id != null ? `#${row.channel_id}` : '未核')}</strong>
               <small>{knownStatus ? '近 7 天有失败记录' : '实时状态未核'}</small></span>
             <span className='v3-metric'><b>{formatMetric(totals.settled_count)}</b><small>已结算请求</small></span>
-            <span className='v3-metric'><b>{formatMetric(totals.quoted_cost_u, 'U')}</b><small>报价成本</small></span>
-            <span className='v3-metric'><b>{formatMetric(totals.quoted_gross_margin_pct, '%')}</b><small>报价毛利率</small></span>
+            <span className='v3-metric'><b title={metricTitle(totals.quoted_cost_u, 'U')}>{formatMetric(totals.quoted_cost_u, 'U')}</b><small>报价成本</small></span>
+            <span className='v3-metric'><b title={metricTitle(totals.quoted_gross_margin_pct, '%')}>{formatMetric(totals.quoted_gross_margin_pct, '%')}</b><small>报价毛利率</small></span>
           </li>;
         })}</ul> : <p className='ztapi-pnl-muted'>暂无渠道记录</p>}
       </section>
@@ -182,7 +185,7 @@ export function OverviewPanels({ report, overview, balances, canViewChannels }) 
         <div className='v3-panel-head'><h2>待办与关注</h2></div>
         <div className='v3-todos'>
           <div className='v3-todo'><span className='v3-ico v3-amber'><Wallet aria-hidden='true' /></span><span className='v3-txt'><strong>待处理充值</strong><small>充值与收款</small></span><b className='v3-count'>{formatMetric(overview?.pending_top_ups)}</b></div>
-          <div className='v3-todo'><span className='v3-ico v3-blue'><Clock3 aria-hidden='true' /></span><span className='v3-txt'><strong>付费预扣</strong><small>客户待核账预留</small></span><b className='v3-count'>{formatMetric(report.totals?.paid_reserved_u, 'U')}</b></div>
+          <div className='v3-todo'><span className='v3-ico v3-blue'><Clock3 aria-hidden='true' /></span><span className='v3-txt'><strong>付费预扣</strong><small>客户待核账预留</small></span><b className='v3-count' title={metricTitle(report.totals?.paid_reserved_u, 'U')}>{formatMetric(report.totals?.paid_reserved_u, 'U')}</b></div>
           <div className='v3-todo'><span className='v3-ico v3-red'><Activity aria-hidden='true' /></span><span className='v3-txt'><strong>请求失败</strong><small>概览 · 最近 7 天</small></span><b className='v3-count'>{formatMetric(overview?.requests?.failure)}</b></div>
           <div className='v3-todo'><span className='v3-ico v3-grey'><ClipboardList aria-hidden='true' /></span><span className='v3-txt'><strong>客服工单</strong><small>待回复</small></span><b className='v3-count'>未核</b></div>
         </div>

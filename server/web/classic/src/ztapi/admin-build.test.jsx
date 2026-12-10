@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import {
+  createAdminBranding,
   createAdminFilenameConfig,
   createBuildTarget,
   selectApplication,
@@ -6,6 +9,16 @@ import {
 
 it('selects the ZTAPI admin application in admin builds', () => {
   expect(selectApplication({ VITE_ZTAPI_ADMIN_APP: 'true' })).toBe('admin');
+});
+
+it('selects an admin-only branded document and a release-stamped favicon', () => {
+  const env = { VITE_ZTAPI_ADMIN_APP: 'true', VITE_REACT_APP_VERSION: '3a216adfe005c793b63459e4ffbabfa279b93d28' };
+  const branding = createAdminBranding(env);
+  const template = readFileSync(resolve(branding.template), 'utf8');
+  expect(template).toContain('<title>ZTAPI 管理后台</title>');
+  expect(template).not.toMatch(/New API|new-api|\/logo\.png|favicon\.ico/);
+  expect(branding.faviconPath).toBe('static/media/ztapi-favicon.3a216adfe005.png');
+  expect(createAdminBranding({})).toBeUndefined();
 });
 
 it('keeps the legacy application as the default build target', () => {

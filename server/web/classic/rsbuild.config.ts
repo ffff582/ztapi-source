@@ -4,6 +4,7 @@ import { fileURLToPath } from 'url';
 import { defineConfig, loadEnv } from '@rsbuild/core';
 import { pluginReact } from '@rsbuild/plugin-react';
 import {
+  createAdminBranding,
   createAdminFilenameConfig,
   createBuildTarget,
 } from './src/ztapi/applicationSelection.js';
@@ -30,9 +31,12 @@ export default defineConfig(({ envMode }) => {
     env.rawPublicVars.VITE_REACT_APP_VERSION ||
     '';
   const proxyServerUrl = clientServerUrl || 'http://localhost:3000';
-  const buildTarget = createBuildTarget({
+  const buildEnv = {
     VITE_ZTAPI_ADMIN_APP: ztapiAdminApp,
-  });
+    VITE_REACT_APP_VERSION: releaseVersion,
+  };
+  const buildTarget = createBuildTarget(buildEnv);
+  const branding = createAdminBranding(buildEnv);
   const isProd = envMode === 'production';
   const devProxy = Object.fromEntries(
     (['/api', '/mj', '/pg'] as const).map((key) => [
@@ -62,11 +66,16 @@ export default defineConfig(({ envMode }) => {
         ),
       },
     },
-    html: {
+    html: branding ? {
+      template: branding.template,
+      templateParameters: { faviconHref: `/${branding.faviconPath}` },
+    } : {
       template: './index.html',
     },
     server: {
       host: '0.0.0.0',
+      // Rsbuild auto-injects public/favicon.ico unless the admin opts out.
+      publicDir: branding ? false : undefined,
       strictPort: true,
       proxy: devProxy,
     },
@@ -74,13 +83,8 @@ export default defineConfig(({ envMode }) => {
       minify: isProd,
       target: 'web',
       cleanDistPath: buildTarget.cleanDistPath,
-      filename: createAdminFilenameConfig(
-        {
-          VITE_ZTAPI_ADMIN_APP: ztapiAdminApp,
-          VITE_REACT_APP_VERSION: releaseVersion,
-        },
-        isProd,
-      ),
+      filename: createAdminFilenameConfig(buildEnv, isProd),
+      copy: branding ? [{ from: path.resolve(__dirname, '../../../web/console/public/brand/ztapi-favicon.png'), to: branding.faviconPath }] : undefined,
       distPath: {
         root: 'dist',
       },
