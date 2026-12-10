@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "25b17757b14e60d69ce796dfaf537716e4697155",
+  "release_commit": "c8fbd4e554b02b812b670ab5e4a27abba5c939bd",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-25b17757b14e60d69ce796dfaf537716e4697155",
+  "source_tag": "production-c8fbd4e554b02b812b670ab5e4a27abba5c939bd",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "83b47af1b913697c61a3975d24b227baec958ebebedb6ef09bafa2fd98b373d8",
+      "sha256": "dc17965cd8d38b62e99da3fb1ee0ca6e5e66093bad4b42be528192eb1909c73d",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "7cb3f40c1b68e1d328435eda8341c28d3cff1d57515e117e6bdc6c01d36ae693",
+      "sha256": "f93fb1657abea3cc6de5f43850bd21ef53eaef0ca02d1eceb7fff7af83d4dc25",
       "size": 942
     },
     {
@@ -11366,8 +11366,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/styles/admin.css",
-      "sha256": "6bd418b0982ee2effcb8849d47a39be3f3f701f9176776a3954a8b05b2e8ad27",
-      "size": 52010
+      "sha256": "c7b1b56ffecceb45e158adbea8036432d4bebc63d2d115138afa98c7703b982b",
+      "size": 52213
     },
     {
       "path": "server/web/classic/src/ztapi/test/referral-vitest.config.mjs",
