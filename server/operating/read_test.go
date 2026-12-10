@@ -34,7 +34,8 @@ func TestOperatingReportSeparatesCashQuotesAndInternalUse(t *testing.T) {
 		{ID: 5, UserID: 702, Delta: -500_000, BalanceBefore: 2_500_000, BalanceAfter: 2_000_000, SourceType: model.BalanceLedgerSourceUsageSettlement, IdempotencyKey: "test-complete", RequestID: "b702-a", CreatedAt: t0},
 	}).Error)
 	require.NoError(t, db.Create(&[]model.AdminAdjustmentFunding{{LedgerID: 1, FundingClass: model.FundingOfflinePaid}, {LedgerID: 2, FundingClass: model.FundingInternalTest}}).Error)
-	require.NoError(t, db.Create(&model.Channel{Id: 2, Name: "pool", ZTAPIFamily: "Yunxin"}).Error)
+	base := "https://ai.yunxinapi.com/hub/"
+	require.NoError(t, db.Create(&model.Channel{Id: 2, Name: "pool", BaseURL: &base, ZTAPIFamily: model.ZTAPIModelFamilyOpenAI}).Error)
 	require.NoError(t, db.Create(&model.ZTAPIModelPriceSource{ID: 1, SourceModel: "request-model", Currency: "CNY", InputPerMillion: "6.63", PlatformCNYPerUnit: "6.63"}).Error)
 	frozen := `{"PriceSourceID":1,"SourceModel":"request-model","Modality":"text"}`
 	dims := `[{"dimension":"input_tokens","units":"1000000"}]`
@@ -59,4 +60,20 @@ func TestOperatingReportSeparatesCashQuotesAndInternalUse(t *testing.T) {
 	require.Nil(t, result.Totals.ActualCostU)
 	require.False(t, result.Coverage.FullSupplierActual)
 	require.Zero(t, result.Coverage.LedgerDiscontinuities)
+}
+
+func TestOperatingSupplierUsesExactTrustedOriginNotModelFamily(t *testing.T) {
+	for origin, want := range map[string]string{
+		"https://ai.yunxinapi.com/hub/":             "Yunxin",
+		"https://www.xcloudtoken.com":               "Xcloud",
+		"https://www.xcloudtoken.com/":              "Xcloud",
+		"https://www.xcloudtoken.com.invalid":       "",
+		"https://ai.yunxinapi.com/hub?proxy=1":      "",
+		"http://www.xcloudtoken.com":                "",
+		"https://www.xcloudtoken.com@proxy.invalid": "",
+		"https://ai.yunxinapi.com/other":            "",
+		"":                                          "",
+	} {
+		require.Equal(t, want, operatingSupplier(origin), origin)
+	}
 }

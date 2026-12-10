@@ -2,10 +2,23 @@ package operating
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/shopspring/decimal"
 )
+
+// A channel's protocol family is unrelated to the company supplying it.
+func operatingSupplier(baseURL string) string {
+	switch strings.TrimRight(strings.TrimSpace(baseURL), "/") {
+	case "https://ai.yunxinapi.com/hub":
+		return "Yunxin"
+	case "https://www.xcloudtoken.com":
+		return "Xcloud"
+	default:
+		return ""
+	}
+}
 
 type frozenPricing struct {
 	PriceSourceID int64

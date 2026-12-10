@@ -108,7 +108,7 @@ func (b *book) read(tx *gorm.DB) error {
 				"cache_write_per_million", "cache_write5m_per_million", "cache_write1h_per_million", "platform_cny_per_unit", "cny_per_usd",
 				"token_price_rules_json", "media_price_contract_json"), &priceSources)
 		},
-		func() error { return load(tx.Select("id", "ztapi_family"), &channels) },
+		func() error { return load(tx.Select("id", "base_url"), &channels) },
 		func() error {
 			return load(tx.Table("usdt_top_up_orders AS u").Select("u.id, u.user_id, u.trade_no, u.credit_units, u.pay_amount_micros, u.settled_at").
 				Joins("JOIN top_ups AS t ON t.id = u.top_up_id AND t.user_id = u.user_id AND t.trade_no = u.trade_no").
@@ -188,13 +188,13 @@ func (b *book) read(tx *gorm.DB) error {
 		s model.ZTAPIRequestSettlement
 		e costEvent
 	}
-	families := make(map[int]string, len(channels))
+	providers := make(map[int]string, len(channels))
 	prices := make(map[int64]*model.ZTAPIModelPriceSource, len(priceSources))
 	supplier := make(map[attemptKey]int, len(attempts))
 	cashSamples := make(map[uint]sampleRow, len(samples))
 	delivered := make(map[string]int64, len(outbox))
 	for _, c := range channels {
-		families[c.Id] = c.ZTAPIFamily
+		providers[c.Id] = operatingSupplier(c.GetBaseURL())
 	}
 	for i := range priceSources {
 		p := &priceSources[i]
@@ -214,13 +214,13 @@ func (b *book) read(tx *gorm.DB) error {
 	requests := make(map[reqKey]final, len(settlements))
 	for _, s := range settlements {
 		ch := supplier[attemptKey{s.ID, s.FinalAttempt}]
-		e := costEvent{model: s.PublicModel, channel: ch, provider: families[ch], amount: s.ChargedQuota}
+		e := costEvent{model: s.PublicModel, channel: ch, provider: providers[ch], amount: s.ChargedQuota}
 		if t := delivered[s.OperationID]; t > 0 {
 			e.posted = time.Unix(t, 0)
 		}
 		var frozen frozenPricing
 		if json.Unmarshal([]byte(s.PriceSnapshotJSON), &frozen) == nil {
-			e.quote = quotedCost(s, prices[frozen.PriceSourceID], families[ch], b.report.Coverage.XcloudCashFactor)
+			e.quote = quotedCost(s, prices[frozen.PriceSourceID], e.provider, b.report.Coverage.XcloudCashFactor)
 		}
 		if sample, exists := cashSamples[s.ID]; exists && sample.ChannelID == ch {
 			u := decimal.NewFromInt(sample.CashMicroU).Shift(-6)
