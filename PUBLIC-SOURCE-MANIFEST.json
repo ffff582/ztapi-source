@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "9c5c2a92866492ebc33751ddc67284a7f5d558f5",
+  "release_commit": "25b17757b14e60d69ce796dfaf537716e4697155",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-9c5c2a92866492ebc33751ddc67284a7f5d558f5",
+  "source_tag": "production-25b17757b14e60d69ce796dfaf537716e4697155",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "49842b7a4513ac4f3ab9c30698e9e0302bf8835e584341c20024a52951762b5b",
+      "sha256": "83b47af1b913697c61a3975d24b227baec958ebebedb6ef09bafa2fd98b373d8",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "faf232c94bca519ff937152e75a9e659c3892cb1fa0c6ec2f3fca97037ca0b36",
+      "sha256": "7cb3f40c1b68e1d328435eda8341c28d3cff1d57515e117e6bdc6c01d36ae693",
       "size": 942
     },
     {
@@ -1456,8 +1456,8 @@
     },
     {
       "path": "server/controller/channel.go",
-      "sha256": "9965bf7a85d727a79344fb7209084d39f2ededdca195e116ec7e5382721fa034",
-      "size": 75006
+      "sha256": "bedf76917a5f23a584d16e891d90877ea4059c0e28c714ab52e37028a3fc9c5a",
+      "size": 75364
     },
     {
       "path": "server/controller/channel_affinity_cache.go",
@@ -1951,13 +1951,13 @@
     },
     {
       "path": "server/controller/ztapi_admin_views.go",
-      "sha256": "05e54e12b44e1d92a800d3acb6f8d8d367aff35b3256ea9f1fdf5ba08a2b9cde",
-      "size": 8930
+      "sha256": "eef9bfd0c5dbe700f5f45812cf8d9c43578d2c504cca6398fe29a96dfb35ac55",
+      "size": 8998
     },
     {
       "path": "server/controller/ztapi_admin_views_test.go",
-      "sha256": "55d5d1f1aab304291968a5844630d87d5bb25135fcbacb85947fad9b216e97e1",
-      "size": 12484
+      "sha256": "ab0aa3b648b1ce7e91c3aa80fa15617ae07fee6f9e027aab0519c97b4b5e00ef",
+      "size": 13285
     },
     {
       "path": "server/controller/ztapi_attempt_billing.go",
@@ -11026,13 +11026,13 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/channels/AdminChannelsPage.jsx",
-      "sha256": "314196999c4d1df874fda89fbad2f4e63c053be3dd006074f01dd8d5485ceb59",
-      "size": 22703
+      "sha256": "1699e5f326ed72fe810939100e306715bf657fcce8df8b9c9df2fb231f443c65",
+      "size": 23552
     },
     {
       "path": "server/web/classic/src/ztapi/features/channels/AdminChannelsPage.test.jsx",
-      "sha256": "47ce1b4e9602d988d638c4bfb3b024f42d99ee1c4f5a82375c25847f1f0d0def",
-      "size": 16799
+      "sha256": "915c2117cd56baedd9fa98e0d008568722a24d815c10ce9751a5c0fc4ae1d8dc",
+      "size": 17472
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/CNYOrdersPage.jsx",

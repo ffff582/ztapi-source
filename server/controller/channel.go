@@ -106,7 +106,22 @@ func ztapiChannelQuery() *gorm.DB {
 		Omit("key", "header_override", "param_override", "other", "other_info", "setting", "settings")
 }
 
+type ztapiChannelListProjection struct {
+	ztapiChannelProjection
+	ztapiAdminChannelMetrics
+}
+
+func projectZTAPIChannelList(c *gin.Context, channels []*model.Channel) []ztapiChannelListProjection {
+	annotated := adminChannelList(c, channels, common.GetTimestamp())
+	result := make([]ztapiChannelListProjection, 0, len(annotated))
+	for _, item := range annotated {
+		result = append(result, ztapiChannelListProjection{projectZTAPIChannel(item.Channel), item.ztapiAdminChannelMetrics})
+	}
+	return result
+}
+
 func GetZTAPIChannels(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	pageInfo := common.GetPageQuery(c)
 	query := ztapiChannelQuery()
 	var total int64
@@ -119,16 +134,13 @@ func GetZTAPIChannels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "无法加载上游渠道。"})
 		return
 	}
-	items := make([]ztapiChannelProjection, 0, len(channels))
-	for _, channel := range channels {
-		items = append(items, projectZTAPIChannel(channel))
-	}
 	common.ApiSuccess(c, gin.H{
-		"items": items, "total": total, "page": pageInfo.GetPage(), "page_size": pageInfo.GetPageSize(),
+		"items": projectZTAPIChannelList(c, channels), "total": total, "page": pageInfo.GetPage(), "page_size": pageInfo.GetPageSize(),
 	})
 }
 
 func SearchZTAPIChannels(c *gin.Context) {
+	c.Header("Cache-Control", "private, no-store")
 	pageInfo := common.GetPageQuery(c)
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	query := ztapiChannelQuery()
@@ -146,12 +158,8 @@ func SearchZTAPIChannels(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "无法搜索上游渠道。"})
 		return
 	}
-	items := make([]ztapiChannelProjection, 0, len(channels))
-	for _, channel := range channels {
-		items = append(items, projectZTAPIChannel(channel))
-	}
 	common.ApiSuccess(c, gin.H{
-		"items": items, "total": total, "page": pageInfo.GetPage(), "page_size": pageInfo.GetPageSize(),
+		"items": projectZTAPIChannelList(c, channels), "total": total, "page": pageInfo.GetPage(), "page_size": pageInfo.GetPageSize(),
 	})
 }
 

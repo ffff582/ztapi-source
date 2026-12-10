@@ -118,6 +118,23 @@ func TestSupplementalAdminChannelPublishedModelsAndObservedSuccess(t *testing.T)
 	require.Equal(t, float64(0), byID[empty.Id]["active_online_model_count"])
 	require.Contains(t, byID[empty.Id], "success_rate_24h")
 	require.Nil(t, byID[empty.Id]["success_rate_24h"])
+	for _, path := range []string{"/api/channel/ztapi/", "/api/channel/ztapi/search?keyword=supp-live"} {
+		scoped := performChannelRequest(t, engine, http.MethodGet, path, admin, token, "", "")
+		require.Equal(t, "private, no-store", scoped.Header().Get("Cache-Control"))
+		require.NotContains(t, scoped.Body.String(), "supp-secret")
+		matched := false
+		for _, row := range supplementalAdminItems(t, scoped) {
+			if row["id"] != float64(channel.Id) {
+				continue
+			}
+			matched = true
+			require.Equal(t, "********", row["key"])
+			require.Equal(t, byID[channel.Id]["success_rate_24h"], row["success_rate_24h"])
+			require.Equal(t, byID[channel.Id]["active_online_model_count"], row["active_online_model_count"])
+			require.Equal(t, cost, row["current_cost"])
+		}
+		require.True(t, matched, path)
+	}
 }
 
 func TestSupplementalAdminLogExactAccountAndVerifiedAmounts(t *testing.T) {

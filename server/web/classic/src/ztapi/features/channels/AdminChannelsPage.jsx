@@ -327,6 +327,7 @@ export default function AdminChannelsPage({ canWrite = false, canViewProcurement
   const [channels, setChannels] = useState([]);
   const [query, setQuery] = useState('');
   const [channelStatus, setChannelStatus] = useState('active');
+  const [dailyCosts, setDailyCosts] = useState({});
   const [pagination, setPagination] = useState({ keyword: '', page: 1, total: 0 });
   const [status, setStatus] = useState('loading');
   const [notice, setNotice] = useState('');
@@ -362,6 +363,24 @@ export default function AdminChannelsPage({ canWrite = false, canViewProcurement
       editGeneration.current += 1;
     };
   }, [load]);
+
+  useEffect(() => {
+    if (!canViewProcurement) {
+      setDailyCosts({});
+      return;
+    }
+    let cancelled = false;
+    adminRequest({ method: 'GET', url: '/api/admin/operating-pnl?period=today' })
+      .then((result) => {
+        if (cancelled) return;
+        const rows = Array.isArray(result?.by_channel) ? result.by_channel : [];
+        setDailyCosts(Object.fromEntries(rows.map((row) => [row.channel_id, row])));
+      })
+      .catch(() => {
+        if (!cancelled) setDailyCosts({});
+      });
+    return () => { cancelled = true; };
+  }, [canViewProcurement]);
 
   const visibleChannels = channels.filter((channel) =>
     channelStatus === 'all' || (channelStatus === 'active' ? channel.status === 1 : channel.status !== 1),
@@ -642,7 +661,8 @@ export default function AdminChannelsPage({ canWrite = false, canViewProcurement
                 <small>在售模型 {formatMetric(channel.active_online_model_count)}</small>
                 {canViewProcurement ? (
                   <details className='ztapi-row-metrics'>
-                    <summary>渠道成本</summary>
+                    <summary>今日报价成本 {formatMetric(dailyCosts[channel.id]?.quoted_cost_u, 'U')}</summary>
+                    <small>今日已对凭证成本 {formatMetric(dailyCosts[channel.id]?.supplier_sample_cost_u, 'U')}（仅已匹配样本）</small>
                     <small>已核单位成本 {formatMetric(channel.current_cost?.verified_unit_cost_u, 'U')}</small>
                     {Object.entries(channel.current_cost?.estimated_base_prices ?? {}).map(([model, quote]) => (
                       <small key={model}>{model} 报价成本：输入 {formatMetric(quote?.input?.cost_u_per_million)} / 输出 {formatMetric(quote?.output?.cost_u_per_million)} U / 百万 Token</small>

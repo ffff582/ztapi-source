@@ -122,6 +122,10 @@ func adminSnapshotMatches(config model.ZTAPIModelConfig, snapshot model.ZTAPIMod
 
 type ztapiAdminChannelListItem struct {
 	*model.Channel
+	ztapiAdminChannelMetrics
+}
+
+type ztapiAdminChannelMetrics struct {
 	ActiveOnlineModelCount *int                   `json:"active_online_model_count"`
 	SuccessSampleCount24h  *int64                 `json:"success_sample_count_24h"`
 	SuccessRate24h         *float64               `json:"success_rate_24h"`

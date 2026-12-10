@@ -86,6 +86,17 @@ describe('AdminChannelsPage', () => {
     expect(screen.getByText('禁用的备用线路')).toBeVisible();
   });
 
+  it('shows the quote separately from matched supplier debits for finance users', async () => {
+    adminRequest.mockResolvedValueOnce(listResponse()).mockResolvedValueOnce({
+      by_channel: [{ channel_id: channelFixture.id, quoted_cost_u: '1.23', supplier_sample_cost_u: '0.45' }],
+    });
+    render(<AdminChannelsPage canViewProcurement />);
+    const summary = await screen.findByText('今日报价成本 1.23 U');
+    fireEvent.click(summary);
+    expect(screen.getByText('今日已对凭证成本 0.45 U（仅已匹配样本）')).toBeVisible();
+    expect(adminRequest).toHaveBeenCalledWith({ method: 'GET', url: '/api/admin/operating-pnl?period=today' });
+  });
+
   it('lists and searches only the intended upstream channel projection', async () => {
     renderPage();
     expect(await screen.findByText('生产 OpenAI')).toBeVisible();
