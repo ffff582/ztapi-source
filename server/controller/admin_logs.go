@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 package controller
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -44,16 +45,17 @@ const (
 var adminAuditActionPattern = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,63}$`)
 
 type adminLogFilter struct {
-	From      int64
-	To        int64
-	Type      int
-	UserID    int
-	Username  string
-	Model     string
-	RequestID string
-	Status    string
-	Action    string
-	Operator  int
+	From       int64
+	To         int64
+	Type       int
+	UserID     int
+	Username   string
+	AccountIDs []int
+	Model      string
+	RequestID  string
+	Status     string
+	Action     string
+	Operator   int
 }
 
 type adminRequestLogRow struct {
@@ -61,6 +63,7 @@ type adminRequestLogRow struct {
 	CreatedAt         int64  `gorm:"column:created_at"`
 	Type              int    `gorm:"column:type"`
 	UserID            int    `gorm:"column:user_id"`
+	ChannelID         int    `gorm:"column:channel_id"`
 	Username          string `gorm:"column:username"`
 	ModelName         string `gorm:"column:model_name"`
 	RequestID         string `gorm:"column:request_id"`
@@ -97,6 +100,8 @@ type adminRequestLogResponse struct {
 	TotalTokens       int                            `json:"total_tokens"`
 	Quota             int                            `json:"quota"`
 	BilledAmount      float64                        `json:"billed_amount"`
+	SoldU             *string                        `json:"sold_u"`
+	Procurement       *adminRequestProcurement       `json:"procurement,omitempty"`
 	Metadata          *adminRequestReasoningMetadata `json:"metadata,omitempty"`
 }
 
@@ -123,13 +128,14 @@ type adminAuditLogResponse struct {
 }
 
 func GetAdminRequestLogs(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	filter, err := parseAdminRequestLogFilter(c)
 	if err != nil {
 		writeAdminLogInputError(c, err)
 		return
 	}
 	pageInfo := boundedAdminPage(c)
-	items, total, err := loadAdminRequestLogs(filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	items, total, err := loadAdminRequestLogs(c.Request.Context(), filter, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), true, canReadAdminProcurement(c))
 	if err != nil {
 		writeAdminLogQueryError(c)
 		return
@@ -140,12 +146,13 @@ func GetAdminRequestLogs(c *gin.Context) {
 }
 
 func ExportAdminRequestLogs(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	filter, err := parseAdminRequestLogFilter(c)
 	if err != nil {
 		writeAdminLogInputError(c, err)
 		return
 	}
-	items, _, err := loadAdminRequestLogs(filter, 0, adminLogCSVLimit)
+	items, _, err := loadAdminRequestLogs(c.Request.Context(), filter, 0, adminLogCSVLimit, false, false)
 	if err != nil {
 		writeAdminLogQueryError(c)
 		return
@@ -241,6 +248,16 @@ func parseAdminRequestLogFilter(c *gin.Context) (adminLogFilter, error) {
 	if value := strings.TrimSpace(c.Query("username")); value != "" {
 		filter.Username = value
 	}
+	value, err := adminLogExactAccountHeader(c)
+	if err != nil {
+		return filter, err
+	}
+	if value != "" {
+		filter.AccountIDs, err = resolveAdminRequestLogAccount(c, value)
+		if err != nil {
+			return filter, err
+		}
+	}
 	filter.Model = strings.TrimSpace(c.Query("model"))
 	if filter.Model == "" {
 		filter.Model = strings.TrimSpace(c.Query("model_name"))
@@ -313,6 +330,9 @@ func requestLogQuery(filter adminLogFilter) *gorm.DB {
 	if filter.Username != "" {
 		query = query.Where("username = ?", filter.Username)
 	}
+	if filter.AccountIDs != nil {
+		query = query.Where("user_id IN ?", filter.AccountIDs)
+	}
 	if filter.Model != "" {
 		query = query.Where("model_name = ?", filter.Model)
 	}
@@ -322,18 +342,22 @@ func requestLogQuery(filter adminLogFilter) *gorm.DB {
 	return query
 }
 
-func loadAdminRequestLogs(filter adminLogFilter, offset, limit int) ([]adminRequestLogResponse, int64, error) {
-	query := requestLogQuery(filter)
+func loadAdminRequestLogs(ctx context.Context, filter adminLogFilter, offset, limit int, withAmounts, readProcurement bool) ([]adminRequestLogResponse, int64, error) {
+	query := requestLogQuery(filter).WithContext(ctx)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
 	rows := make([]adminRequestLogRow, 0)
-	columns := "id, created_at, type, user_id, username, model_name, request_id, upstream_request_id, use_time, prompt_tokens, completion_tokens, quota, other"
+	columns := "id, created_at, type, user_id, channel_id, username, model_name, request_id, upstream_request_id, use_time, prompt_tokens, completion_tokens, quota, other"
 	if err := query.Select(columns).Order("created_at DESC, id DESC").Offset(offset).Limit(limit).Scan(&rows).Error; err != nil {
 		return nil, 0, err
 	}
 	items := make([]adminRequestLogResponse, 0, len(rows))
+	var amounts map[int]adminRequestAmounts
+	if withAmounts {
+		amounts = loadAdminRequestAmounts(ctx, rows, readProcurement)
+	}
 	for _, row := range rows {
 		billed := 0.0
 		if common.QuotaPerUnit > 0 {
@@ -344,8 +368,12 @@ func loadAdminRequestLogs(filter adminLogFilter, offset, limit int) ([]adminRequ
 			Type: row.Type, UserID: row.UserID, Username: row.Username, Model: row.ModelName,
 			RequestID: row.RequestID, UpstreamRequestID: boundedAuditString(row.UpstreamRequestID, 255), Latency: row.UseTime, PromptTokens: row.PromptTokens,
 			CompletionTokens: row.CompletionTokens, TotalTokens: row.PromptTokens + row.CompletionTokens,
-			Quota: row.Quota, BilledAmount: billed, Metadata: projectAdminRequestReasoningMetadata(row.Other),
+			Quota: row.Quota, BilledAmount: billed, SoldU: amounts[row.ID].sold, Metadata: projectAdminRequestReasoningMetadata(row.Other),
 		})
+		if readProcurement {
+			procurement := amounts[row.ID].procurement
+			items[len(items)-1].Procurement = &procurement
+		}
 	}
 	return items, total, nil
 }
@@ -586,6 +614,10 @@ func neutralizeCSVFormula(value string) string {
 }
 
 func writeAdminLogInputError(c *gin.Context, err error) {
+	if errors.Is(err, errAdminLogAccountLookup) {
+		writeAdminLogQueryError(c)
+		return
+	}
 	c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
 }
 

@@ -198,6 +198,7 @@ try {
       return respond({}, 404);
     });
     await page.goto(`${baseURL}/models`);
+    await page.getByLabel('流程状态筛选').selectOption('all');
     await page
       .getByRole('button', { name: '健康状态 zt-example', exact: true })
       .click();

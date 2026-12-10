@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import AdminApp from '../AdminApp.jsx';
 import { clearAdminSession, setAdminSession } from '../auth/admin-session';
@@ -85,16 +86,26 @@ describe('ZTAPI administration shell', () => {
     expect(screen.queryByRole('link', { name: '客服工单' })).toBeNull();
   });
 
-  it('shows root-only settings and staff navigation to root operators', () => {
+  it('gives root exactly seven entries in three navigation groups', () => {
     renderAdminApp({ role: 100 });
+    const nav = within(screen.getByRole('navigation', { name: '主导航' }));
+    expect(nav.getAllByRole('group').map((group) => group.getAttribute('aria-label'))).toEqual([
+      '日常经营', '业务与客户', '日志与系统',
+    ]);
+    expect(nav.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+      '/overview', '/finance/overview', '/models', '/channels', '/users', '/support/tickets', '/logs',
+    ]);
+  });
 
+  it('exposes the system tabs to root operators', () => {
+    renderAdminApp({ role: 100, path: '/logs' });
     expect(screen.getByRole('link', { name: '系统设置' })).toBeVisible();
     expect(screen.getByRole('link', { name: '员工管理' })).toBeVisible();
     expect(screen.getByRole('link', { name: '审计日志' })).toBeVisible();
   });
 
   it('keeps root-only settings and staff navigation hidden from administrators', () => {
-    renderAdminApp({ role: 10 });
+    renderAdminApp({ role: 10, path: '/logs' });
 
     expect(screen.getByRole('link', { name: '上游渠道' })).toBeVisible();
     expect(screen.getByRole('link', { name: '审计日志' })).toBeVisible();
@@ -106,7 +117,7 @@ describe('ZTAPI administration shell', () => {
     renderAdminApp({ role: 2 });
 
     expect(screen.getByRole('link', { name: '用户管理' })).toBeVisible();
-    expect(screen.getByRole('link', { name: '操作日志' })).toBeVisible();
+    expect(screen.getByRole('link', { name: '日志与系统' })).toBeVisible();
     expect(screen.queryByRole('link', { name: '财务管理' })).toBeNull();
     expect(screen.queryByRole('link', { name: '审计日志' })).toBeNull();
     expect(screen.getByRole('link', { name: '客服工单' })).toHaveAttribute('href', '/support/tickets');
@@ -187,7 +198,7 @@ describe('ZTAPI administration shell', () => {
     fireEvent.keyDown(drawer, { key: 'Tab', shiftKey: true });
     expect(
       screen
-        .getAllByRole('link', { name: '审计日志' })
+        .getAllByRole('link', { name: '日志与系统' })
         .find((link) => drawer.contains(link)),
     ).toHaveFocus();
 
@@ -263,6 +274,48 @@ describe('ZTAPI administration shell', () => {
     renderAdminApp({ role: 3, path: '/channels' });
 
     expect(screen.getByRole('alert')).toHaveTextContent('无权访问此页面');
+  });
+
+  it.each([
+    '/overview', '/channels', '/models', '/pricing', '/users', '/finance/overview',
+    '/finance/orders', '/finance/cny-orders', '/finance/referrals',
+    '/finance/referrals/withdrawals', '/finance/ledger', '/finance/reconciliation',
+    '/finance/watched-addresses', '/support/tickets', '/logs', '/audit', '/staff', '/settings',
+  ])('retains the protected deep link %s', (path) => {
+    fetch.mockImplementation(() => new Promise(() => {}));
+    renderAdminApp({ role: 100, path });
+    expect(screen.getByRole('main')).toBeVisible();
+    expect(within(screen.getByRole('navigation', { name: '主导航' }))
+      .getAllByRole('link').filter((link) => link.getAttribute('aria-current') === 'page')).toHaveLength(1);
+    expect(window.location.pathname).toBe(path);
+  });
+
+  it('keeps the five finance tabs and reaches the original CNY deep route', () => {
+    fetch.mockImplementation(() => new Promise(() => {}));
+    renderAdminApp({ role: 100, path: '/finance/overview' });
+    const tabs = within(screen.getByRole('navigation', { name: '财务分栏' }));
+    expect(tabs.getAllByRole('link').map((tab) => tab.textContent)).toEqual([
+      '盈亏与毛利总表', 'USDT 充值与收款', '返利与提现', '客户资金流水', '法定审计与底层排障',
+    ]);
+    fireEvent.click(tabs.getByRole('link', { name: '法定审计与底层排障' }));
+    fireEvent.click(screen.getByRole('link', { name: '人民币订单' }));
+    expect(window.location.pathname).toBe('/finance/cny-orders');
+    expect(screen.getByRole('link', { name: '法定审计与底层排障' })).toHaveAttribute('aria-current', 'page');
+  });
+
+  it.each(['/finance/referrals', '/finance/referrals/withdrawals', '/staff', '/settings'])(
+    'denies administrator access to root-only route %s', (path) => {
+      renderAdminApp({ role: 10, path });
+      expect(screen.getByRole('alert')).toHaveTextContent('无权访问此页面');
+      expect(screen.queryByRole('main')).toBeNull();
+    },
+  );
+
+  it('does not turn a finance tab or query parameter into referral permission', () => {
+    fetch.mockImplementation(() => new Promise(() => {}));
+    renderAdminApp({ role: 3, path: '/finance/overview?view=referrals' });
+    expect(screen.queryByRole('link', { name: '返利与提现' })).toBeNull();
+    expect(fetch.mock.calls.some(([url]) => /referrals|withdrawals/.test(String(url)))).toBe(false);
   });
 
   it('renders a compact not-found page for unknown routes', () => {

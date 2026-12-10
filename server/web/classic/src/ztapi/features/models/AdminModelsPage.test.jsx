@@ -119,9 +119,42 @@ function installReadMocks(items = [modelFixture], detail = items[0]) {
   });
 }
 
+function renderCandidates(props = { canWrite: true }) {
+  render(<AdminModelsPage {...props} />);
+  fireEvent.change(screen.getByLabelText('流程状态筛选'), { target: { value: 'all' } });
+}
+
 describe('AdminModelsPage evidence workflow', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(cleanup);
+
+  it('starts with published models and lets operators reveal candidates', async () => {
+    installReadMocks([modelFixture, { ...verifiedFixture, id: 18, published: true }]);
+    render(<AdminModelsPage />);
+    const table = within(await screen.findByRole('table', { name: '模型上线证据列表' }));
+    expect(table.getByText('zt-gpt-fast')).toBeVisible();
+    expect(screen.getByLabelText('流程状态筛选')).toHaveValue('published');
+    expect(screen.queryByText('尚未设置公开名称')).toBeNull();
+    fireEvent.change(screen.getByLabelText('流程状态筛选'), { target: { value: 'all' } });
+    expect(screen.getByText('尚未设置公开名称')).toBeVisible();
+  });
+
+  it('uses the frozen referral margin percentage, not the bonus margin amount', async () => {
+    installReadMocks([{
+      ...verifiedFixture,
+      published: true,
+      frozen_pricing: {
+        basis: 'frozen_quote_not_actual',
+        input: { gross_after_5pct_referral_pct: '0', gross_after_5pct_credit_bonus_u_per_million: '1.25' },
+        output: { gross_after_5pct_referral_pct: null, gross_after_5pct_credit_bonus_u_per_million: '2.85' },
+      },
+    }]);
+    render(<AdminModelsPage canViewProcurement />);
+    fireEvent.click(await screen.findByText('冻结报价'));
+    expect(screen.getByText('扣 5% 返利后报价毛利率 0%')).toBeVisible();
+    expect(screen.getByText('扣 5% 返利后报价毛利率 未核')).toBeVisible();
+    expect(screen.queryByText(/赠额后报价毛利/)).toBeNull();
+  });
 
   it('shows workflow states, provider/protocol filters, blockers, and audit history', async () => {
     const claude = {
@@ -134,7 +167,7 @@ describe('AdminModelsPage evidence workflow', () => {
       provider_family: 'anthropic',
     };
     installReadMocks([modelFixture, claude]);
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
 
     const table = await screen.findByRole('table', {
       name: '模型上线证据列表',
@@ -160,7 +193,7 @@ describe('AdminModelsPage evidence workflow', () => {
 
   it('keeps the whole evidence workflow read-only without model.write', async () => {
     installReadMocks();
-    render(<AdminModelsPage canWrite={false} />);
+    renderCandidates({ canWrite: false });
 
     expect(await screen.findByText('只读权限')).toBeVisible();
     expect(screen.queryByRole('button', { name: /配置/ })).toBeNull();
@@ -202,7 +235,7 @@ describe('AdminModelsPage evidence workflow', () => {
       }
       return fallback(request);
     });
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
 
     const button = await screen.findByRole('button', {
       name: '媒体证据 zt-image-pro',
@@ -234,7 +267,7 @@ describe('AdminModelsPage evidence workflow', () => {
       }
       return fallback(request);
     });
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
     await screen.findByText('gpt-4.1-mini');
     fireEvent.click(screen.getByRole('button', { name: '配置 gpt-4.1-mini' }));
 
@@ -307,7 +340,7 @@ describe('AdminModelsPage evidence workflow', () => {
         return Promise.resolve(current);
       return fallback(request);
     });
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
     await screen.findByRole('button', { name: '配置 zt-gpt-fast' });
     fireEvent.click(screen.getByRole('button', { name: '配置 zt-gpt-fast' }));
     const dialog = await screen.findByRole('dialog', {
@@ -380,7 +413,7 @@ describe('AdminModelsPage evidence workflow', () => {
         return Promise.resolve(current);
       return fallback(request);
     });
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
     await screen.findByRole('button', { name: '配置 zt-gpt-fast' });
     fireEvent.click(screen.getByRole('button', { name: '配置 zt-gpt-fast' }));
     const dialog = await screen.findByRole('dialog', {
@@ -447,7 +480,7 @@ describe('AdminModelsPage evidence workflow', () => {
       }
       return fallback(request);
     });
-    render(<AdminModelsPage canWrite />);
+    renderCandidates();
     await screen.findByRole('button', { name: '配置 zt-gpt-fast' });
     fireEvent.click(screen.getByRole('button', { name: '配置 zt-gpt-fast' }));
     const dialog = await screen.findByRole('dialog', {

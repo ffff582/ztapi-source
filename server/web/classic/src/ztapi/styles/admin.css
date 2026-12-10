@@ -56,8 +56,18 @@ select {
 }
 .ztapi-admin-navigation {
   display: grid;
-  gap: 2px;
+  gap: 14px;
   padding: 4px 10px;
+}
+.ztapi-admin-nav-group {
+  display: grid;
+  gap: 2px;
+}
+.ztapi-admin-nav-group-label {
+  padding: 4px 10px;
+  color: #617083;
+  font-size: 12px;
+  font-weight: 600;
 }
 .ztapi-admin-nav-link {
   display: flex;
@@ -188,6 +198,35 @@ select {
   min-height: 100vh;
   margin-left: 240px;
   padding: 80px 32px 32px;
+}
+.ztapi-section-tabs,
+.ztapi-section-subnav {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 14px;
+  margin: 0 0 14px;
+  border-bottom: 1px solid #dce2e8;
+}
+.ztapi-section-tabs a,
+.ztapi-section-subnav a {
+  padding: 9px 2px;
+  border-bottom: 2px solid transparent;
+  color: #4e5e6f;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.ztapi-section-tabs a:hover,
+.ztapi-section-subnav a:hover,
+.ztapi-section-tabs a[aria-current='page'],
+.ztapi-section-subnav a[aria-current='page'] {
+  color: #075d7d;
+  border-bottom-color: #087ea4;
+}
+.ztapi-section-subnav {
+  margin-top: -8px;
 }
 .ztapi-admin-page,
 .ztapi-admin-not-found,
@@ -1171,6 +1210,8 @@ select {
   color: #425264;
   font-size: 13px;
 }
+.ztapi-user-inline-form select,
+.ztapi-user-modal select,
 .ztapi-user-inline-form textarea,
 .ztapi-user-modal textarea,
 .ztapi-user-modal input,
@@ -1251,13 +1292,13 @@ select {
   color: #7a8795;
   font-size: 12px;
 }
-@media (max-width: 900px) {
+@media (max-width: 1024px) {
   .ztapi-user-row {
     grid-template-columns:
-      minmax(160px, 1.3fr) 88px 70px minmax(100px, 0.8fr)
+      minmax(100px, 1.3fr) 60px 70px minmax(100px, 0.8fr)
       40px;
   }
-  .ztapi-user-row > :nth-child(4) {
+  .ztapi-user-row > :nth-child(3) {
     display: none;
   }
 }
@@ -1273,7 +1314,7 @@ select {
     padding: 12px;
   }
   .ztapi-user-row > :nth-child(2),
-  .ztapi-user-row > :nth-child(3),
+  .ztapi-user-row > :nth-child(4),
   .ztapi-user-row > :nth-child(5),
   .ztapi-staff-row > :nth-child(2) {
     grid-column: 1;
@@ -1294,6 +1335,64 @@ select {
     grid-column: 2;
   }
 }
+
+.ztapi-list-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+.ztapi-list-filters form {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 440px;
+  margin: 0;
+}
+.ztapi-list-filters > select {
+  min-height: 38px;
+  padding: 0 9px;
+  border: 1px solid #bfc9d4;
+  border-radius: 6px;
+  background: #fff;
+  color: #263747;
+  font-size: 13px;
+}
+.ztapi-funding-badge {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  color: #4e5e6f;
+  background: #edf1f4;
+  font-size: 12px;
+}
+.ztapi-funding-badge.is-offline_paid { color: #16553d; background: #e4f4eb; }
+.ztapi-funding-badge.is-free_grant { color: #105674; background: #e5f4fa; }
+.ztapi-funding-badge.is-internal_test { color: #57417b; background: #efebfa; }
+.ztapi-funding-badge.is-unclassified { color: #7b5016; background: #fff2d8; }
+.ztapi-row-note,
+.ztapi-row-metrics small {
+  display: block;
+  margin-top: 2px;
+  color: #546677;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.ztapi-row-metrics {
+  min-width: 0;
+  color: #445160;
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ztapi-row-metrics summary {
+  color: #075d7d;
+  cursor: pointer;
+}
+.ztapi-row-metrics dl { margin: 6px 0 0; }
+.ztapi-row-metrics dl > div + div { margin-top: 6px; }
+.ztapi-row-metrics dt { font-weight: 600; }
+.ztapi-row-metrics dd { margin: 0; }
 
 .ztapi-model-heading {
   display: flex;
@@ -1628,13 +1727,25 @@ select {
   background: #ffffff;
 }
 @media (max-width: 1100px) {
-  .ztapi-model-row {
+  .ztapi-model-row,
+  .ztapi-model-table.is-readonly .ztapi-model-row {
     grid-template-columns:
       minmax(150px, 1.2fr) 70px minmax(110px, 0.8fr)
       minmax(140px, 1fr) 76px 34px;
   }
-  .ztapi-model-row > :nth-child(5) {
+  .ztapi-model-table.is-readonly .ztapi-model-row {
+    grid-template-columns:
+      minmax(150px, 1.2fr) 70px minmax(110px, 0.8fr)
+      minmax(140px, 1fr) 76px;
+  }
+  .ztapi-model-table-head > :nth-child(5) {
     display: none;
+  }
+  .ztapi-model-row > .ztapi-model-prices {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 760px) {
@@ -1677,6 +1788,10 @@ select {
   .ztapi-model-row > :last-child {
     grid-column: 2;
     grid-row: 1;
+  }
+  .ztapi-model-row > .ztapi-model-prices {
+    grid-column: 1 / -1;
+    grid-row: auto;
   }
   .ztapi-model-dialog {
     width: min(100%, 560px);
@@ -2033,8 +2148,14 @@ select {
       minmax(170px, 1.3fr) minmax(120px, 0.8fr)
       82px minmax(100px, 0.7fr) minmax(160px, 1.1fr) 34px;
   }
-  .ztapi-model-evidence-row > :nth-child(5) {
+  .ztapi-model-evidence-row.ztapi-model-table-head > :nth-child(5) {
     display: none;
+  }
+  .ztapi-model-evidence-row > .ztapi-model-prices {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }
 @media (max-width: 1024px) {
@@ -2124,6 +2245,10 @@ select {
   align-items: end;
   gap: 12px;
 }
+.ztapi-ops-filters.ztapi-log-filters {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr));
+  gap: 8px;
+}
 .ztapi-ops-filters label,
 .ztapi-settings-section label,
 .ztapi-ops-dialog label {
@@ -2156,10 +2281,92 @@ select {
   cursor: pointer;
 }
 .ztapi-ops-primary:disabled,
+.ztapi-ops-actions button:disabled,
 .ztapi-settings-section button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
+
+.ztapi-pnl {
+  margin-bottom: 24px;
+  gap: 12px;
+}
+.ztapi-overview .ztapi-pnl { margin-top: 16px; }
+.ztapi-pnl h1,
+.ztapi-pnl h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.ztapi-pnl h1 { font-size: 22px; }
+.ztapi-pnl .ztapi-ops-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  font-size: 13px;
+}
+.ztapi-pnl .ztapi-ops-actions a { color: #075d7d; }
+.ztapi-pnl-muted {
+  color: #546677;
+  font-size: 13px;
+}
+.ztapi-pnl-section {
+  min-width: 0;
+  padding-top: 12px;
+  border-top: 1px solid #dce2e8;
+}
+.ztapi-pnl-section-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 12px;
+}
+.ztapi-pnl > .ztapi-user-secondary-button,
+.ztapi-pnl-factor { justify-self: start; }
+.ztapi-pnl-factor { max-width: 100%; }
+.ztapi-pnl-factor input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 9px;
+  border: 1px solid #bfc9d4;
+  border-radius: 6px;
+  background: #fff;
+  color: #172033;
+}
+.ztapi-pnl-metrics,
+.ztapi-pnl-coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 1px;
+  margin: 0;
+  border: 1px solid #dce2e8;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #dce2e8;
+}
+.ztapi-pnl-metrics > div,
+.ztapi-pnl-coverage > div {
+  min-width: 0;
+  padding: 9px 11px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.ztapi-pnl-metrics dt,
+.ztapi-pnl-coverage dt {
+  color: #546677;
+  font-size: 12px;
+}
+.ztapi-pnl-metrics dd,
+.ztapi-pnl-coverage dd {
+  margin: 4px 0 0;
+  font-size: 15px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.ztapi-pnl-table .ztapi-ops-table { min-width: 720px; }
+.ztapi-pnl-table td,
+.ztapi-pnl-table th:not(:first-child) { text-align: right; }
 .ztapi-ops-table-wrap {
   max-width: 100%;
   overflow-x: auto;

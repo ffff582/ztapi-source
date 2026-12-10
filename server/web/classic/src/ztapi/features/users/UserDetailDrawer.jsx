@@ -17,12 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import React, { useCallback, useEffect, useState } from 'react';
-import { KeyRound, ScrollText, WalletCards, X } from 'lucide-react';
+import { KeyRound, Pencil, ScrollText, WalletCards, X } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { adminRequest } from '../../auth/admin-session.js';
 import { formatU, useQuotaPerUnit } from '../../quota.jsx';
 import BalanceAdjustmentDialog from './BalanceAdjustmentDialog.jsx';
 import PasswordResetDialog from './PasswordResetDialog.jsx';
+import { FundingBadge, FundingSelect, isFundingKind } from './funding-kind.jsx';
 
 const roleLabels = {
   1: '普通用户',
@@ -43,6 +44,7 @@ export default function UserDetailDrawer({
   canAdjustBalance = false,
   canChangeStaffStatus = false,
   canChangeStatus = false,
+  canEditFundingKind = false,
   canResetPassword = false,
   canViewLedger = false,
   canViewLogs = false,
@@ -62,6 +64,8 @@ export default function UserDetailDrawer({
   const [statusFormOpen, setStatusFormOpen] = useState(false);
   const [statusReason, setStatusReason] = useState('');
   const [savingStatus, setSavingStatus] = useState(false);
+  const [fundingEdit, setFundingEdit] = useState(null);
+  const [savingFunding, setSavingFunding] = useState(false);
 
   const load = useCallback(async () => {
     setStatus('loading');
@@ -119,6 +123,27 @@ export default function UserDetailDrawer({
   const reloadAfterBalance = async () => {
     await load();
     await onChanged?.();
+  };
+
+  const changeFundingKind = async (event) => {
+    event.preventDefault();
+    if (savingFunding || !isFundingKind(fundingEdit) || fundingEdit === user.funding_kind) return;
+    setSavingFunding(true);
+    setError('');
+    try {
+      await adminRequest({
+        method: 'PATCH',
+        url: `/api/admin/users/${user.id}/funding-kind`,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ funding_kind: fundingEdit }),
+      });
+      setFundingEdit(null);
+      await reloadAfterBalance();
+    } catch {
+      setError('资金性质修改失败。');
+    } finally {
+      setSavingFunding(false);
+    }
   };
 
   return (
@@ -188,6 +213,10 @@ export default function UserDetailDrawer({
                 <dd>{user.group}</dd>
               </div>
               <div>
+                <dt>资金性质</dt>
+                <dd><FundingBadge kind={user.funding_kind} /></dd>
+              </div>
+              <div>
                 <dt>余额</dt>
                 <dd>{formatU(user.quota, quotaPerUnit)}</dd>
               </div>
@@ -209,7 +238,7 @@ export default function UserDetailDrawer({
             ) : null}
 
             <div className='ztapi-user-actions'>
-              {canAdjustBalance ? (
+              {canAdjustBalance && (user.role === 1 || canChangeStaffStatus) ? (
                 <button
                   type='button'
                   className='ztapi-user-primary-button'
@@ -217,6 +246,17 @@ export default function UserDetailDrawer({
                 >
                   <WalletCards aria-hidden='true' size={16} />
                   调整余额
+                </button>
+              ) : null}
+              {canEditFundingKind && (user.role === 1 || canChangeStaffStatus) ? (
+                <button
+                  type='button'
+                  className='ztapi-user-secondary-button'
+                  onClick={() => setFundingEdit(isFundingKind(user.funding_kind) ? user.funding_kind : '')}
+                  disabled={fundingEdit !== null}
+                >
+                  <Pencil aria-hidden='true' size={15} />
+                  编辑资金性质
                 </button>
               ) : null}
               {canResetPassword && (user.role === 1 || canChangeStaffStatus) ? (
@@ -250,6 +290,23 @@ export default function UserDetailDrawer({
               ) : null}
             </div>
 
+            {fundingEdit !== null && canEditFundingKind && (user.role === 1 || canChangeStaffStatus) ? (
+              <form className='ztapi-user-inline-form' onSubmit={changeFundingKind}>
+                <label>
+                  <span>资金性质</span>
+                  <FundingSelect emptyLabel='选择资金性质' value={fundingEdit} required
+                    disabled={savingFunding} onChange={(event) => setFundingEdit(event.target.value)} />
+                </label>
+                <div>
+                  <button type='button' className='ztapi-user-secondary-button'
+                    disabled={savingFunding} onClick={() => setFundingEdit(null)}>取消</button>
+                  <button type='submit' className='ztapi-user-primary-button'
+                    disabled={savingFunding || !isFundingKind(fundingEdit) || fundingEdit === user.funding_kind}>
+                    {savingFunding ? '正在保存...' : '保存资金性质'}
+                  </button>
+                </div>
+              </form>
+            ) : null}
             {issuedPassword ? (
               <p role='status' className='ztapi-user-issued-password'>
                 新密码已生效：<code>{issuedPassword}</code>
@@ -306,6 +363,7 @@ export default function UserDetailDrawer({
                           {formatU(entry.balance_after, quotaPerUnit)}
                         </span>
                         <p>{entry.reason}</p>
+                        {entry.funding_kind ? <FundingBadge kind={entry.funding_kind} /> : null}
                         <time>{formatTime(entry.created_at)}</time>
                       </article>
                     ))}

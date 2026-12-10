@@ -337,6 +337,7 @@ describe('ModelHealthDialog', () => {
       return Promise.resolve({ items: [model] });
     });
     render(<AdminModelsPage canWrite={false} />);
+    fireEvent.change(screen.getByLabelText('流程状态筛选'), { target: { value: 'all' } });
     const action = await screen.findByRole('button', {
       name: '健康状态 zt-example',
     });

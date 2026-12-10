@@ -16,6 +16,7 @@ import React, {
 } from 'react';
 import { Activity, FileImage, History, Pencil, Search } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
+import { formatMetric } from '../../format-metric.js';
 import ModelWorkflowDialog from './ModelWorkflowDialog.jsx';
 import ModelHealthDialog from './ModelHealthDialog.jsx';
 import MediaContractDialog from './MediaContractDialog.jsx';
@@ -54,7 +55,7 @@ function blockerSummary(model) {
     : `${first}，另有 ${blockers.length - 1} 项`;
 }
 
-function ModelRow({ canWrite, model, onEdit, onHealth, onMedia }) {
+function ModelRow({ canWrite, canViewProcurement, model, onEdit, onHealth, onMedia }) {
   const state = workflowState(model);
   return (
     <div className='ztapi-model-row ztapi-model-evidence-row' role='row'>
@@ -102,14 +103,37 @@ function ModelRow({ canWrite, model, onEdit, onHealth, onMedia }) {
         }
       >
         {routeText(model)}
+        {Array.isArray(model.allowed_channel_ids) && model.allowed_channel_ids.length ? (
+          <small className='ztapi-row-note'>{model.allowed_channel_ids.map((id) => `#${id}`).join('、')}</small>
+        ) : null}
       </span>
-      <span role='cell' className='ztapi-model-prices'>
+      <div role='cell' className='ztapi-model-prices'>
         {model.modality === 'image' || model.modality === 'video'
           ? '按规格计费'
           : `输入 ${model.input_price_per_million || '—'} / 输出 ${
               model.output_price_per_million || '—'
             }`}
-      </span>
+        {canViewProcurement && model.published ? (
+          <details className='ztapi-row-metrics'>
+            <summary>冻结报价</summary>
+            {model.frozen_pricing?.basis === 'frozen_quote_not_actual' ? (
+              <dl>
+                {[['input', '输入'], ['output', '输出']].map(([key, label]) => {
+                  const rates = model.frozen_pricing[key];
+                  return (
+                    <div key={key}>
+                      <dt>{label}（U / 百万 Token）</dt>
+                      <dd>报价成本 {formatMetric(rates?.cost_u_per_million)}</dd>
+                      <dd>售价 {formatMetric(rates?.sale_u_per_million)}</dd>
+                      <dd>扣 5% 返利后报价毛利率 {formatMetric(rates?.gross_after_5pct_referral_pct, '%')}</dd>
+                    </div>
+                  );
+                })}
+              </dl>
+            ) : <small>未核</small>}
+          </details>
+        ) : null}
+      </div>
       <span
         role='cell'
         className='ztapi-model-blocker-summary'
@@ -142,13 +166,13 @@ function formatAuditTime(timestamp) {
   }).format(new Date(Number(timestamp) * 1000));
 }
 
-export default function AdminModelsPage({ canWrite = false }) {
+export default function AdminModelsPage({ canWrite = false, canViewProcurement = false }) {
   const [models, setModels] = useState([]);
   const [auditEvents, setAuditEvents] = useState([]);
   const [query, setQuery] = useState('');
   const [provider, setProvider] = useState('all');
   const [protocol, setProtocol] = useState('all');
-  const [workflow, setWorkflow] = useState('all');
+  const [workflow, setWorkflow] = useState('published');
   const [status, setStatus] = useState('loading');
   const [notice, setNotice] = useState('');
   const [dialog, setDialog] = useState(null);
@@ -287,7 +311,6 @@ export default function AdminModelsPage({ canWrite = false }) {
       <header className='ztapi-model-heading'>
         <div>
           <h1 id='ztapi-model-title'>模型上线管理</h1>
-          <p>模型必须按发现、映射、定价、验证、发布的证据链逐步上线。</p>
         </div>
         {canWrite ? null : (
           <span className='ztapi-model-readonly'>只读权限</span>
@@ -407,6 +430,7 @@ export default function AdminModelsPage({ canWrite = false }) {
               key={model.id}
               model={model}
               canWrite={canWrite}
+              canViewProcurement={canViewProcurement}
               onEdit={openWorkflow}
               onHealth={(value, returnFocusTo) =>
                 setHealthDialog({ value, returnFocusTo })

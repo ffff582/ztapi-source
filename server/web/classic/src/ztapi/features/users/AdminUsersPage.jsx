@@ -19,7 +19,9 @@ For commercial licensing, please contact support@quantumnous.com
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Eye, Search, UsersRound } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
+import { formatU, useQuotaPerUnit } from '../../quota.jsx';
 import UserDetailDrawer from './UserDetailDrawer.jsx';
+import { FundingBadge, FundingSelect } from './funding-kind.jsx';
 
 const roleLabels = {
   1: '普通用户',
@@ -33,6 +35,7 @@ export default function AdminUsersPage({
   canAdjustBalance = false,
   canChangeStaffStatus = false,
   canChangeStatus = false,
+  canEditFundingKind = false,
   canResetPassword = false,
   canViewLedger = false,
   canViewLogs = false,
@@ -40,35 +43,43 @@ export default function AdminUsersPage({
   const [users, setUsers] = useState([]);
   const [query, setQuery] = useState('');
   const [activeQuery, setActiveQuery] = useState('');
+  const [fundingKind, setFundingKind] = useState('');
+  const [pageNumber, setPageNumber] = useState(1);
+  const [total, setTotal] = useState(0);
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
   const loadGeneration = useRef(0);
+  const quotaPerUnit = useQuotaPerUnit();
 
   const load = useCallback(async () => {
     const generation = ++loadGeneration.current;
     setStatus('loading');
     setError('');
-    const params = new URLSearchParams({ p: '1', page_size: '20' });
+    const params = new URLSearchParams({ p: String(pageNumber), page_size: '20' });
     if (activeQuery) params.set('keyword', activeQuery);
+    if (fundingKind) params.set('funding_kind', fundingKind);
     try {
       const page = await adminRequest({ url: `/api/admin/users?${params}` });
       if (generation !== loadGeneration.current) return;
       setUsers(page?.items || []);
+      setTotal(page?.total ?? 0);
       setStatus('ready');
     } catch {
       if (generation !== loadGeneration.current) return;
       setError('用户列表加载失败。');
       setStatus('error');
     }
-  }, [activeQuery]);
+  }, [activeQuery, fundingKind, pageNumber]);
 
   useEffect(() => {
     load();
+    return () => { loadGeneration.current += 1; };
   }, [load]);
 
   const search = (event) => {
     event.preventDefault();
+    setPageNumber(1);
     setActiveQuery(query.trim());
   };
 
@@ -84,21 +95,31 @@ export default function AdminUsersPage({
             用户运营
           </span>
           <h1 id='ztapi-users-title'>用户管理</h1>
-          <p>查询账号、处理启停状态，并通过不可变账本调整余额。</p>
         </div>
       </div>
 
-      <form className='ztapi-user-search' role='search' onSubmit={search}>
-        <Search aria-hidden='true' size={17} />
-        <input
-          aria-label='搜索用户'
-          type='search'
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder='账号、邮箱、显示名称或用户 ID'
+      <div className='ztapi-list-filters'>
+        <form className='ztapi-user-search' role='search' onSubmit={search}>
+          <Search aria-hidden='true' size={17} />
+          <input
+            aria-label='搜索用户'
+            type='search'
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder='账号、邮箱、显示名称或用户 ID'
+          />
+          <button type='submit'>搜索</button>
+        </form>
+        <FundingSelect
+          aria-label='资金性质筛选'
+          emptyLabel='全部资金性质'
+          value={fundingKind}
+          onChange={(event) => {
+            setPageNumber(1);
+            setFundingKind(event.target.value);
+          }}
         />
-        <button type='submit'>搜索</button>
-      </form>
+      </div>
 
       {status === 'loading' ? (
         <p role='status' className='ztapi-user-state'>
@@ -116,7 +137,7 @@ export default function AdminUsersPage({
             <span role='columnheader'>用户</span>
             <span role='columnheader'>角色</span>
             <span role='columnheader'>状态</span>
-            <span role='columnheader'>用户组</span>
+            <span role='columnheader'>资金性质</span>
             <span role='columnheader'>余额 / 已用</span>
             <span role='columnheader'>操作</span>
           </div>
@@ -133,9 +154,10 @@ export default function AdminUsersPage({
               >
                 {item.status === 1 ? '启用' : '停用'}
               </span>
-              <span role='cell'>{item.group}</span>
+              <span role='cell'><FundingBadge kind={item.funding_kind} /></span>
               <span role='cell'>
-                {item.quota} / {item.used_quota}
+                {item.quota == null ? '未核' : formatU(item.quota, quotaPerUnit)} /{' '}
+                {item.used_quota == null ? '未核' : formatU(item.used_quota, quotaPerUnit)}
               </span>
               <span role='cell'>
                 <button
@@ -155,6 +177,13 @@ export default function AdminUsersPage({
           ) : null}
         </div>
       ) : null}
+      {status === 'ready' && (total > 20 || pageNumber > 1) ? (
+        <nav className='ztapi-ops-pagination' aria-label='用户列表分页'>
+          <button type='button' disabled={pageNumber === 1} onClick={() => setPageNumber(pageNumber - 1)}>上一页</button>
+          <span>第 {pageNumber} 页 · 共 {total} 条</span>
+          <button type='button' disabled={pageNumber * 20 >= total} onClick={() => setPageNumber(pageNumber + 1)}>下一页</button>
+        </nav>
+      ) : null}
 
       {selectedUserId ? (
         <UserDetailDrawer
@@ -162,6 +191,7 @@ export default function AdminUsersPage({
           canAdjustBalance={canAdjustBalance}
           canChangeStaffStatus={canChangeStaffStatus}
           canChangeStatus={canChangeStatus}
+          canEditFundingKind={canEditFundingKind}
           canResetPassword={canResetPassword}
           canViewLedger={canViewLedger}
           canViewLogs={canViewLogs}

@@ -212,6 +212,9 @@ func setupBalanceLedgerControllerTest(t *testing.T) (*gorm.DB, *gin.Engine) {
 	if err := db.AutoMigrate(&model.User{}, &model.Log{}, &model.BalanceLedger{}); err != nil {
 		t.Fatalf("migrate controller tables: %v", err)
 	}
+	if err := model.MigrateAdminFunding(db); err != nil {
+		t.Fatalf("migrate admin funding tables: %v", err)
+	}
 
 	engine := gin.New()
 	engine.Use(sessions.Sessions("session", cookie.NewStore([]byte("balance-ledger-test"))))

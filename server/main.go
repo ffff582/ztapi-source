@@ -50,17 +50,23 @@ var classicIndexPage []byte
 
 func main() {
 	startTime := time.Now()
+	adminOnly := os.Getenv("ZTAPI_ADMIN_SERVE_ONLY") == "1"
+	if adminOnly && os.Getenv("NODE_TYPE") != "slave" {
+		common.FatalLog("admin-only mode requires NODE_TYPE=slave")
+		return
+	}
 
 	err := InitResources()
 	if err != nil {
 		common.FatalLog("failed to initialize resources: " + err.Error())
 		return
 	}
-	service.EnsureZTAPIUpstreamFXRate()
-	model.RunZTAPIFXInitialRepricing()
-	service.StartZTAPIFXRefreshTask(context.Background())
-	service.StartZTAPIDisplayFXRefreshTask(context.Background())
-
+	if !adminOnly {
+		service.EnsureZTAPIUpstreamFXRate()
+		model.RunZTAPIFXInitialRepricing()
+		service.StartZTAPIFXRefreshTask(context.Background())
+		service.StartZTAPIDisplayFXRefreshTask(context.Background())
+	}
 	common.SysLog("New API " + common.Version + " started")
 	if os.Getenv("GIN_MODE") != "debug" {
 		gin.SetMode(gin.ReleaseMode)
@@ -75,6 +81,11 @@ func main() {
 			common.FatalLog("failed to close database: " + err.Error())
 		}
 	}()
+	if adminOnly {
+		go model.SyncOptions(common.SyncFrequency)
+		serveHTTP(startTime, true)
+		return
+	}
 
 	if common.RedisEnabled {
 		// for compatibility with old versions
@@ -191,7 +202,10 @@ func main() {
 	if err != nil {
 		common.SysError(fmt.Sprintf("start pyroscope error : %v", err))
 	}
+	serveHTTP(startTime, false)
+}
 
+func serveHTTP(startTime time.Time, adminOnly bool) {
 	// Initialize HTTP server
 	server := gin.New()
 	if err := router.ConfigureTrustedProxies(
@@ -201,6 +215,9 @@ func main() {
 	); err != nil {
 		common.FatalLog("failed to configure trusted proxies: " + err.Error())
 		return
+	}
+	if adminOnly {
+		server.Use(adminOnlyHost)
 	}
 	server.Use(gin.CustomRecovery(func(c *gin.Context, err any) {
 		common.SysLog(fmt.Sprintf("panic detected: %v", err))
@@ -246,10 +263,30 @@ func main() {
 	// Log startup success message
 	common.LogStartupSuccess(startTime, port)
 
-	err = server.Run(":" + port)
+	err := server.Run(":" + port)
 	if err != nil {
 		common.FatalLog("failed to start HTTP server: " + err.Error())
 	}
+}
+
+func adminOnlyHost(c *gin.Context) {
+	if !common.IsZTAPIAdminHost(c.Request.Host) || !adminOnlyPath(c.Request.URL.Path) {
+		c.AbortWithStatus(http.StatusNotFound)
+		return
+	}
+	c.Next()
+}
+
+func adminOnlyPath(path string) bool {
+	if path == "/.well-known/source" || path == "/api/status" {
+		return true
+	}
+	for _, prefix := range []string{"/api/admin/", "/api/auth/", "/api/models/ztapi/", "/api/channel/"} {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func InjectUmamiAnalytics() {

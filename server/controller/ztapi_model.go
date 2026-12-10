@@ -198,6 +198,7 @@ func buildZTAPIModelProjection(config *model.ZTAPIModelConfig) (ztapiModelProjec
 }
 
 func GetZTAPIModels(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
 	if err := model.EnsureZTAPIModelConfigsForEnabledAbilities(); err != nil {
 		common.ApiError(c, err)
 		return
@@ -218,14 +219,38 @@ func GetZTAPIModels(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	items := make([]ztapiModelProjection, 0, len(configs))
+	db := model.DB.WithContext(c.Request.Context())
+	snapshots := adminModelSnapshots(db, configs)
+	readCost := canReadAdminProcurement(c)
+	var sources map[int64]model.ZTAPIModelPriceSource
+	if readCost {
+		sourceIDs := make([]int64, 0, len(snapshots))
+		for _, snapshot := range snapshots {
+			if snapshot.PriceSourceID > 0 {
+				sourceIDs = append(sourceIDs, snapshot.PriceSourceID)
+			}
+		}
+		sources = loadAdminFrozenSources(db, sourceIDs)
+	}
+	items := make([]ztapiAdminModelListItem, 0, len(configs))
 	for i := range configs {
 		item, err := buildZTAPIModelProjection(&configs[i])
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		items = append(items, item)
+		listItem := ztapiAdminModelListItem{ztapiModelProjection: item}
+		if readCost {
+			listItem.ztapiAdminFrozenPricingField = &ztapiAdminFrozenPricingField{}
+		}
+		if snapshot := snapshots[configs[i].PublicationSnapshotID]; adminSnapshotMatches(configs[i], snapshot) {
+			listItem.AllowedChannelIDs = snapshot.ChannelIDs()
+			if readCost {
+				listItem.FrozenPricing = adminFrozenBasePricing(sources[snapshot.PriceSourceID], snapshot.ModelConfigID, snapshot.SourceModel,
+					snapshot.TokenPriceRulesJSON, snapshot.InputPricePerMillion, snapshot.OutputPricePerMillion)
+			}
+		}
+		items = append(items, listItem)
 	}
 	common.ApiSuccess(c, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
 }

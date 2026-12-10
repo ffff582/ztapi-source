@@ -135,6 +135,64 @@ describe('AdminLogsPage', () => {
       'ztapi-request-logs.csv',
     );
   });
+
+  it('keeps email out of the URL and exports with the same account and log type', async () => {
+    const keyword = 'alice@example.test';
+    adminRequest.mockResolvedValue(page([]));
+    render(<MemoryRouter><AdminLogsPage /></MemoryRouter>);
+    await screen.findByText('所选范围内没有请求日志。');
+    fireEvent.change(screen.getByLabelText('账号、邮箱或名称'), { target: { value: keyword } });
+    fireEvent.change(screen.getByLabelText('日志类型'), { target: { value: '5' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询日志' }));
+    await waitFor(() => {
+      expect(adminRequest).toHaveBeenCalledWith(expect.objectContaining({
+        headers: { 'X-ZTAPI-Log-User': keyword },
+      }));
+      const params = new URL(adminRequest.mock.lastCall[0].url, 'https://admin.ztapi.vip').searchParams;
+      expect(params.get('type')).toBe('5');
+    });
+    fireEvent.click(screen.getByRole('button', { name: '下载请求日志 CSV' }));
+    expect(adminDownload).toHaveBeenCalledWith(expect.objectContaining({
+      url: expect.stringContaining('type=5'),
+      headers: { 'X-ZTAPI-Log-User': keyword },
+    }), 'ztapi-request-logs.csv');
+  });
+
+  it('uses the URL-safe UTF-8 header for internationalized email addresses', async () => {
+    adminRequest.mockResolvedValue(page([]));
+    render(<MemoryRouter><AdminLogsPage /></MemoryRouter>);
+    await screen.findByText('所选范围内没有请求日志。');
+    fireEvent.change(screen.getByLabelText('账号、邮箱或名称'), { target: { value: '用户@example.test' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询日志' }));
+    await waitFor(() => expect(adminRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      url: expect.stringMatching(/^\/api\/admin\/request-logs\?/),
+      headers: { 'X-ZTAPI-Log-User-B64': '55So5oi3QGV4YW1wbGUudGVzdA' },
+    })));
+  });
+
+  it('does not fall back to unscoped logs or export after an unmatched account search', async () => {
+    adminRequest.mockResolvedValue(page([]));
+    render(<MemoryRouter><AdminLogsPage /></MemoryRouter>);
+    await screen.findByText('所选范围内没有请求日志。');
+    fireEvent.change(screen.getByLabelText('账号、邮箱或名称'), { target: { value: '未找到' } });
+    fireEvent.click(screen.getByRole('button', { name: '查询日志' }));
+    expect(await screen.findByText('未找到匹配账号。')).toBeVisible();
+    expect(adminRequest.mock.calls.filter(([request]) => request.url.startsWith('/api/admin/request-logs?'))).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '下载请求日志 CSV' })).toBeDisabled();
+  });
+
+  it.each(['Alice Chen', '陈小明'])('resolves display name %s to the exact user ID', async (displayName) => {
+    adminRequest.mockImplementation(async ({ url }) =>
+      url.startsWith('/api/admin/users?') ? page([{ id: 8, username: 'alice', display_name: displayName }]) : page([]),
+    );
+    render(<MemoryRouter><AdminLogsPage /></MemoryRouter>);
+    await screen.findByText('所选范围内没有请求日志。');
+    fireEvent.change(screen.getByLabelText('账号、邮箱或名称'), { target: { value: displayName } });
+    fireEvent.click(screen.getByRole('button', { name: '查询日志' }));
+    await waitFor(() => expect(adminRequest).toHaveBeenLastCalledWith(expect.objectContaining({
+      url: expect.stringMatching(/request-logs\?.*user_id=8/),
+    })));
+  });
 });
 
 describe('AuditLogPage', () => {

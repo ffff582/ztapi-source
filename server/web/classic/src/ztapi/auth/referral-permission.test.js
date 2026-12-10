@@ -10,5 +10,12 @@ it('denies new referral permissions by default and grants only root', () => {
   }
   expect(hasAdminPermission(AdminRole.root, AdminPermission.referralsRead)).toBe(true);
   expect(hasAdminPermission(AdminRole.root, AdminPermission.referralsWrite)).toBe(true);
-  expect(adminNavigation.find((item) => item.route === '/finance/referrals')?.permission).toBe(AdminPermission.referralsRead);
+  const finance = adminNavigation.flatMap((group) => group.items)
+    .find((item) => item.route === '/finance/overview');
+  const referrals = finance.tabs.find((tab) => tab.route === '/finance/referrals');
+  expect(referrals.permission).toBe(AdminPermission.referralsRead);
+  expect(referrals.pages.map((page) => page.permission)).toEqual([
+    AdminPermission.referralsRead,
+    AdminPermission.referralsRead,
+  ]);
 });

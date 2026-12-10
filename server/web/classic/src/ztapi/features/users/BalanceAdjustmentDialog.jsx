@@ -20,6 +20,7 @@ import React, { useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
 import { formatU, uToQuota, useQuotaPerUnit } from '../../quota.jsx';
+import { FundingSelect, isFundingKind } from './funding-kind.jsx';
 
 function createIdempotencyKey() {
   if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
@@ -31,6 +32,7 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
   const quotaPerUnit = useQuotaPerUnit();
   const [delta, setDelta] = useState('');
   const [reason, setReason] = useState('');
+  const [fundingKind, setFundingKind] = useState('');
   const [status, setStatus] = useState('idle');
   const [error, setError] = useState('');
 
@@ -39,6 +41,7 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (status === 'saving') return;
     const parsedDelta = parsedUnits;
     if (!Number.isInteger(parsedDelta) || parsedDelta === 0) {
       setError('调整金额必须是非零的 U 数量。');
@@ -46,6 +49,10 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
     }
     if (!reason.trim()) {
       setError('必须填写调整原因。');
+      return;
+    }
+    if (!isFundingKind(fundingKind)) {
+      setError('请选择本次调整的资金性质。');
       return;
     }
     setStatus('saving');
@@ -58,6 +65,7 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
         body: JSON.stringify({
           delta: parsedDelta,
           reason: reason.trim(),
+          funding_kind: fundingKind,
           idempotency_key: idempotencyKey.current,
         }),
       });
@@ -108,6 +116,7 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
             <input
               autoFocus
               required
+              disabled={status === 'saving'}
               step='0.01'
               type='number'
               value={delta}
@@ -117,13 +126,19 @@ export default function BalanceAdjustmentDialog({ user, onClose, onSuccess }) {
           </label>
           <p className='ztapi-user-form-note'>
             {Number.isInteger(parsedUnits) && parsedUnits !== 0
-              ? `本次写入 ${parsedUnits > 0 ? '+' : ''}${parsedUnits.toLocaleString('en-US')} 额度（${formatU(parsedUnits, quotaPerUnit)}），调整后约 ${formatU(user.quota + parsedUnits, quotaPerUnit)}`
+              ? `本次调整 ${parsedUnits > 0 ? '+' : ''}${formatU(parsedUnits, quotaPerUnit)}，调整后约 ${formatU(user.quota + parsedUnits, quotaPerUnit)}`
               : '请输入非零的 U 数量，例如 5 或 -2.5。'}
           </p>
+          <label>
+            <span>资金性质</span>
+            <FundingSelect emptyLabel='选择资金性质' value={fundingKind} required
+              disabled={status === 'saving'} onChange={(event) => setFundingKind(event.target.value)} />
+          </label>
           <label>
             <span>调整原因</span>
             <textarea
               required
+              disabled={status === 'saving'}
               value={reason}
               onChange={(event) => setReason(event.target.value)}
             />

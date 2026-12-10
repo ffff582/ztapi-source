@@ -183,6 +183,9 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 }
 
 func InitDB() (err error) {
+	if err := InitAdminOfflineFunding(); err != nil {
+		return err
+	}
 	db, err := chooseDB("SQL_DSN", false)
 	if err == nil {
 		if common.DebugEnabled {
@@ -301,6 +304,9 @@ func migrateDB() error {
 		&Token{},
 		&User{},
 		&BalanceLedger{},
+		&AdminFundingTag{},
+		&AdminFundingTagAudit{},
+		&AdminAdjustmentFunding{},
 		&BillingRefundPending{},
 		&ZTAPIRequestSettlement{},
 		&ZTAPIMediaTask{},
@@ -451,6 +457,9 @@ func migrateDBFast() error {
 		{&Token{}, "Token"},
 		{&User{}, "User"},
 		{&BalanceLedger{}, "BalanceLedger"},
+		{&AdminFundingTag{}, "AdminFundingTag"},
+		{&AdminFundingTagAudit{}, "AdminFundingTagAudit"},
+		{&AdminAdjustmentFunding{}, "AdminAdjustmentFunding"},
 		{&BillingRefundPending{}, "BillingRefundPending"},
 		{&ZTAPIRequestSettlement{}, "ZTAPIRequestSettlement"},
 		{&ZTAPIMediaTask{}, "ZTAPIMediaTask"},

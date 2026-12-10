@@ -45,6 +45,7 @@ const user = {
   group: 'default',
   quota: 1200,
   used_quota: 300,
+  funding_kind: 'offline_paid',
   request_count: 9,
   remark: '重点客户',
   created_at: 1785800000,
@@ -137,6 +138,9 @@ describe('AdminUsersPage', () => {
     fireEvent.change(screen.getByLabelText('调整原因'), {
       target: { value: '线下充值到账' },
     });
+    fireEvent.change(screen.getByLabelText('资金性质'), {
+      target: { value: 'offline_paid' },
+    });
     fireEvent.click(screen.getByRole('button', { name: '确认调整' }));
 
     await waitFor(() => {
@@ -146,7 +150,7 @@ describe('AdminUsersPage', () => {
       expect(request).toBeTruthy();
       const body = JSON.parse(request.body);
       // 500 U is written to the ledger as internal quota units.
-      expect(body).toMatchObject({ delta: 250_000_000, reason: '线下充值到账' });
+      expect(body).toMatchObject({ delta: 250_000_000, reason: '线下充值到账', funding_kind: 'offline_paid' });
       expect(body.idempotency_key).toEqual(expect.any(String));
       expect(body.idempotency_key.length).toBeGreaterThan(10);
     });
@@ -175,6 +179,7 @@ describe('AdminUsersPage', () => {
       await screen.findByRole('dialog', { name: '用户详情' }),
     ).toBeVisible();
     expect(screen.queryByRole('button', { name: '调整余额' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '编辑资金性质' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: '停用用户' }));
     fireEvent.change(screen.getByLabelText('状态变更原因'), {
@@ -194,6 +199,34 @@ describe('AdminUsersPage', () => {
         }),
       }),
     );
+  });
+
+  it('shows and filters funding badges, then saves classification and re-reads the account', async () => {
+    let fundingKind = 'offline_paid';
+    adminRequest.mockImplementation(async ({ method, url, body }) => {
+      if (url.startsWith('/api/admin/users?')) return page([{ ...user, funding_kind: fundingKind }]);
+      if (url === '/api/admin/users/7') return { ...user, funding_kind: fundingKind };
+      if (method === 'PATCH' && url === '/api/admin/users/7/funding-kind') {
+        fundingKind = JSON.parse(body).funding_kind;
+        return null;
+      }
+      throw new Error('unexpected request');
+    });
+    render(<MemoryRouter><AdminUsersPage canEditFundingKind /></MemoryRouter>);
+    expect(await screen.findByText('线下实收')).toBeVisible();
+    expect(screen.queryByText('1200 / 300')).toBeNull();
+    fireEvent.change(screen.getByLabelText('资金性质筛选'), { target: { value: 'offline_paid' } });
+    await waitFor(() => expect(adminRequest).toHaveBeenLastCalledWith({
+      url: expect.stringContaining('funding_kind=offline_paid'),
+    }));
+    fireEvent.click(await screen.findByRole('button', { name: '查看 alice' }));
+    fireEvent.click(await screen.findByRole('button', { name: '编辑资金性质' }));
+    fireEvent.change(screen.getByLabelText('资金性质'), { target: { value: 'free_grant' } });
+    fireEvent.click(screen.getByRole('button', { name: '保存资金性质' }));
+    await waitFor(() => expect(adminRequest).toHaveBeenCalledWith(expect.objectContaining({
+      method: 'PATCH', url: '/api/admin/users/7/funding-kind', body: '{"funding_kind":"free_grant"}',
+    })));
+    await waitFor(() => expect(screen.getByRole('dialog', { name: '用户详情' })).toHaveTextContent('免费赠送'));
   });
 
   it('keeps the newest search result when an older request finishes last', async () => {
@@ -263,6 +296,11 @@ describe('BalanceAdjustmentDialog', () => {
     });
     fireEvent.change(screen.getByLabelText('调整原因'), {
       target: { value: '人工充值' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '确认调整' }));
+    expect(adminRequest).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('资金性质'), {
+      target: { value: 'unclassified' },
     });
     fireEvent.click(screen.getByRole('button', { name: '确认调整' }));
     expect(

@@ -72,8 +72,19 @@ function deferred() {
 }
 
 describe('AdminChannelsPage', () => {
-  beforeEach(() => vi.clearAllMocks());
+  beforeEach(() => vi.resetAllMocks());
   afterEach(cleanup);
+
+  it('starts with active channels and can reveal disabled channels', async () => {
+    adminRequest.mockResolvedValueOnce(listResponse([
+      channelFixture, { ...channelFixture, id: 9, name: '禁用的备用线路', status: 2 },
+    ]));
+    render(<AdminChannelsPage canWrite />);
+    expect(await screen.findByText('生产 OpenAI')).toBeVisible();
+    expect(screen.queryByText('禁用的备用线路')).toBeNull();
+    fireEvent.change(screen.getByLabelText('渠道状态筛选'), { target: { value: 'all' } });
+    expect(screen.getByText('禁用的备用线路')).toBeVisible();
+  });
 
   it('lists and searches only the intended upstream channel projection', async () => {
     renderPage();

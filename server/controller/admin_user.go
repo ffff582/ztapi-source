@@ -23,31 +23,38 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
 type adminUserResponse struct {
-	ID           int    `json:"id"`
-	Username     string `json:"username"`
-	DisplayName  string `json:"display_name"`
-	Email        string `json:"email"`
-	Role         int    `json:"role"`
-	Status       int    `json:"status"`
-	Group        string `json:"group" gorm:"column:user_group"`
-	Quota        int    `json:"quota"`
-	UsedQuota    int    `json:"used_quota"`
-	RequestCount int    `json:"request_count"`
-	Remark       string `json:"remark"`
-	CreatedAt    int64  `json:"created_at"`
-	LastLoginAt  int64  `json:"last_login_at"`
+	ID           int                `json:"id"`
+	Username     string             `json:"username"`
+	DisplayName  string             `json:"display_name"`
+	Email        string             `json:"email"`
+	Role         int                `json:"role"`
+	Status       int                `json:"status"`
+	Group        string             `json:"group" gorm:"column:user_group"`
+	Quota        int                `json:"quota"`
+	BalanceU     string             `json:"balance_u"`
+	BalanceLabel string             `json:"balance_label"`
+	HasDebt      bool               `json:"has_debt"`
+	FundingKind  model.FundingClass `json:"funding_kind,omitempty"`
+	UsedQuota    int                `json:"used_quota"`
+	RequestCount int                `json:"request_count"`
+	Remark       string             `json:"remark"`
+	CreatedAt    int64              `json:"created_at"`
+	LastLoginAt  int64              `json:"last_login_at"`
 }
 
 type adminUserStatusRequest struct {
@@ -76,7 +83,6 @@ func GetZTAPIAdminStaff(c *gin.Context) {
 }
 
 func writeZTAPIAdminUserPage(c *gin.Context, staffOnly bool) {
-	pageInfo := common.GetPageQuery(c)
 	query := model.DB.Model(&model.User{}).Where("deleted_at IS NULL")
 	keyword := strings.TrimSpace(c.Query("keyword"))
 	if staffOnly && keyword == "" {
@@ -112,17 +118,38 @@ func writeZTAPIAdminUserPage(c *gin.Context, staffOnly bool) {
 		query = query.Where("role = ?", role)
 	}
 
+	writeAdminUserPage(c, query)
+}
+
+func writeAdminUserPage(c *gin.Context, query *gorm.DB) {
+	params, err := url.ParseQuery(c.Request.URL.RawQuery)
+	if err != nil {
+		writeAdminUserError(c, errors.New("invalid admin user query"))
+		return
+	}
+	filter := params["funding_kind"]
+	if len(filter) != 0 && (len(filter) != 1 || !model.FundingClass(filter[0]).Valid()) {
+		writeAdminUserError(c, model.ErrAdminFundingClass)
+		return
+	}
+	query, kind, args := model.AdminFundingTagProjection(query)
+	if len(filter) == 1 {
+		query = query.Where("("+kind+") = ?", append(append([]any(nil), args...), filter[0])...)
+	}
+	pageInfo := common.GetPageQuery(c)
 	var total int64
 	if err := query.Count(&total).Error; err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	items := make([]adminUserResponse, 0)
-	if err := query.Select(adminUserProjectionColumns()).Order("id DESC").Offset(pageInfo.GetStartIdx()).Limit(pageInfo.GetPageSize()).Scan(&items).Error; err != nil {
+	if err := query.Select(adminUserProjectionColumns()+", ("+kind+") AS funding_kind", args...).Order("users.id DESC").Offset(pageInfo.GetStartIdx()).Limit(pageInfo.GetPageSize()).Scan(&items).Error; err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	redactAdminUserResponses(items, c.GetInt("role"))
+	for i := range items {
+		decorateAdminUserResponse(&items[i], c.GetInt("role"))
+	}
 	pageInfo.SetTotal(int(total))
 	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
@@ -133,8 +160,13 @@ func GetZTAPIAdminUser(c *gin.Context) {
 	if !ok {
 		return
 	}
+	writeAdminUserDetail(c, userID, false)
+}
+
+func writeAdminUserDetail(c *gin.Context, userID int, enforceTargetRole bool) {
+	query, kind, args := model.AdminFundingTagProjection(model.DB.Model(&model.User{}))
 	var user adminUserResponse
-	err := model.DB.Model(&model.User{}).Select(adminUserProjectionColumns()).Where("id = ? AND deleted_at IS NULL", userID).Scan(&user).Error
+	err := query.Select(adminUserProjectionColumns()+", ("+kind+") AS funding_kind", args...).Where("users.id = ?", userID).Scan(&user).Error
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -143,7 +175,11 @@ func GetZTAPIAdminUser(c *gin.Context) {
 		writeAdminUserError(c, gorm.ErrRecordNotFound)
 		return
 	}
-	redactAdminUserResponse(&user, c.GetInt("role"))
+	if enforceTargetRole && !canManageTargetRole(c.GetInt("role"), user.Role) {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
+		return
+	}
+	decorateAdminUserResponse(&user, c.GetInt("role"))
 	common.ApiSuccess(c, user)
 }
 
@@ -152,8 +188,8 @@ func adminUserProjectionColumns() string {
 	if model.DB.Dialector.Name() == "postgres" {
 		groupColumn = `"group"`
 	}
-	return "id, username, display_name, email, role, status, " + groupColumn +
-		" AS user_group, quota, used_quota, request_count, remark, created_at, last_login_at"
+	return "users.id, users.username, users.display_name, users.email, users.role, users.status, users." + groupColumn +
+		" AS user_group, users.quota, users.used_quota, users.request_count, users.remark, users.created_at, users.last_login_at"
 }
 
 func UpdateZTAPIAdminUserStatus(c *gin.Context) {
@@ -281,31 +317,17 @@ func projectAdminUser(user *model.User, viewerRole int) adminUserResponse {
 		UsedQuota: user.UsedQuota, RequestCount: user.RequestCount, Remark: user.Remark,
 		CreatedAt: user.CreatedAt, LastLoginAt: user.LastLoginAt,
 	}
-	redactAdminUserResponse(&projected, viewerRole)
+	decorateAdminUserResponse(&projected, viewerRole)
 	return projected
 }
 
-func projectAdminUsers(users []*model.User, viewerRole int) []adminUserResponse {
-	projected := make([]adminUserResponse, 0, len(users))
-	for _, user := range users {
-		if user != nil {
-			projected = append(projected, projectAdminUser(user, viewerRole))
-		}
+func decorateAdminUserResponse(user *adminUserResponse, viewerRole int) {
+	user.BalanceU = decimal.NewFromInt(int64(user.Quota)).DivRound(decimal.NewFromFloat(common.QuotaPerUnit), 6).StringFixed(6)
+	user.BalanceLabel = user.BalanceU + " U"
+	user.HasDebt = user.Quota < 0
+	if !adminViewerCanSearchEmail(viewerRole) {
+		user.Email = maskAdminUserEmail(user.Email)
 	}
-	return projected
-}
-
-func redactAdminUserResponses(users []adminUserResponse, viewerRole int) {
-	for index := range users {
-		redactAdminUserResponse(&users[index], viewerRole)
-	}
-}
-
-func redactAdminUserResponse(user *adminUserResponse, viewerRole int) {
-	if user == nil || adminViewerCanSearchEmail(viewerRole) {
-		return
-	}
-	user.Email = maskAdminUserEmail(user.Email)
 }
 
 func adminViewerCanSearchEmail(viewerRole int) bool {

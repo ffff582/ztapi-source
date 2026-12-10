@@ -24,6 +24,7 @@ import {
   Route,
   Routes,
   useNavigate,
+  useSearchParams,
 } from 'react-router-dom';
 import { AdminAuthProvider, useAdminAuth } from './auth/AdminAuthProvider';
 import AdminGuard from './auth/AdminGuard';
@@ -44,6 +45,7 @@ import StaffRolesPage from './features/users/StaffRolesPage.jsx';
 import OrdersPage from './features/finance/OrdersPage.jsx';
 import CNYOrdersPage from './features/finance/CNYOrdersPage.jsx';
 import FinanceOverviewPage from './features/finance/OverviewPage.jsx';
+import OperatingPnlPage from './features/finance/OperatingPnlPage.jsx';
 import ReferralWithdrawalsPage from './features/finance/ReferralWithdrawalsPage.jsx';
 import LedgerPage from './features/finance/LedgerPage.jsx';
 import ReconciliationPage from './features/finance/ReconciliationPage.jsx';
@@ -131,6 +133,13 @@ function NotFoundPage() {
   );
 }
 
+function FinanceLanding({ canWrite, canEditFactor }) {
+  const [search] = useSearchParams();
+  return search.get('view') === 'legal'
+    ? <FinanceOverviewPage canWrite={canWrite} />
+    : <OperatingPnlPage canEditFactor={canEditFactor} />;
+}
+
 function AdminRoutes() {
   const auth = useAdminAuth();
   const channelCanWrite = hasAdminPermission(
@@ -154,7 +163,7 @@ function AdminRoutes() {
     auth.session?.user?.role,
     AdminPermission.userPasswordWrite,
   );
-  const userCanViewLedger = hasAdminPermission(
+  const financeCanRead = hasAdminPermission(
     auth.session?.user?.role,
     AdminPermission.financeRead,
   );
@@ -175,7 +184,7 @@ function AdminRoutes() {
         path='/overview'
         element={
           <ProtectedPage permission={AdminPermission.overviewRead} title='概览'>
-            <AdminOverviewPage />
+            <AdminOverviewPage canViewOperatingPnl={financeCanRead} />
           </ProtectedPage>
         }
       />
@@ -186,7 +195,7 @@ function AdminRoutes() {
             permission={AdminPermission.channelRead}
             title='上游渠道'
           >
-            <AdminChannelsPage canWrite={channelCanWrite} />
+            <AdminChannelsPage canWrite={channelCanWrite} canViewProcurement={financeCanRead} />
           </ProtectedPage>
         }
       />
@@ -199,6 +208,7 @@ function AdminRoutes() {
           >
             <AdminModelsPage
               canWrite={modelCanWrite}
+              canViewProcurement={financeCanRead}
               canConfirmBelowCost={modelCanConfirmBelowCost}
             />
           </ProtectedPage>
@@ -223,8 +233,9 @@ function AdminRoutes() {
               canAdjustBalance={userCanAdjustBalance}
               canChangeStaffStatus={auth.session?.user?.role === AdminRole.root}
               canChangeStatus={userCanChangeStatus}
+              canEditFundingKind={userCanAdjustBalance}
               canResetPassword={userCanResetPassword}
-              canViewLedger={userCanViewLedger}
+              canViewLedger={financeCanRead}
               canViewLogs={hasAdminPermission(
                 auth.session?.user?.role,
                 AdminPermission.logRead,
@@ -237,7 +248,10 @@ function AdminRoutes() {
         path='/finance/overview'
         element={
           <ProtectedPage permission={AdminPermission.financeRead} title='财务总览'>
-            <FinanceOverviewPage canWrite={financeCanWrite} />
+            <FinanceLanding canWrite={financeCanWrite} canEditFactor={hasAdminPermission(
+              auth.session?.user?.role,
+              AdminPermission.systemWrite,
+            )} />
           </ProtectedPage>
         }
       />
@@ -321,7 +335,7 @@ function AdminRoutes() {
         path='/logs'
         element={
           <ProtectedPage permission={AdminPermission.logRead} title='操作日志'>
-            <AdminLogsPage />
+            <AdminLogsPage canViewProcurement={financeCanRead} />
           </ProtectedPage>
         }
       />

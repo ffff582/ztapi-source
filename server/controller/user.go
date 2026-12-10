@@ -20,6 +20,7 @@ import (
 
 	"github.com/gin-contrib/sessions"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
 )
 
 type LoginRequest struct {
@@ -234,54 +235,42 @@ func Register(c *gin.Context) {
 }
 
 func GetAllUsers(c *gin.Context) {
-	pageInfo := common.GetPageQuery(c)
-	users, total, err := model.GetAllUsers(pageInfo)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(projectAdminUsers(users, c.GetInt("role")))
-
-	common.ApiSuccess(c, pageInfo)
-	return
+	writeAdminUserPage(c, model.DB.Unscoped().Model(&model.User{}))
 }
 
 func SearchUsers(c *gin.Context) {
 	keyword := c.Query("keyword")
-	group := c.Query("group")
-	var role *int
+	query := model.DB.Unscoped().Model(&model.User{})
+	like := "%" + keyword + "%"
+	condition := "users.username LIKE ? OR users.display_name LIKE ?"
+	args := []any{like, like}
+	if adminViewerCanSearchEmail(c.GetInt("role")) {
+		condition += " OR users.email LIKE ?"
+		args = append(args, like)
+	}
+	if id, err := strconv.Atoi(keyword); err == nil {
+		condition += " OR users.id = ?"
+		args = append(args, id)
+	}
+	query = query.Where("("+condition+")", args...)
+	if group := c.Query("group"); group != "" {
+		query = query.Where(clause.Eq{Column: clause.Column{Table: "users", Name: "group"}, Value: group})
+	}
 	if roleStr := c.Query("role"); roleStr != "" {
 		if parsed, err := strconv.Atoi(roleStr); err == nil {
-			role = &parsed
+			query = query.Where("users.role = ?", parsed)
 		}
 	}
-	var status *int
 	if statusStr := c.Query("status"); statusStr != "" {
 		if parsed, err := strconv.Atoi(statusStr); err == nil {
-			status = &parsed
+			if parsed == -1 {
+				query = query.Where("users.deleted_at IS NOT NULL")
+			} else {
+				query = query.Where("users.deleted_at IS NULL AND users.status = ?", parsed)
+			}
 		}
 	}
-	pageInfo := common.GetPageQuery(c)
-	users, total, err := model.SearchUsersWithEmailVisibility(
-		keyword,
-		group,
-		role,
-		status,
-		adminViewerCanSearchEmail(c.GetInt("role")),
-		pageInfo.GetStartIdx(),
-		pageInfo.GetPageSize(),
-	)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(projectAdminUsers(users, c.GetInt("role")))
-	common.ApiSuccess(c, pageInfo)
-	return
+	writeAdminUserPage(c, query)
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {
@@ -319,22 +308,7 @@ func GetUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	user, err := model.GetUserById(id, false)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	myRole := c.GetInt("role")
-	if !canManageTargetRole(myRole, user.Role) {
-		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"success": true,
-		"message": "",
-		"data":    projectAdminUser(user, myRole),
-	})
-	return
+	writeAdminUserDetail(c, id, true)
 }
 
 func GenerateAccessToken(c *gin.Context) {

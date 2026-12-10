@@ -1,40 +1,70 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, LifeBuoy, Menu, X } from 'lucide-react';
+import { ChevronDown, Menu, X } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import ZtapiLogo from '../../assets/logo.tsx';
-import { AdminPermission, hasAdminPermission } from '../auth/admin-permission-policy';
-import { adminNavigation } from './admin-navigation.js';
+import { hasAdminPermission } from '../auth/admin-permission-policy';
+import { activeAdminRoute, activeTab, adminNavigation } from './admin-navigation.js';
 
 function Navigation({ role, label, onNavigate }) {
-  const location = useLocation();
-  const items = adminNavigation.filter((item) =>
-    hasAdminPermission(role, item.permission),
-  );
-  if (hasAdminPermission(role, AdminPermission.userRead)) {
-    items.splice(Math.max(0, items.findIndex((item) => item.route === '/logs')), 0, {
-      route: '/support/tickets', label: '客服工单', icon: LifeBuoy,
-    });
-  }
+  const route = activeAdminRoute(useLocation());
 
   return (
     <nav className='ztapi-admin-navigation' aria-label={label}>
-      {items.map((item) => {
-        const Icon = item.icon;
-        const active = location.pathname === item.route;
+      {adminNavigation.map((group) => {
+        const items = group.items.filter((item) => hasAdminPermission(role, item.permission));
+        if (!items.length) return null;
         return (
-          <Link
-            className={`ztapi-admin-nav-link${active ? ' is-active' : ''}`}
-            key={item.route}
-            to={item.route}
-            aria-current={active ? 'page' : undefined}
-            onClick={onNavigate}
-          >
-            <Icon aria-hidden='true' size={18} strokeWidth={1.9} />
-            <span>{item.label}</span>
-          </Link>
+          <div className='ztapi-admin-nav-group' role='group' aria-label={group.label} key={group.label}>
+            <span className='ztapi-admin-nav-group-label' aria-hidden='true'>{group.label}</span>
+            {items.map((item) => {
+              const Icon = item.icon;
+              const active = item.route === route || Boolean(activeTab(item, route));
+              return (
+                <Link
+                  className={`ztapi-admin-nav-link${active ? ' is-active' : ''}`}
+                  key={item.route}
+                  to={item.route}
+                  aria-current={active ? 'page' : undefined}
+                  onClick={onNavigate}
+                >
+                  <Icon aria-hidden='true' size={17} strokeWidth={1.9} />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
         );
       })}
     </nav>
+  );
+}
+
+function SectionNavigation({ role }) {
+  const route = activeAdminRoute(useLocation());
+  const allowed = (item) => hasAdminPermission(role, item.permission);
+  const section = adminNavigation.flatMap((group) => group.items)
+    .find((item) => allowed(item) && activeTab(item, route));
+  if (!section) return null;
+  const selected = activeTab(section, route);
+  return (
+    <>
+      <nav className='ztapi-section-tabs' aria-label={section.tabLabel}>
+        {section.tabs.filter(allowed).map((tab) => (
+          <Link key={tab.route} to={tab.route} aria-current={tab === selected ? 'page' : undefined}>
+            {tab.label}
+          </Link>
+        ))}
+      </nav>
+      {selected.pages && allowed(selected) ? (
+        <nav className='ztapi-section-subnav' aria-label={selected.label}>
+          {selected.pages.filter(allowed).map((page) => (
+            <Link key={page.route} to={page.route} aria-current={page.route === route ? 'page' : undefined}>
+              {page.label}
+            </Link>
+          ))}
+        </nav>
+      ) : null}
+    </>
   );
 }
 
@@ -206,7 +236,10 @@ export default function AdminShell({ user, onLogout, children }) {
           </aside>
         </div>
       ) : null}
-      <main className='ztapi-admin-content'>{children}</main>
+      <main className='ztapi-admin-content'>
+        <SectionNavigation role={user.role} />
+        {children}
+      </main>
     </div>
   );
 }

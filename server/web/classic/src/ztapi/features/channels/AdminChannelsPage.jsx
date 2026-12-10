@@ -29,6 +29,7 @@ import {
   X,
 } from 'lucide-react';
 import { adminRequest } from '../../auth/admin-session.js';
+import { formatMetric } from '../../format-metric.js';
 
 const providerOptions = Object.freeze([
   { type: 1, label: 'OpenAI' },
@@ -322,9 +323,11 @@ function ChannelActions({ channel, onEdit, onToggle, onTest, onFetchModels }) {
   );
 }
 
-export default function AdminChannelsPage({ canWrite = false }) {
+export default function AdminChannelsPage({ canWrite = false, canViewProcurement = false }) {
   const [channels, setChannels] = useState([]);
   const [query, setQuery] = useState('');
+  const [channelStatus, setChannelStatus] = useState('active');
+  const [pagination, setPagination] = useState({ keyword: '', page: 1, total: 0 });
   const [status, setStatus] = useState('loading');
   const [notice, setNotice] = useState('');
   const [discoveries, setDiscoveries] = useState({});
@@ -332,17 +335,18 @@ export default function AdminChannelsPage({ canWrite = false }) {
   const loadGeneration = useRef(0);
   const editGeneration = useRef(0);
 
-  const load = useCallback(async (keyword = '') => {
+  const load = useCallback(async (keyword = '', page = 1) => {
     const generation = ++loadGeneration.current;
     setStatus('loading');
     const trimmed = keyword.trim();
     const url = trimmed
-      ? `/api/channel/ztapi/search?keyword=${encodeURIComponent(trimmed)}&p=1&page_size=20`
-      : '/api/channel/ztapi/?p=1&page_size=20';
+      ? `/api/channel/ztapi/search?keyword=${encodeURIComponent(trimmed)}&p=${page}&page_size=20`
+      : `/api/channel/ztapi/?p=${page}&page_size=20`;
     try {
       const response = await adminRequest({ method: 'GET', url });
       if (generation !== loadGeneration.current) return;
       setChannels(Array.isArray(response?.items) ? response.items : []);
+      setPagination({ keyword: trimmed, page, total: response?.total ?? 0 });
       setStatus('ready');
     } catch {
       if (generation !== loadGeneration.current) return;
@@ -358,6 +362,10 @@ export default function AdminChannelsPage({ canWrite = false }) {
       editGeneration.current += 1;
     };
   }, [load]);
+
+  const visibleChannels = channels.filter((channel) =>
+    channelStatus === 'all' || (channelStatus === 'active' ? channel.status === 1 : channel.status !== 1),
+  );
 
   const submitSearch = (event) => {
     event.preventDefault();
@@ -525,7 +533,6 @@ export default function AdminChannelsPage({ canWrite = false }) {
       <div className='ztapi-channel-heading'>
         <div>
           <h1 id='ztapi-page-title'>上游渠道</h1>
-          <p>管理 OpenAI、Claude 和 Gemini 上游连接。</p>
         </div>
         {canWrite ? (
           <button
@@ -540,17 +547,24 @@ export default function AdminChannelsPage({ canWrite = false }) {
           <span className='ztapi-channel-readonly'>只读权限</span>
         )}
       </div>
-      <form className='ztapi-channel-search' onSubmit={submitSearch}>
-        <Search aria-hidden='true' size={17} />
-        <input
-          type='search'
-          aria-label='搜索上游渠道'
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder='按名称、模型或地址搜索'
-        />
-        <button type='submit'>搜索</button>
-      </form>
+      <div className='ztapi-list-filters'>
+        <form className='ztapi-channel-search' onSubmit={submitSearch}>
+          <Search aria-hidden='true' size={17} />
+          <input
+            type='search'
+            aria-label='搜索上游渠道'
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder='按名称、模型或地址搜索'
+          />
+          <button type='submit'>搜索</button>
+        </form>
+        <select aria-label='渠道状态筛选' value={channelStatus} onChange={(event) => setChannelStatus(event.target.value)}>
+          <option value='active'>已启用</option>
+          <option value='all'>全部状态</option>
+          <option value='inactive'>已禁用</option>
+        </select>
+      </div>
       {notice ? (
         <p className='ztapi-channel-notice' role='status'>
           {notice}
@@ -587,10 +601,10 @@ export default function AdminChannelsPage({ canWrite = false }) {
           正在加载上游渠道...
         </div>
       ) : null}
-      {status === 'ready' && channels.length === 0 ? (
-        <div className='ztapi-channel-empty'>暂无上游渠道。</div>
+      {status === 'ready' && visibleChannels.length === 0 ? (
+        <div className='ztapi-channel-empty'>{channels.length ? '本页没有匹配当前状态的渠道。' : '暂无上游渠道。'}</div>
       ) : null}
-      {status === 'ready' && channels.length > 0 ? (
+      {status === 'ready' && visibleChannels.length > 0 ? (
         <div
           className={`ztapi-channel-table${canWrite ? '' : ' is-readonly'}`}
           role='table'
@@ -607,7 +621,7 @@ export default function AdminChannelsPage({ canWrite = false }) {
             <span>密钥</span>
             {canWrite ? <span>操作</span> : null}
           </div>
-          {channels.map((channel) => (
+          {visibleChannels.map((channel) => (
             <div className='ztapi-channel-row' role='row' key={channel.id}>
               <div className='ztapi-channel-name'>
                 <strong>{channel.name}</strong>
@@ -618,9 +632,23 @@ export default function AdminChannelsPage({ canWrite = false }) {
                 className={`ztapi-channel-status${channel.status === 1 ? ' is-enabled' : ''}`}
               >
                 {channel.status === 1 ? '已启用' : '已禁用'}
+                <small className='ztapi-row-note'>
+                  24h 成功率 {formatMetric(Number.isFinite(channel.success_rate_24h) ? channel.success_rate_24h * 100 : null, '%')}
+                </small>
+                <small className='ztapi-row-note'>样本 {formatMetric(channel.success_sample_count_24h)}</small>
               </span>
               <div className='ztapi-channel-models'>
                 <span>{channel.models || '未配置'}</span>
+                <small>在售模型 {formatMetric(channel.active_online_model_count)}</small>
+                {canViewProcurement ? (
+                  <details className='ztapi-row-metrics'>
+                    <summary>渠道成本</summary>
+                    <small>已核单位成本 {formatMetric(channel.current_cost?.verified_unit_cost_u, 'U')}</small>
+                    {Object.entries(channel.current_cost?.estimated_base_prices ?? {}).map(([model, quote]) => (
+                      <small key={model}>{model} 报价成本：输入 {formatMetric(quote?.input?.cost_u_per_million)} / 输出 {formatMetric(quote?.output?.cost_u_per_million)} U / 百万 Token</small>
+                    ))}
+                  </details>
+                ) : null}
                 {discoveries[channel.id] ? (
                   <small>
                     快照 #{discoveries[channel.id].snapshot_id} · 已私有导入{' '}
@@ -645,6 +673,15 @@ export default function AdminChannelsPage({ canWrite = false }) {
             </div>
           ))}
         </div>
+      ) : null}
+      {status === 'ready' && pagination.total > 20 ? (
+        <nav className='ztapi-ops-pagination' aria-label='上游渠道分页'>
+          <button type='button' disabled={pagination.page === 1}
+            onClick={() => load(pagination.keyword, pagination.page - 1)}>上一页</button>
+          <span>第 {pagination.page} 页 · 共 {pagination.total} 条</span>
+          <button type='button' disabled={pagination.page * 20 >= pagination.total}
+            onClick={() => load(pagination.keyword, pagination.page + 1)}>下一页</button>
+        </nav>
       ) : null}
       {dialog ? (
         <ChannelDialog

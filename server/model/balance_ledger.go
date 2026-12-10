@@ -44,27 +44,30 @@ var (
 
 // BalanceLedger is an append-only record of a user balance change.
 type BalanceLedger struct {
-	ID             int       `json:"id"`
-	UserID         int       `json:"user_id" gorm:"not null;index:idx_balance_ledger_user"`
-	OperatorID     int       `json:"operator_id" gorm:"not null"`
-	Delta          int64     `json:"delta" gorm:"type:bigint;not null"`
-	BalanceBefore  int64     `json:"balance_before" gorm:"type:bigint;not null"`
-	BalanceAfter   int64     `json:"balance_after" gorm:"type:bigint;not null"`
-	Reason         string    `json:"reason" gorm:"type:text;not null"`
-	IdempotencyKey string    `json:"idempotency_key" gorm:"type:varchar(128);not null;uniqueIndex:idx_balance_ledger_idempotency_key"`
-	RequestID      string    `json:"request_id" gorm:"type:varchar(128);not null;default:''"`
-	SourceType     string    `json:"source_type" gorm:"type:varchar(32);not null"`
-	CreatedAt      time.Time `json:"created_at" gorm:"not null;index:idx_balance_ledger_created_at"`
+	ID             int          `json:"id"`
+	UserID         int          `json:"user_id" gorm:"not null;index:idx_balance_ledger_user"`
+	OperatorID     int          `json:"operator_id" gorm:"not null"`
+	Delta          int64        `json:"delta" gorm:"type:bigint;not null"`
+	BalanceBefore  int64        `json:"balance_before" gorm:"type:bigint;not null"`
+	BalanceAfter   int64        `json:"balance_after" gorm:"type:bigint;not null"`
+	Reason         string       `json:"reason" gorm:"type:text;not null"`
+	IdempotencyKey string       `json:"idempotency_key" gorm:"type:varchar(128);not null;uniqueIndex:idx_balance_ledger_idempotency_key"`
+	RequestID      string       `json:"request_id" gorm:"type:varchar(128);not null;default:''"`
+	SourceType     string       `json:"source_type" gorm:"type:varchar(32);not null"`
+	CreatedAt      time.Time    `json:"created_at" gorm:"not null;index:idx_balance_ledger_created_at"`
+	FundingClass   FundingClass `json:"funding_kind,omitempty" gorm:"-"`
 }
 
 type BalanceAdjustment struct {
-	UserID         int
-	OperatorID     int
-	Delta          int64
-	Reason         string
-	IdempotencyKey string
-	RequestID      string
-	SourceType     string
+	UserID            int
+	OperatorID        int
+	Delta             int64
+	Reason            string
+	IdempotencyKey    string
+	RequestID         string
+	SourceType        string
+	FundingClass      FundingClass
+	adminOperatorRole int
 }
 
 func (*BalanceLedger) BeforeUpdate(*gorm.DB) error {
@@ -307,6 +310,22 @@ func isBalanceLedgerSQLIdentifierByte(value byte) bool {
 // AdjustUserBalance atomically updates a user balance and appends its ledger row.
 // The bool result is true only when this call applied the adjustment.
 func AdjustUserBalance(adjustment BalanceAdjustment) (*BalanceLedger, bool, error) {
+	if adjustment.FundingClass != "" {
+		return nil, false, ErrAdminFundingClass
+	}
+	return adjustUserBalance(adjustment, false)
+}
+
+// AdjustAdminUserBalance is the authenticated administrative adjustment path.
+func AdjustAdminUserBalance(adjustment BalanceAdjustment, operatorRole int) (*BalanceLedger, bool, error) {
+	if !common.HasAdminPermission(operatorRole, common.PermissionBalanceWrite) {
+		return nil, false, ErrAdminUserForbidden
+	}
+	if (adjustment.SourceType != "" && adjustment.SourceType != BalanceLedgerSourceAdmin) ||
+		(adjustment.FundingClass != "" && !adjustment.FundingClass.Valid()) {
+		return nil, false, ErrAdminFundingClass
+	}
+	adjustment.adminOperatorRole = operatorRole
 	return adjustUserBalance(adjustment, false)
 }
 
@@ -383,22 +402,33 @@ func adjustUserBalance(adjustment BalanceAdjustment, allowNegative bool) (*Balan
 	var entry BalanceLedger
 	applied := false
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("idempotency_key = ?", adjustment.IdempotencyKey).Take(&entry).Error; err == nil {
-			if !balanceLedgerRequestMatches(entry, adjustment) {
-				return ErrBalanceLedgerIdempotencyConflict
+		var user User
+		if adjustment.adminOperatorRole != 0 {
+			var err error
+			user, err = lockAdminFundingTarget(tx, adjustment.UserID, adjustment.OperatorID, adjustment.adminOperatorRole)
+			if err != nil {
+				return err
 			}
-			return nil
+		}
+		if err := tx.Where("idempotency_key = ?", adjustment.IdempotencyKey).Take(&entry).Error; err == nil {
+			return loadAdminAdjustmentReplay(tx, &entry, adjustment)
 		} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
 
-		var user User
-		userQuery := tx.Where("id = ?", adjustment.UserID)
-		if tx.Dialector.Name() != "sqlite" {
-			userQuery = userQuery.Clauses(clause.Locking{Strength: "UPDATE"})
-		}
-		if err := userQuery.First(&user).Error; err != nil {
-			return err
+		var fundingClass FundingClass
+		if adjustment.adminOperatorRole == 0 {
+			locked, err := lockZTAPIUser(tx, adjustment.UserID)
+			if err != nil {
+				return err
+			}
+			user = *locked
+		} else {
+			var err error
+			fundingClass, err = adjustmentFundingClass(tx, user, adjustment.Reason, adjustment.FundingClass)
+			if err != nil {
+				return err
+			}
 		}
 
 		before := int64(user.Quota)
@@ -425,24 +455,47 @@ func adjustUserBalance(adjustment BalanceAdjustment, allowNegative bool) (*Balan
 			RequestID:      adjustment.RequestID,
 			SourceType:     adjustment.SourceType,
 			CreatedAt:      time.Now().UTC(),
+			FundingClass:   fundingClass,
 		}
 		if err := tx.Create(&entry).Error; err != nil {
 			return err
+		}
+		if adjustment.adminOperatorRole != 0 {
+			funding := AdminAdjustmentFunding{LedgerID: entry.ID, FundingClass: fundingClass, RequestedFundingClass: adjustment.FundingClass}
+			if err := tx.Create(&funding).Error; err != nil {
+				return err
+			}
 		}
 		applied = true
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, ErrBalanceLedgerIdempotencyConflict) {
+		if errors.Is(err, ErrBalanceLedgerIdempotencyConflict) || errors.Is(err, ErrAdminUserForbidden) || errors.Is(err, ErrAdminFundingInternalOnly) {
 			return nil, false, err
 		}
 		var existing BalanceLedger
-		if lookupErr := DB.Where("idempotency_key = ?", adjustment.IdempotencyKey).Take(&existing).Error; lookupErr == nil {
-			if !balanceLedgerRequestMatches(existing, adjustment) {
-				return nil, false, ErrBalanceLedgerIdempotencyConflict
+		lookup := func(tx *gorm.DB) error {
+			if adjustment.adminOperatorRole != 0 {
+				if _, err := lockAdminFundingTarget(tx, adjustment.UserID, adjustment.OperatorID, adjustment.adminOperatorRole); err != nil {
+					return err
+				}
 			}
+			if err := tx.Where("idempotency_key = ?", adjustment.IdempotencyKey).Take(&existing).Error; err != nil {
+				return err
+			}
+			return loadAdminAdjustmentReplay(tx, &existing, adjustment)
+		}
+		var lookupErr error
+		if adjustment.adminOperatorRole != 0 {
+			lookupErr = DB.Transaction(lookup)
+		} else {
+			lookupErr = lookup(DB)
+		}
+		if lookupErr == nil {
 			entry = existing
 			applied = false
+		} else if errors.Is(lookupErr, ErrBalanceLedgerIdempotencyConflict) || errors.Is(lookupErr, ErrAdminUserForbidden) {
+			return nil, false, lookupErr
 		} else {
 			return nil, false, err
 		}
