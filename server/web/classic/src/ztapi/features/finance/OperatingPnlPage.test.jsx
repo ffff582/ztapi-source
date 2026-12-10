@@ -124,6 +124,6 @@ it('does not fetch financial evidence or link support into finance from overview
   render(<AdminApp />);
   await screen.findByText('所选范围内暂无运营记录。');
   expect(screen.queryByRole('link', { name: '查看经营总表' })).toBeNull();
-  expect(screen.queryByRole('link', { name: '财务管理' })).toBeNull();
+  expect(screen.queryByRole('link', { name: '财务与毛利' })).toBeNull();
   expect(adminRequest.mock.calls.some(([request]) => request.url.includes('/operating-pnl'))).toBe(false);
 });

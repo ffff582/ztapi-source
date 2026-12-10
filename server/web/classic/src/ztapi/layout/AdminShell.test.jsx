@@ -80,7 +80,7 @@ describe('ZTAPI administration shell', () => {
   it('does not show channel or settings navigation to finance staff', () => {
     renderAdminApp({ role: 3 });
 
-    expect(screen.getByRole('link', { name: '财务管理' })).toBeVisible();
+    expect(screen.getByRole('link', { name: '财务与毛利' })).toBeVisible();
     expect(screen.queryByRole('link', { name: '上游渠道' })).toBeNull();
     expect(screen.queryByRole('link', { name: '系统设置' })).toBeNull();
     expect(screen.queryByRole('link', { name: '客服工单' })).toBeNull();
@@ -116,9 +116,9 @@ describe('ZTAPI administration shell', () => {
   it('limits support staff to their permitted operational navigation', () => {
     renderAdminApp({ role: 2 });
 
-    expect(screen.getByRole('link', { name: '用户管理' })).toBeVisible();
+    expect(screen.getByRole('link', { name: '客户管理' })).toBeVisible();
     expect(screen.getByRole('link', { name: '日志与系统' })).toBeVisible();
-    expect(screen.queryByRole('link', { name: '财务管理' })).toBeNull();
+    expect(screen.queryByRole('link', { name: '财务与毛利' })).toBeNull();
     expect(screen.queryByRole('link', { name: '审计日志' })).toBeNull();
     expect(screen.getByRole('link', { name: '客服工单' })).toHaveAttribute('href', '/support/tickets');
   });

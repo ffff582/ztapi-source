@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "07383f42b4c9d5956a88e59b2c6bfe6dae878b2b",
+  "release_commit": "9c5c2a92866492ebc33751ddc67284a7f5d558f5",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-07383f42b4c9d5956a88e59b2c6bfe6dae878b2b",
+  "source_tag": "production-9c5c2a92866492ebc33751ddc67284a7f5d558f5",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "230cb97dd4208cc824d2702750fe541fe8267a4446a6fd5c1a676d5fe5aa1131",
+      "sha256": "49842b7a4513ac4f3ab9c30698e9e0302bf8835e584341c20024a52951762b5b",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "6de431c5493bee4593502e445dc6c9510a4b3312f60747c59fd7614e89df20c1",
+      "sha256": "faf232c94bca519ff937152e75a9e659c3892cb1fa0c6ec2f3fca97037ca0b36",
       "size": 942
     },
     {
@@ -11066,8 +11066,8 @@
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/OperatingPnlPage.test.jsx",
-      "sha256": "68bd136fe4cfb4ea4b0eb1ff25f20ca7dcd06a77889a4d4fd180d6f56d284e99",
-      "size": 6517
+      "sha256": "68b40371f676247d8674e50751c25b917c912bb11d3e5d905948f21a3b62d5fa",
+      "size": 6520
     },
     {
       "path": "server/web/classic/src/ztapi/features/finance/OrdersPage.jsx",
@@ -11351,13 +11351,13 @@
     },
     {
       "path": "server/web/classic/src/ztapi/layout/AdminShell.test.jsx",
-      "sha256": "b281ae5cf3750197601b9d74bc9bfdce4b31c9b197f9526ea56911f7a5b5d5e2",
-      "size": 13668
+      "sha256": "5f300d96a55dd9f5d39fbd2880ce07467206bdf54fe7e4d97002c7c62ee6b7f6",
+      "size": 13674
     },
     {
       "path": "server/web/classic/src/ztapi/layout/admin-navigation.js",
-      "sha256": "8436ad467b39dfb2edd41d5e503b6cfb8c6849300aab26084071d778d27d46b9",
-      "size": 3133
+      "sha256": "b297a67fe40d6f3c02e8fb07f5e58e059f2e73df62268470893a8cf5a9d5cd2c",
+      "size": 3145
     },
     {
       "path": "server/web/classic/src/ztapi/quota.jsx",

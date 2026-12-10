@@ -47,9 +47,9 @@ export const adminNavigation = [
   {
     label: '日常经营',
     items: [
-      { ...page('概览', '/overview', P.overviewRead), icon: LayoutDashboard },
+      { ...page('经营大盘', '/overview', P.overviewRead), icon: LayoutDashboard },
       {
-        ...finance('财务管理', financeOverviewRoute),
+        ...finance('财务与毛利', financeOverviewRoute),
         icon: BadgeDollarSign,
         tabLabel: '财务分栏',
         tabs: financeTabs,
@@ -60,7 +60,7 @@ export const adminNavigation = [
     label: '业务与客户',
     items: [
       {
-        ...page('模型管理', '/models', P.modelRead),
+        ...page('模型与定价', '/models', P.modelRead),
         icon: Activity,
         tabLabel: '模型分栏',
         tabs: [
@@ -69,7 +69,7 @@ export const adminNavigation = [
         ],
       },
       { ...page('上游渠道', '/channels', P.channelRead), icon: Boxes },
-      { ...page('用户管理', '/users', P.userRead), icon: Users },
+      { ...page('客户管理', '/users', P.userRead), icon: Users },
       { ...page('客服工单', '/support/tickets', P.userRead), icon: LifeBuoy },
     ],
   },
