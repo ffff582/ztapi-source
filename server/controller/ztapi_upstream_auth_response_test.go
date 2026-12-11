@@ -119,7 +119,7 @@ func TestZTAPIClaudeMessagesChatBridgeForwardsTheReasoningFloor(t *testing.T) {
 			bodies := append([][]byte(nil), f.upstreamBodies...)
 			f.mu.Unlock()
 			require.Len(t, bodies, 1)
-			require.EqualValues(t, 1024, gjson.GetBytes(bodies[0], "max_tokens").Int())
+			require.EqualValues(t, 4096, gjson.GetBytes(bodies[0], "max_tokens").Int())
 			require.False(t, gjson.GetBytes(bodies[0], "reasoning_effort").Exists())
 			require.False(t, gjson.GetBytes(bodies[0], "thinking").Exists())
 			var frozen map[string]any

@@ -93,16 +93,23 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 	nativeGuard := useZTAPIPricing && publicationSnapshot.PricePolicy == types.ZTAPITokenQuotaGuardPolicyV1 &&
 		IsXcloudNativeClaudeRoute(info, common.GetContextKeyInt(c, constant.ContextKeyChannelType),
 			common.GetContextKeyInt(c, constant.ContextKeyChannelId), common.GetContextKeyString(c, constant.ContextKeyChannelBaseUrl), publicationSnapshot.SourceModel)
+	reasoningFloor := ZTAPIReasoningOutputFloorFor(
+		"",
+		false,
+	)
+	if useZTAPIPricing {
+		reasoningFloor = ZTAPIReasoningOutputFloorFor(
+			publicationSnapshot.SourceModel,
+			common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeOpenAI,
+		)
+	}
 	reasoningBudgetRaised := useZTAPIPricing && !nativeGuard && meta != nil && meta.MaxTokens > 0 &&
-		meta.MaxTokens < ZTAPIReasoningOutputFloor &&
-		(ztapiModelReasonsByDefault(publicationSnapshot.SourceModel) ||
-			ztapiClaudeChatReasonsByDefault(publicationSnapshot.SourceModel) &&
-				common.GetContextKeyInt(c, constant.ContextKeyChannelType) == constant.ChannelTypeOpenAI)
+		reasoningFloor > 0 && meta.MaxTokens < reasoningFloor
 	if reasoningBudgetRaised {
 		// Pricing sees the bridge's effective budget without changing the
 		// original request, which a native fallback must still receive intact.
 		copy := *meta
-		copy.MaxTokens = ZTAPIReasoningOutputFloor
+		copy.MaxTokens = reasoningFloor
 		meta = &copy
 	}
 	if useZTAPIPricing {

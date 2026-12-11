@@ -15,6 +15,12 @@ import (
 // managed reservations must cover the effective output budget in every protocol.
 const ZTAPIReasoningOutputFloor = 1024
 
+// ZTAPIClaudeChatReasoningOutputFloor gives managed Claude Chat/Responses
+// bridges headroom above Anthropic's 1,024-token minimum thinking block so
+// small caller caps (e.g. max_output_tokens=192 title/summary requests) do not
+// hit finish_reason=length before emitting visible text.
+const ZTAPIClaudeChatReasoningOutputFloor = 4096
+
 // ztapiReasoningFamilyPrefixes covers reasoning models not yet listed in the
 // capability table. Native Claude requests keep their deliberate limits;
 // managed Claude chat bridges are handled separately below.
@@ -44,16 +50,26 @@ func ztapiClaudeChatReasonsByDefault(sourceModel string) bool {
 		strings.HasPrefix(sourceModel, "claude-fable-")
 }
 
-// applyZTAPIReasoningOutputFloor raises an explicit output cap below
-// ZTAPIReasoningOutputFloor for a managed reasoning model. A request without a
-// cap is left to the supplier default.
+func ZTAPIReasoningOutputFloorFor(sourceModel string, claudeChatBridge bool) int {
+	if ztapiModelReasonsByDefault(sourceModel) {
+		return ZTAPIReasoningOutputFloor
+	}
+	if claudeChatBridge && ztapiClaudeChatReasonsByDefault(sourceModel) {
+		return ZTAPIClaudeChatReasoningOutputFloor
+	}
+	return 0
+}
+
+// applyZTAPIReasoningOutputFloor raises an explicit output cap below the model
+// reasoning floor for a managed reasoning model. A request without a cap is
+// left to the supplier default.
 func applyZTAPIReasoningOutputFloor(info *relaycommon.RelayInfo, body []byte, format types.RelayFormat) []byte {
 	if info == nil || info.ZTAPIPublicationSnapshot == nil {
 		return body
 	}
 	sourceModel := info.ZTAPIPublicationSnapshot.SourceModel
-	if !ztapiModelReasonsByDefault(sourceModel) &&
-		!(format == types.RelayFormatOpenAI && ztapiClaudeChatReasonsByDefault(sourceModel)) {
+	floor := ZTAPIReasoningOutputFloorFor(sourceModel, format == types.RelayFormatOpenAI)
+	if floor <= 0 {
 		return body
 	}
 	var paths []string
@@ -72,12 +88,12 @@ func applyZTAPIReasoningOutputFloor(info *relaycommon.RelayInfo, body []byte, fo
 	for _, path := range paths {
 		value := gjson.GetBytes(body, path)
 		if !value.Exists() || value.Type != gjson.Number || value.Int() <= 0 ||
-			value.Float() != float64(value.Int()) || value.Int() >= ZTAPIReasoningOutputFloor {
+			value.Float() != float64(value.Int()) || value.Int() >= int64(floor) {
 			continue
 		}
-		if updated, err := sjson.SetBytes(body, path, ZTAPIReasoningOutputFloor); err == nil {
+		if updated, err := sjson.SetBytes(body, path, floor); err == nil {
 			body = updated
-			info.ZTAPIReasoningOutputBudget = ZTAPIReasoningOutputFloor
+			info.ZTAPIReasoningOutputBudget = floor
 		}
 	}
 	return body

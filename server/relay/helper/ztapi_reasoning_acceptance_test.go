@@ -57,7 +57,7 @@ func TestZTAPIReasoningAcceptanceClaudeChatDropIsExplicit(t *testing.T) {
 				require.Equal(t, "not_in_supported_list", info.ReasoningEffortDropReason)
 				require.Empty(t, info.ReasoningEffortForwarded)
 				require.Equal(t, effort, info.ReasoningEffortReceived)
-				require.Equal(t, int64(1024), gjson.GetBytes(out, "max_tokens").Int())
+				require.Equal(t, int64(ZTAPIClaudeChatReasoningOutputFloor), gjson.GetBytes(out, "max_tokens").Int())
 			})
 		}
 	}

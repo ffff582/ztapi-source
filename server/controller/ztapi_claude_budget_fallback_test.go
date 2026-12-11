@@ -41,9 +41,9 @@ func TestZTAPIClaudeNativeToChatFallbackFundsTheRaisedBudget(t *testing.T) {
 	f.mu.Unlock()
 	require.Equal(t, []string{"/v1/messages", "/v1/chat/completions"}, paths)
 	require.EqualValues(t, 64, gjson.GetBytes(bodies[0], "max_tokens").Int())
-	require.EqualValues(t, 1024, gjson.GetBytes(bodies[1], "max_tokens").Int())
+	require.EqualValues(t, 4096, gjson.GetBytes(bodies[1], "max_tokens").Int())
 	require.Len(t, reservations, 2)
-	minimumOutputReserve := int64(math.Ceil(1024 * 3.3333333333 * common.QuotaPerUnit / 1_000_000))
+	minimumOutputReserve := int64(math.Ceil(4096 * 3.3333333333 * common.QuotaPerUnit / 1_000_000))
 	require.GreaterOrEqual(t, reservations[1], minimumOutputReserve, "the raised cap must be funded before supplier I/O")
 }
 
@@ -86,5 +86,5 @@ func TestZTAPIClaudeFallbackDoesNotReuseNativeResponseProtocol(t *testing.T) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	require.Equal(t, []string{"/v1/messages", "/v1/chat/completions"}, f.upstreamPaths)
-	require.EqualValues(t, 1024, gjson.GetBytes(f.upstreamBodies[1], "max_tokens").Int(), fmt.Sprint(f.upstreamPaths))
+	require.EqualValues(t, 4096, gjson.GetBytes(f.upstreamBodies[1], "max_tokens").Int(), fmt.Sprint(f.upstreamPaths))
 }

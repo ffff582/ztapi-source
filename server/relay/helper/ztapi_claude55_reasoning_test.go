@@ -20,7 +20,7 @@ func TestZTAPICodexClaude55ReasoningPassesValidationButIsNotForwardedToChat(t *t
 			require.JSONEq(t, `{"reasoning":{"effort":"low"}}`, string(out))
 			out, err = ValidateAndNormalizeZTAPIReasoningJSON(info, []byte(`{"max_tokens":64,"reasoning_effort":"low","thinking":{"type":"enabled"},"reasoning":{"effort":"low"},"enable_thinking":true}`), types.RelayFormatOpenAI)
 			require.NoError(t, err)
-			require.JSONEq(t, `{"max_tokens":1024}`, string(out))
+			require.JSONEq(t, `{"max_tokens":4096}`, string(out))
 			request.Reasoning.Effort = "ultra"
 			require.NoError(t, ValidateAndNormalizeZTAPIReasoningEffort(info, request))
 			require.Nil(t, request.Reasoning)
@@ -51,7 +51,11 @@ func TestZTAPIClaude47And5xStripCustomSamplingParametersAcrossWireFormats(t *tes
 			} {
 				out, err := ValidateAndNormalizeZTAPIReasoningJSON(info, []byte(`{"max_tokens":1024,"temperature":0,"top_p":0.9,"top_k":40}`), format)
 				require.NoError(t, err)
-				require.JSONEq(t, `{"max_tokens":1024}`, string(out))
+				want := `{"max_tokens":1024}`
+				if format == types.RelayFormatOpenAI {
+					want = `{"max_tokens":4096}`
+				}
+				require.JSONEq(t, want, string(out))
 			}
 		})
 	}
