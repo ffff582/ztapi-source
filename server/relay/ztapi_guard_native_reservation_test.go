@@ -201,5 +201,5 @@ func TestGuardNativeClaudeScopeAndMissingEstimate(t *testing.T) {
 	info.Request = &dto.GeneralOpenAIRequest{Model: req.Model, MaxTokens: req.MaxTokens}
 	bridged, err := helper.ModelPriceHelper(ctx, info, 500, info.Request.GetTokenCountMeta())
 	require.NoError(t, err)
-	require.Equal(t, 970, bridged.QuotaToPreConsume, "an OpenAI chat bridge still reserves the 1024-token output floor")
+	require.Equal(t, 2925, bridged.QuotaToPreConsume, "an OpenAI chat bridge reserves the 4096-token Claude reasoning output floor")
 }

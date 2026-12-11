@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "52c8354f44d76f859965c28873371ffeacb6e290",
+  "release_commit": "914d388009c93244ae685338ce4a303333dd0a04",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-52c8354f44d76f859965c28873371ffeacb6e290",
+  "source_tag": "production-914d388009c93244ae685338ce4a303333dd0a04",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "a4affe101a901941d51b6281a82c365048d3f6623fb3eb54fa5362118ecf9912",
+      "sha256": "3a3e19ce62cbbff1c7a856f5d597b190f117f26a95cd054037dafc8c285bc087",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "56008814a36b65dff405ace1b5d3a6876c49b39ad053394bec82d8f7f0dacc2d",
+      "sha256": "1c79dc0c48d4481217deb19f54952d858d1ce912632ed25945be3db7555901f4",
       "size": 942
     },
     {
@@ -6611,8 +6611,8 @@
     },
     {
       "path": "server/relay/ztapi_guard_native_reservation_test.go",
-      "sha256": "e841917a4e86c012e00264ce9dd83d615760d2846cf4dc94cd8648d7aee668f1",
-      "size": 10672
+      "sha256": "719ab2f8ed6f3f836ba3bc02581de79af4fca232c12a86026ff086f79efb35d9",
+      "size": 10684
     },
     {
       "path": "server/relay/ztapi_image_billing_test.go",
