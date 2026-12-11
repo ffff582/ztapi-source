@@ -41,6 +41,19 @@ type ZTAPIPublicCatalogItem struct {
 	PricingRules           []ZTAPIPublicPricingRule      `json:"pricing_rules,omitempty"`
 	BillingUnit            string                        `json:"billing_unit,omitempty"`
 	ImageSale              *types.ZTAPIImageSaleContract `json:"image_sale,omitempty"`
+	ImageCapabilities      *ZTAPIPublicImageCapabilities `json:"image_capabilities,omitempty"`
+}
+
+type ZTAPIPublicImageCapabilities struct {
+	Sizes           []string                       `json:"sizes"`
+	RenderOptions   []ZTAPIPublicImageRenderOption `json:"render_options"`
+	Qualities       []string                       `json:"qualities"`
+	ResponseFormats []string                       `json:"response_formats"`
+	MinCount        int                            `json:"min_count"`
+	MaxCount        int                            `json:"max_count"`
+	SupportsEdits   bool                           `json:"supports_edits"`
+	MaxInputFiles   int                            `json:"max_input_files"`
+	SupportsMask    bool                           `json:"supports_mask"`
 }
 
 func (item ZTAPIPublicCatalogItem) MarshalJSON() ([]byte, error) {
@@ -933,6 +946,12 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			}
 		} else if publication.PricePolicy == string(ZTAPIPricePolicyYunxinImage20261211) {
 			applyZTAPIYunxinImageReference20261211(publication.SourceModel, &item)
+			if item.Modality == ZTAPIModalityImage && item.SupportedOptions != nil {
+				o := item.SupportedOptions
+				// Do not advertise optional request parameters from upstream defaults.
+				item.ImageCapabilities = &ZTAPIPublicImageCapabilities{Sizes: o.Sizes, RenderOptions: o.RenderOptions,
+					Qualities: o.Qualities, ResponseFormats: o.ResponseFormats, MinCount: o.MinCount, MaxCount: o.MaxCount}
+			}
 		} else {
 			applyZTAPIOfficialComparison20261107(publication.SourceModel, &item)
 			applyZTAPIVerifiedOfficialReferenceFallback(publication.SourceModel, &item)

@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/types"
@@ -10,6 +11,30 @@ import (
 )
 
 const ZTAPIPricePolicyYunxinImage20261211 ZTAPIPricePolicy = types.ZTAPIYunxinImagePolicy20261211
+
+const ZTAPIWorkbenchImageKeyPrefix = "workbench-image-v1-"
+const ZTAPIWorkbenchImageMaxTTL = 10800
+const ZTAPIWorkbenchImageMaxQuota = 500000
+
+func IsZTAPIWorkbenchNativeImage(alias string) bool {
+	for _, identity := range ztapiYunxinImageIdentities20261211 {
+		if alias == identity.public {
+			return true
+		}
+	}
+	return false
+}
+
+func (token *Token) IsZTAPIWorkbenchImageTask() bool {
+	return token != nil && strings.HasPrefix(token.Name, ZTAPIWorkbenchImageKeyPrefix)
+}
+
+func (token *Token) ValidZTAPIWorkbenchImageTaskScope(now int64) bool {
+	return token.IsZTAPIWorkbenchImageTask() && token.WorkbenchOnly && !token.UnlimitedQuota && token.ModelLimitsEnabled &&
+		!token.CrossGroupRetry && token.Group == "default" && IsZTAPIWorkbenchNativeImage(token.ModelLimits) &&
+		token.CreatedTime > 0 && token.CreatedTime <= now && token.ExpiredTime > now && token.ExpiredTime-token.CreatedTime <= ZTAPIWorkbenchImageMaxTTL &&
+		token.RemainQuota > 0 && token.RemainQuota <= ZTAPIWorkbenchImageMaxQuota
+}
 
 type ztapiYunxinImageIdentity struct {
 	id     int
@@ -60,6 +85,10 @@ func buildZTAPIYunxinImagePrice20261211(source string, configID, operator int) (
 	value.InputPerMillion = parse("5").Mul(discount).Mul(upper).StringFixed(10)
 	value.OutputPerMillion = parse("30").Mul(discount).Mul(upper).StringFixed(10)
 	return value, nil
+}
+
+func BuildZTAPIYunxinImagePriceSource20261211(source string, configID, operator int) (ZTAPIModelPriceSource, error) {
+	return buildZTAPIYunxinImagePrice20261211(source, configID, operator)
 }
 
 func validateZTAPIYunxinImagePrice20261211(source *ZTAPIModelPriceSource) error {

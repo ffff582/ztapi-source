@@ -156,6 +156,12 @@ func applyZTAPIYunxinImageTransaction20261211(ctx context.Context, operator int,
 				return errors.New("yunxin_image_changed_unrelated_publication")
 			}
 		}
+		quoted, err := loadZTAPIQuotedPublications(tx)
+		if err != nil || !slices.ContainsFunc(quoted, func(row ZTAPIRuntimePublication) bool { return row.PublicName == "zt-gp-image-2" }) ||
+			!slices.ContainsFunc(quoted, func(row ZTAPIRuntimePublication) bool { return row.PublicName == "zt-gpt-image-2.5-flare" }) ||
+			!slices.ContainsFunc(quoted, func(row ZTAPIRuntimePublication) bool { return row.PublicName == "zt-gpt-image-2.5-sunburst" }) {
+			return errors.New("yunxin_image_public_quote_gate_filtered_target")
+		}
 		if err := check(tx); err != nil {
 			return err
 		}

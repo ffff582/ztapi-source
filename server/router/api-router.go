@@ -28,6 +28,11 @@ func SetApiRouter(router *gin.Engine) {
 	apiRouter.Use(middleware.ZTAPIAdminHostGate())
 	anonymousRequestBodyLimit := middleware.AnonymousRequestBodyLimit()
 	legacyPaymentEnabled := legacyPaymentRoutesEnabled()
+	workbenchImage := apiRouter.Group("/workbench", controller.ZTAPIWorkbenchNativeImageScope, middleware.ZTAPIUserAuth())
+	workbenchImage.GET("/models", controller.GetZTAPIWorkbenchImageModels)
+	workbenchImage.POST("/keys", middleware.CriticalRateLimit(), controller.CreateZTAPIWorkbenchImageKey)
+	workbenchImage.GET("/keys/:id", controller.RequireZTAPIWorkbenchOwnedImageKey, controller.GetToken)
+	workbenchImage.DELETE("/keys/:id", controller.RequireZTAPIWorkbenchOwnedImageKey, controller.DeleteToken)
 	{
 		apiRouter.GET("/setup", controller.GetSetup)
 		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)

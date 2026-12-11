@@ -236,6 +236,10 @@ func GetTokenUsage(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgTokenGetInfoFailed)
 		return
 	}
+	if token.IsZTAPIWorkbenchImageTask() {
+		c.Status(http.StatusForbidden)
+		return
+	}
 
 	expiredAt := token.ExpiredTime
 	if expiredAt == -1 {
@@ -264,6 +268,10 @@ func AddToken(c *gin.Context) {
 	err := c.ShouldBindJSON(&token)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if token.IsZTAPIWorkbenchImageTask() {
+		c.Status(http.StatusForbidden)
 		return
 	}
 	if len(token.Name) > 50 {
@@ -391,8 +399,13 @@ func RegenerateTokenKey(c *gin.Context) {
 		return
 	}
 	userId := c.GetInt("id")
-	if _, err := model.GetTokenByIds(id, userId); err != nil {
+	token, err := model.GetTokenByIds(id, userId)
+	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if token.IsZTAPIWorkbenchImageTask() {
+		c.Status(http.StatusForbidden)
 		return
 	}
 	plaintext, keyHash, keyPrefix, err := common.GenerateZTAPIKey()
@@ -466,6 +479,10 @@ func UpdateToken(c *gin.Context) {
 	cleanToken, err := model.GetTokenByIds(token.Id, userId)
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if cleanToken.IsZTAPIWorkbenchImageTask() || token.IsZTAPIWorkbenchImageTask() {
+		c.Status(http.StatusForbidden)
 		return
 	}
 	if token.Status == common.TokenStatusEnabled {

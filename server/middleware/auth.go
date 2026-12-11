@@ -427,6 +427,10 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 			c.Abort()
 			return
 		}
+		if token.IsZTAPIWorkbenchImageTask() {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 
 		userCache, err := model.GetUserCache(token.UserId)
 		if err != nil {
@@ -671,6 +675,10 @@ func TokenAuth() func(c *gin.Context) {
 			}
 			return
 		}
+		if token.IsZTAPIWorkbenchImageTask() && !allowZTAPIWorkbenchImageTask(c, token) {
+			abortWithOpenAiMessage(c, http.StatusForbidden, "This Workbench key only supports POST /v1/images/generations")
+			return
+		}
 
 		allowIps := token.GetIpLimits()
 		if len(allowIps) > 0 {
@@ -728,6 +736,11 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		c.Next()
 	}
+}
+
+func allowZTAPIWorkbenchImageTask(c *gin.Context, token *model.Token) bool {
+	return c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/images/generations" &&
+		token.ValidZTAPIWorkbenchImageTaskScope(common.GetTimestamp())
 }
 
 func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) error {
