@@ -1,8 +1,32 @@
 import { describe, expect, it } from 'vitest';
 import { getPublicModelFamily, parsePricingEnvelope, parseUserModelCatalog } from './contracts';
 import { managedPublicPricing } from '../features/home/public-pricing.fixture';
+import { nativeImagePublicPricing } from '../features/models/native-image-pricing.fixture';
 
 describe('managed anonymous pricing projection', () => {
+  it('preserves all five native image token buckets and generation-only capabilities', () => {
+    const [model] = parsePricingEnvelope(nativeImagePublicPricing).models;
+    expect(model).toMatchObject({
+      model_name: 'zt-gp-image-2',
+      modality: 'image',
+      provider_family: 'openai',
+      vendor_name: 'OpenAI',
+      supported_endpoint_types: ['images'],
+      billing_rule: 'multi_dimension',
+      billing_unit: 'usd_per_million_tokens',
+      sale_usd: {},
+    });
+    expect(model.pricing_rules).toEqual(nativeImagePublicPricing.data[0].pricing_rules);
+    expect(model.supported_options).toEqual({
+      sizes: ['1024x1024'],
+      qualities: ['low'],
+      response_formats: ['b64_json'],
+      min_count: 1,
+      max_count: 1,
+    });
+    expect(model.image_sale).toBeUndefined();
+  });
+
   it.each([true, false, undefined, 'true', 1])('preserves only a boolean vision capability (%j)', (supports_vision) => {
     const row = { ...managedPublicPricing.data[0], supports_vision };
     const account = { ...row, provider_name: row.vendor_name, protocol: 'openai_compatible', modality: 'text' };

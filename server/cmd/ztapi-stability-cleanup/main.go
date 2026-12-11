@@ -28,8 +28,8 @@ const protected = "/opt/ztapi/releases/glm53-flash-20261111-r1/cost/attestation.
 var safeCode = regexp.MustCompile(`^[a-z_]{5,70}$`)
 
 type flags struct {
-	action, path, source, fromPath, fromSource, mysqlAddr string
-	operator                                              int
+	action, path, source, fromPath, fromSource, mysqlAddr, imageEvidence string
+	operator                                                             int
 }
 
 func main() {
@@ -41,6 +41,7 @@ func main() {
 	flag.StringVar(&f.fromSource, "baseline-source", "", "live public source commit (rebind only)")
 	flag.StringVar(&f.mysqlAddr, "mysql-addr", "", "optional MySQL IP override for a Docker hostname")
 	flag.IntVar(&f.operator, "operator", 1, "catalog operator ID")
+	flag.StringVar(&f.imageEvidence, "yunxin-image-evidence", "", "reviewed private evidence file; restrict preview/apply to the three Yunxin images")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		fail(errors.New("unexpected_arguments"))
@@ -68,6 +69,9 @@ func fail(err error) {
 func run(f flags) (map[string]any, error) {
 	if (f.action != "schema" && f.action != "rebind" && f.action != "preview" && f.action != "apply") || f.operator <= 0 || !validSHA(f.source, 40) {
 		return nil, errors.New("invalid_cleanup_arguments")
+	}
+	if f.imageEvidence != "" && ((f.action != "preview" && f.action != "apply") || !filepath.IsAbs(f.imageEvidence)) {
+		return nil, errors.New("invalid_yunxin_image_evidence_arguments")
 	}
 	var err error
 	f.path, err = cleanAttestationPath(f.path, false)
@@ -219,6 +223,17 @@ func rebind(ctx context.Context, db *gorm.DB, f flags) (map[string]any, error) {
 }
 
 func apply(ctx context.Context, db *gorm.DB, f flags) (map[string]any, error) {
+	var evidence []byte
+	if f.imageEvidence != "" {
+		file, err := os.Lstat(f.imageEvidence)
+		if err != nil || !file.Mode().IsRegular() || !safePermissions(file) || file.Size() <= 0 || file.Size() > 512<<10 {
+			return nil, errors.New("yunxin_image_evidence_not_regular_or_private")
+		}
+		evidence, err = os.ReadFile(f.imageEvidence)
+		if err != nil {
+			return nil, errors.New("yunxin_image_evidence_unavailable")
+		}
+	}
 	setIdentity(f.source, f.path)
 	old, oldRaw, err := readProof(f.path)
 	if err != nil {
@@ -249,7 +264,15 @@ func apply(ctx context.Context, db *gorm.DB, f flags) (map[string]any, error) {
 		if err != nil || !validSHA(targetHash, 64) {
 			return errors.New("prospective_catalog_identity_failed")
 		}
-		replacements, err := model.BuildZTAPIStabilityPriceGateItems20261211(tx)
+		var replacements map[string]model.ZTAPIReferralPriceGateItem
+		if evidence != nil {
+			replacements, err = model.BuildZTAPIYunxinImagePriceGate20261211()
+			if err == nil {
+				err = verifyImageKeyExpansion(preKeys, required, replacements)
+			}
+		} else {
+			replacements, err = model.BuildZTAPIStabilityPriceGateItems20261211(tx)
+		}
 		if err != nil {
 			return errors.New("prospective_supplier_quote_failed")
 		}
@@ -274,7 +297,12 @@ func apply(ctx context.Context, db *gorm.DB, f flags) (map[string]any, error) {
 		defer setIdentity(f.source, f.path)
 		return checkReady(ctx, tx)
 	}
-	result, err := model.ApplyZTAPIStabilityChannelCleanup20261211(ctx, f.operator, preview, checkAndStageAttestation)
+	var result any
+	if evidence != nil {
+		result, err = model.ApplyZTAPIYunxinImageLaunch20261211(ctx, f.operator, evidence, preview, checkAndStageAttestation)
+	} else {
+		result, err = model.ApplyZTAPIStabilityChannelCleanup20261211(ctx, f.operator, preview, checkAndStageAttestation)
+	}
 	if err != nil {
 		if staged && !preview {
 			recoverCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -301,6 +329,29 @@ func apply(ctx context.Context, db *gorm.DB, f flags) (map[string]any, error) {
 	}
 	return map[string]any{"action": f.action, "pre_catalog_sha256": preHash, "target_catalog_sha256": targetHash,
 		"required_key_count": len(required), "price_gate_allowed": true, "paidCalls": 0, "result": result}, nil
+}
+
+func verifyImageKeyExpansion(before, after []string, additions map[string]model.ZTAPIReferralPriceGateItem) error {
+	want := make(map[string]bool, len(before)+len(additions))
+	for _, key := range before {
+		want[key] = true
+	}
+	for key := range additions {
+		if want[key] {
+			return errors.New("yunxin_image_cost_key_already_present")
+		}
+		want[key] = true
+	}
+	if len(additions) != 15 || len(after) != len(want) {
+		return errors.New("unexpected_yunxin_image_cost_key_count")
+	}
+	for _, key := range after {
+		if !want[key] {
+			return errors.New("unexpected_yunxin_image_cost_key")
+		}
+		delete(want, key)
+	}
+	return nil
 }
 
 func checkReady(ctx context.Context, db *gorm.DB) error {

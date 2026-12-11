@@ -2,9 +2,13 @@ package operating
 
 import (
 	"encoding/json"
+	"reflect"
+	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
 )
 
@@ -30,12 +34,17 @@ type frozenPricing struct {
 
 func quotedCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, provider string, fxFactor *decimal.Decimal, channel int) quote {
 	var frozen frozenPricing
-	if p == nil || json.Unmarshal([]byte(s.PriceSnapshotJSON), &frozen) != nil || frozen.SourceModel != p.SourceModel ||
-		frozen.Modality != "text" || p.MediaPriceContractJSON != "" {
+	if p == nil || common.UnmarshalJsonStr(s.PriceSnapshotJSON, &frozen) != nil || frozen.SourceModel != p.SourceModel {
 		return quote{}
 	}
 	selected, ok := frozen.routeCostSource(provider, channel)
 	if !ok || selected != p.ID {
+		return quote{}
+	}
+	if frozen.Modality == "image" {
+		return quotedYunxinImageCost(s, p, frozen, provider, channel)
+	}
+	if frozen.Modality != "text" || p.MediaPriceContractJSON != "" {
 		return quote{}
 	}
 	if frozen.XcloudCostSourceID != 0 && provider == "Xcloud" {
@@ -102,6 +111,61 @@ func quotedCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, 
 		sum = sum.Add(unit.Mul(n))
 	}
 	return quote{value: sum.Mul(scale).Shift(-6), upper: len(rules) > 1, present: true}
+}
+
+func quotedYunxinImageCost(s model.ZTAPIRequestSettlement, p *model.ZTAPIModelPriceSource, frozen frozenPricing, provider string, channel int) quote {
+	const policy = string(model.ZTAPIPricePolicyYunxinImage20261211)
+	if provider != "Yunxin" || channel != 2 || s.Status != model.ZTAPISettlementSettled ||
+		types.ZTAPIYunxinImagePhysicalModel20261211(p.SourceModel) == "" || p.Currency != "CNY" || p.PricePolicy != policy ||
+		frozen.XcloudCostSourceID != 0 || len(frozen.AllowedChannelIDs) != 1 || frozen.AllowedChannelIDs[0] != channel {
+		return quote{}
+	}
+	var media struct {
+		PricePolicy            string
+		MediaPriceContractJSON string
+	}
+	if common.UnmarshalJsonStr(s.PriceSnapshotJSON, &media) != nil || media.PricePolicy != policy {
+		return quote{}
+	}
+	contract, err := types.ParseZTAPIMediaPriceContract(p.MediaPriceContractJSON)
+	if err != nil || contract.Modality != "image" || len(contract.Rules) != 5 || contract.Rules[0].Conditions["token_bucket"] == "" {
+		return quote{}
+	}
+	rules := make(map[string]types.ZTAPIMediaPriceRule, len(contract.Rules))
+	for _, rule := range contract.Rules {
+		rules[rule.ID] = rule
+	}
+	if media.MediaPriceContractJSON != "" && media.MediaPriceContractJSON != p.MediaPriceContractJSON {
+		matrix, err := types.ParseZTAPIMediaPriceContract(media.MediaPriceContractJSON)
+		if err != nil || matrix.Modality != contract.Modality || len(matrix.Rules) != len(rules) {
+			return quote{}
+		}
+		// A frozen runtime sale multiplier can differ without changing bucket costs.
+		for _, rule := range matrix.Rules {
+			if !reflect.DeepEqual(rule, rules[rule.ID]) {
+				return quote{}
+			}
+		}
+	}
+
+	var dims []model.ZTAPISupplierRefundDimension
+	if common.UnmarshalJsonStr(s.ChargeDimensionsJSON, &dims) != nil || len(dims) == 0 || len(dims) > len(rules) {
+		return quote{}
+	}
+	seen := make(map[string]bool, len(dims))
+	sum := decimal.Zero
+	for _, d := range dims {
+		// The settlement stores the bucket, not its rule ID. This matrix binds them 1:1.
+		price := parsePositive(rules[d.Dimension].CostUSD[d.Dimension])
+		units, err := strconv.ParseInt(d.Units, 10, 64)
+		if !price.IsPositive() || err != nil || units <= 0 || d.Units != strconv.FormatInt(units, 10) || seen[d.Dimension] {
+			return quote{}
+		}
+		seen[d.Dimension] = true
+		sum = sum.Add(price.Mul(decimal.NewFromInt(units)))
+	}
+	// Media CostUSD is already a supplier cost ceiling in platform U per million.
+	return quote{value: sum.Shift(-6), upper: true, present: true}
 }
 
 func (f frozenPricing) routeCostSource(provider string, channel int) (int64, bool) {

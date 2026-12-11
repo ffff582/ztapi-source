@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, getAuthSession, setAuthSession } from '../../api/client';
+import { nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
 import { PlaygroundPage } from './PlaygroundPage';
 
 function jsonResponse(body: unknown, status = 200, headers?: HeadersInit) {
@@ -1160,6 +1161,48 @@ describe('PlaygroundPage', () => {
     fireEvent.click(screen.getByRole('button', { name: '重置图像参数' }));
     expect(screen.getByLabelText('图片提示词')).toHaveValue('');
     expect(screen.queryByText('发送测试请求')).not.toBeInTheDocument();
+  });
+
+  it('uses the generation-only native image options in the workbench request and example', async () => {
+    const generated = vi.fn();
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(nativeImageAccountCatalog);
+      if (path === '/pg/images/generations' && init?.method === 'POST') {
+        generated(JSON.parse(String(init.body)));
+        return jsonResponse({ created: 1, data: [{ b64_json: 'aW1hZ2U=' }] });
+      }
+      if (path.startsWith('/api/log/self?')) {
+        return jsonResponse({ success: true, data: { page: 1, page_size: 1, total: 0, items: [] } });
+      }
+      throw new Error(`Unexpected offline request: ${path}`);
+    });
+    render(<MemoryRouter><PlaygroundPage initialMode="image" workbench /></MemoryRouter>);
+
+    expect(await screen.findByLabelText('图片模型')).toHaveValue('zt-gp-image-2');
+    for (const [label, name] of [
+      ['图片比例', '1:1'], ['图片分辨率', '1K'], ['图片数量', '1'], ['返回格式', 'b64_json'],
+    ]) {
+      const options = within(screen.getByLabelText(label));
+      expect(options.getAllByRole('option')).toEqual([options.getByRole('option', { name })]);
+    }
+    expect(screen.getByText('参考图编辑未开放')).toBeVisible();
+    expect(screen.queryByLabelText('上传参考图')).not.toBeInTheDocument();
+    const example = screen.getByTestId('playground-code');
+    expect(example).toHaveTextContent('https://ztapi.vip/v1/images/generations');
+    expect(example).toHaveTextContent('"size": "1024x1024"');
+    expect(example).toHaveTextContent('"quality": "low"');
+    expect(example).toHaveTextContent('"n": 1');
+    expect(example).toHaveTextContent('"response_format": "b64_json"');
+
+    fireEvent.change(screen.getByLabelText('图片提示词'), { target: { value: 'offline prompt' } });
+    const run = screen.getByRole('button', { name: '生成图片' });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    expect(await screen.findByRole('img', { name: '生成结果 1' })).toBeVisible();
+    expect(generated).toHaveBeenCalledExactlyOnceWith({
+      model: 'zt-gp-image-2', prompt: 'offline prompt', size: '1024x1024', quality: 'low', n: 1, response_format: 'b64_json',
+    });
   });
 
   it('accepts ordered reference images, supports ten outputs, and removes previews safely', async () => {

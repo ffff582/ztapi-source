@@ -508,6 +508,7 @@ func ztapiPublicMediaMetadata(publication ZTAPIRuntimePublication) (*ZTAPIPublic
 	billingUnit := ""
 	reportedImageDimensions := map[string]struct{}(nil)
 	if publication.Modality == ZTAPIModalityImage && publication.ImageProtocolContract != nil &&
+		publication.PricePolicy != string(ZTAPIPricePolicyYunxinImage20261211) &&
 		types.IsZTAPIGPTImage2NotReportedUsageProtocol(*publication.ImageProtocolContract) {
 		reportedImageDimensions = make(map[string]struct{}, len(publication.ImageProtocolContract.Usage.Fields))
 		for dimension := range publication.ImageProtocolContract.Usage.Fields {
@@ -683,6 +684,9 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 			continue
 		}
 		if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) && ztapiValidateYunxinBTierSnapshot20261210(&source, &snapshot) != nil {
+			continue
+		}
+		if source.PricePolicy == string(ZTAPIPricePolicyYunxinImage20261211) && validateZTAPIYunxinImageSnapshot20261211(&source, &snapshot) != nil {
 			continue
 		}
 		if err := validateZTAPIStabilityAlternatePrice20261211(db, &snapshot); err != nil {
@@ -927,6 +931,8 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			if !applyZTAPIPublicImageSale(publication, &item) {
 				continue
 			}
+		} else if publication.PricePolicy == string(ZTAPIPricePolicyYunxinImage20261211) {
+			applyZTAPIYunxinImageReference20261211(publication.SourceModel, &item)
 		} else {
 			applyZTAPIOfficialComparison20261107(publication.SourceModel, &item)
 			applyZTAPIVerifiedOfficialReferenceFallback(publication.SourceModel, &item)

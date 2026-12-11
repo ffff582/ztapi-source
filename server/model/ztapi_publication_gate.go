@@ -758,6 +758,9 @@ func ztapiPublicationPriceBasisPermittedTx(tx *gorm.DB, source *ZTAPIModelPriceS
 		_, _, err := ztapiYunxinBTierRules20261210(source)
 		return err == nil
 	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinImage20261211) {
+		return validateZTAPIYunxinImagePrice20261211(source) == nil
+	}
 	if source.PricePolicy == string(ZTAPIPricePolicySupplierAdmission20261019) {
 		_, _, err := ztapiSupplierAdmissionFrozenRules20261019(source)
 		return err == nil

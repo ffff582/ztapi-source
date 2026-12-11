@@ -138,7 +138,12 @@ func NormalizeZTAPIImageUsageCandidate(info *RelayInfo, handoff *ZTAPIValidatedI
 	if !usageResult.IsObject() || basecommon.RejectDuplicateJsonObjectMembers(bytes.NewReader(handoff.RawUsageJSON)) != nil {
 		return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: usage is malformed", ErrZTAPIMediaUsagePending))
 	}
-	if reason := ZTAPIGPTImage2UsagePendingReason(handoff.RawUsageJSON, contract); reason != "" {
+	if types.IsZTAPIYunxinImageUsageProtocol(contract) {
+		counts, parseErr := types.ParseZTAPIGPTImage2NativeUsage(string(handoff.RawUsageJSON))
+		if parseErr != nil || counts["image_output"] <= 0 || counts["image_input"] != 0 {
+			return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: Yunxin image usage does not match the reviewed text-to-image receipt", ErrZTAPIMediaUsagePending))
+		}
+	} else if reason := ZTAPIGPTImage2UsagePendingReason(handoff.RawUsageJSON, contract); reason != "" {
 		return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: %s", ErrZTAPIMediaUsagePending, reason))
 	}
 	dimensions := make(map[string]decimal.Decimal, len(contract.Usage.Fields))

@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -61,6 +62,9 @@ func verifiedZTAPIImageContract(info *relaycommon.RelayInfo) (*types.ZTAPIImageP
 	}
 	if contract.ProviderModel != snapshot.SourceModel {
 		return nil, errors.New("image protocol provider model does not match the frozen publication")
+	}
+	if (snapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211) != types.IsZTAPIYunxinImageUsageProtocol(contract) {
+		return nil, errors.New("image protocol and pricing do not agree on the verified supplier route")
 	}
 	return &contract, nil
 }
@@ -129,6 +133,9 @@ func AdmitZTAPIImageRequest(c *gin.Context, info *relaycommon.RelayInfo) *types.
 	}
 	if !promptOK || strings.TrimSpace(prompt) == "" || prompt != request.Prompt {
 		return ztapiImageProtocolError(errors.New("managed image prompt is invalid"))
+	}
+	if types.IsZTAPIYunxinImageUsageProtocol(*contract) && (len(prompt) > 128000 || service.CountTextToken(prompt, contract.ProviderModel) > 32000) {
+		return ztapiImageProtocolError(errors.New("managed image prompt exceeds the admitted input limit"))
 	}
 	size, sizeOK := body["size"].(string)
 	quality, qualityOK := body["quality"].(string)
@@ -408,6 +415,13 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 		return nil, ztapiImageProtocolError(err)
 	}
 	incoming := info.Request.(*dto.ImageRequest)
+	upstreamModel := contract.ProviderModel
+	if contract.UpstreamModel != "" {
+		if info.ChannelMeta == nil || !types.IsZTAPIYunxinImageRoute20261211(info.ChannelId, info.ChannelBaseUrl, contract.ProviderModel, contract.UpstreamModel) {
+			return nil, ztapiImageProtocolError(errors.New("managed image request does not match the frozen Yunxin route"))
+		}
+		upstreamModel = contract.UpstreamModel
+	}
 	if contract.Edit != nil && c != nil && c.Request != nil && c.Request.URL.Path == contract.Edit.Path {
 		if info.ChannelMeta == nil || info.ChannelType != constant.ChannelTypeOpenAI || info.ApiType != constant.APITypeOpenAI {
 			return nil, ztapiImageProtocolError(errors.New("frozen OpenAI image edit binding requires the exact verified OpenAI channel family"))
@@ -443,7 +457,7 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 		}
 		count := *incoming.N
 		upstream := dto.ImageRequest{
-			Model: contract.ProviderModel, Prompt: incoming.Prompt, N: &count,
+			Model: upstreamModel, Prompt: incoming.Prompt, N: &count,
 			Size: incoming.Size, Quality: incoming.Quality, ResponseFormat: incoming.ResponseFormat,
 		}
 		for field, policy := range contract.UpstreamRequestFields {
@@ -479,7 +493,7 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 	if !info.SetZTAPIManagedImageDispatch(dispatch) {
 		return nil, ztapiImageProtocolError(errors.New("frozen managed image dispatch is invalid"))
 	}
-	info.UpstreamModelName = contract.ProviderModel
+	info.UpstreamModelName = upstreamModel
 	info.RequestURLPath = providerPath
 	return info.GetZTAPIManagedImageDispatch(), nil
 }
@@ -605,6 +619,9 @@ func ValidateZTAPIManagedImageResponse(info *relaycommon.RelayInfo, resp *http.R
 		for resultType, field := range contract.Response.ResultFields {
 			value := item.Get(field)
 			if resultType == request.ResponseFormat && value.Exists() && value.Type == gjson.String && validZTAPIImageResult(resultType, value.String()) {
+				if types.IsZTAPIYunxinImageUsageProtocol(*contract) && !validZTAPIYunxinImagePNG(value.String()) {
+					return nil, ztapiImageUpstreamProtocolError(errors.New("Yunxin image response is not a supported inline PNG"))
+				}
 				populated++
 			} else if value.Exists() {
 				return nil, ztapiImageUpstreamProtocolError(errors.New("managed image result representation does not match the admitted response format"))
@@ -628,6 +645,18 @@ func ValidateZTAPIManagedImageResponse(info *relaycommon.RelayInfo, resp *http.R
 	}
 	validated = true
 	return handoff, nil
+}
+
+func validZTAPIYunxinImagePNG(value string) bool {
+	if base64.StdEncoding.DecodedLen(len(value)) > 16<<20 {
+		return false
+	}
+	data, err := base64.StdEncoding.DecodeString(value)
+	if err != nil {
+		return false
+	}
+	config, err := png.DecodeConfig(bytes.NewReader(data))
+	return err == nil && config.Width > 0 && config.Height > 0 && config.Width <= 4096 && config.Height <= 4096
 }
 
 func validateZTAPIGeminiImageResponse(raw []byte, info *relaycommon.RelayInfo) (int, []byte, string, error) {
@@ -729,6 +758,22 @@ func ztapiGeminiImageUsagePendingReason(usage dto.GeminiUsageMetadata) string {
 }
 
 func ztapiImageResponseRequestID(contract *types.ZTAPIImageProtocolContract, root gjson.Result, headers http.Header) (string, error) {
+	if types.IsZTAPIYunxinImageUsageProtocol(*contract) {
+		id := ""
+		for name, entries := range headers {
+			switch strings.ToLower(name) {
+			case "x-request-id", "x-yunxin-request-id", "request-id":
+				if len(entries) != 1 || !validZTAPIYunxinImageRequestID(entries[0]) || (id != "" && id != entries[0]) {
+					return "", errors.New("Yunxin image response has an invalid or ambiguous request ID")
+				}
+				id = entries[0]
+			}
+		}
+		if id == "" {
+			return "", errors.New("Yunxin image response is missing the request ID")
+		}
+		return id, nil
+	}
 	field := contract.RequestIDField
 	if contract.Version == types.ZTAPIImageProtocolContractVersionV2 || contract.Version == types.ZTAPIImageProtocolContractVersionV3 {
 		if contract.RequestIDSource == types.ZTAPIResponseIDSourceHeader {
@@ -750,6 +795,18 @@ func ztapiImageResponseRequestID(contract *types.ZTAPIImageProtocolContract, roo
 		return "", errors.New("managed image response request ID is missing or malformed")
 	}
 	return value.String(), nil
+}
+
+func validZTAPIYunxinImageRequestID(value string) bool {
+	if len(value) < 12 || len(value) > 128 {
+		return false
+	}
+	for _, c := range value {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 func readAndRestoreZTAPIManagedImageBody(resp *http.Response, limit int64) ([]byte, error) {

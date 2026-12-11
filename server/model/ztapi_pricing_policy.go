@@ -95,7 +95,7 @@ func ValidateZTAPIPricePolicy(resourceType string, policy ZTAPIPricePolicy) erro
 		if resourceType == "pool" {
 			return nil
 		}
-	case ZTAPIPricePolicySupplierAdmission20261019, ZTAPIPricePolicyYunxinFullCostGuard20261210, ZTAPIPricePolicyYunxinBTier20261210:
+	case ZTAPIPricePolicySupplierAdmission20261019, ZTAPIPricePolicyYunxinFullCostGuard20261210, ZTAPIPricePolicyYunxinBTier20261210, ZTAPIPricePolicyYunxinImage20261211:
 		if resourceType == "pool" {
 			return nil
 		}

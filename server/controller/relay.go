@@ -672,6 +672,12 @@ func respondMidjourneyError(c *gin.Context, original *dto.MidjourneyResponse) {
 }
 
 func RelayNotImplemented(c *gin.Context) {
+	if c.Request.URL.Path == "/v1/images/variations" {
+		if snapshot := relaycommon.GetZTAPIPublicationSnapshot(c); snapshot != nil && snapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": types.OpenAIError{Message: "This model supports only POST /v1/images/generations", Type: "invalid_request_error", Code: "ztapi_image_protocol_violation"}})
+			return
+		}
+	}
 	err := types.OpenAIError{
 		Message: "API not implemented",
 		Type:    "new_api_error",
