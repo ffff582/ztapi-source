@@ -127,12 +127,14 @@ it.each(['/finance/overview', '/overview'])('switches to a Beijing calendar rang
   }
 });
 
-it('pre-fills unregistered supplier amounts without writing until explicitly saved', async () => {
+it.each(['/finance/overview', '/overview'])('pre-fills supplier amounts on %s without writing until saved', async (path) => {
+  useRole(100, path);
   adminRequest.mockImplementation(async ({ method }) => method === 'PUT' ? {} : {
     currency: 'U', totals: {}, manual_supplier_draft: { yunxin_points: '121.5', xcloud_nominal_usd: '18.25' },
   });
   render(<AdminApp />);
-  fireEvent.click(await screen.findByRole('button', { name: '登记余额快照' }));
+  const panel = await screen.findByRole('region', { name: '供应商余额水位' });
+  fireEvent.click(within(panel).getByRole('button', { name: '登记余额快照' }));
   const dialog = screen.getByRole('dialog', { name: '登记供应商余额' });
   expect(within(dialog).getByLabelText('云信剩余积分')).toHaveValue('121.5');
   expect(within(dialog).getByLabelText('Xcloud 剩余名义美元')).toHaveValue('18.25');
@@ -143,6 +145,14 @@ it('pre-fills unregistered supplier amounts without writing until explicitly sav
     method: 'PUT', url: '/api/admin/operating-pnl/supplier-balances',
     body: JSON.stringify({ yunxin_points: '121.5', xcloud_nominal_usd: '18.25', expected_revision: '' }),
   }));
+});
+
+it('does not expose the homepage balance editor to finance readers', async () => {
+  useRole(3, '/overview');
+  adminRequest.mockResolvedValue({ currency: 'U', totals: {} });
+  render(<AdminApp />);
+  const panel = await screen.findByRole('region', { name: '供应商余额水位' });
+  expect(within(panel).queryByRole('button', { name: '登记余额快照' })).toBeNull();
 });
 
 it.each([['0.35', '0.35'], [null, '']])('sends the authoritative expected factor %s and re-reads the report', async (before, expected) => {

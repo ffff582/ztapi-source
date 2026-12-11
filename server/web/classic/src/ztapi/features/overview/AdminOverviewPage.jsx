@@ -32,7 +32,7 @@ function isOverviewResponse(value) { return value && typeof value === 'object' &
 function Stat({ value, label }) { return <div className='ztapi-overview-stat'><strong>{typeof value === 'string' ? value : formatNumber(value)}</strong><span>{label}</span></div>; }
 function EmptyList({ children }) { return <p className='ztapi-overview-empty-list'>{children}</p>; }
 
-export default function AdminOverviewPage({ canViewOperatingPnl = false, canViewChannels = false, username }) {
+export default function AdminOverviewPage({ canViewOperatingPnl = false, canViewChannels = false, canEditFactor = false, username }) {
   const quotaPerUnit = useQuotaPerUnit();
   const [state, setState] = useState({ status: 'loading', data: null });
   const requestRef = useRef({ generation: 0, controller: null });
@@ -56,7 +56,7 @@ export default function AdminOverviewPage({ canViewOperatingPnl = false, canView
 
   useEffect(() => { load(); return () => { requestRef.current.generation += 1; requestRef.current.controller?.abort(); }; }, []);
 
-  const pnl = canViewOperatingPnl ? <OperatingPnlPage summary overview={state.data} username={username} canViewChannels={canViewChannels} /> : null;
+  const pnl = canViewOperatingPnl ? <OperatingPnlPage summary overview={state.data} username={username} canViewChannels={canViewChannels} canEditFactor={canEditFactor} /> : null;
   const isReady = state.status === 'ready';
 
   const data = state.data ?? {};

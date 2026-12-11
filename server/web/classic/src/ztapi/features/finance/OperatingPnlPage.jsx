@@ -67,7 +67,7 @@ function operatingURL(period) {
 
 function SupplierWatermarks({ rows, fresh, editor, rings = false }) {
   if (rings) return <section className='v3-glass v3-panel' aria-label='供应商余额水位' onPointerMove={trackLight}>
-    <div className='v3-panel-head'><h2>供应商余额水位</h2></div>
+    <div className='v3-panel-head v3-supplier-head'><h2>供应商余额水位</h2>{editor}</div>
     {rows?.length ? <div className='v3-rings'>{rows.filter(Boolean).map((row, index) => (
       <div className='v3-ring-card' key={row.supplier ?? index}>
         <BalanceRing days={row.estimated_days} index={index} />
@@ -360,6 +360,15 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
   const title = summary ? '经营盈亏' : '盈亏与毛利总表';
   const snapshot = new Date(data?.as_of ?? '');
   const hasSnapshot = Number.isFinite(snapshot.getTime());
+  const supplierWatermarks = data ? (
+    <SupplierWatermarks rows={Array.isArray(data.supplier_balances) ? data.supplier_balances : []}
+      fresh={data.coverage?.supplier_balance_fresh} rings={summary}
+      editor={canEditFactor ? <SupplierBalanceEditor current={data.manual_supplier_snapshot} initialDraft={data.manual_supplier_draft}
+        saving={savingSupplier} onSaving={setSavingSupplier} onSaved={() => {
+          setSupplierSaved(true);
+          refresh();
+        }} /> : null} />
+  ) : null;
   return (
     <section className={`ztapi-pnl ztapi-ops-page v3-operating${summary ? ' v3-overview' : ''}`} aria-label={title}>
       <header className={summary ? 'v3-hero' : 'v3-page-head'}>
@@ -402,7 +411,7 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
               presentation={summary ? 'overview' : 'finance'} />
           </section>
           {summary ? <OverviewPanels report={data} overview={overview} canViewChannels={canViewChannels}
-            balances={<SupplierWatermarks rows={Array.isArray(data.supplier_balances) ? data.supplier_balances : []} fresh={data.coverage?.supplier_balance_fresh} rings />} /> : null}
+            balances={supplierWatermarks} /> : null}
           {!summary ? (
             <>
               <Breakdown title='按模型' dimension='模型' rows={data.by_model}
@@ -411,12 +420,7 @@ export default function OperatingPnlPage({ summary = false, canEditFactor = fals
                 label={(row) => row.date ?? row.day} />
               <Breakdown title='按渠道' dimension='渠道' rows={data.by_channel}
                 label={(row) => row.channel_name || row.channel || (row.channel_id != null ? `#${row.channel_id}` : null)} />
-            <SupplierWatermarks rows={data.supplier_balances} fresh={data.coverage?.supplier_balance_fresh}
-              editor={!summary && canEditFactor ? <SupplierBalanceEditor current={data.manual_supplier_snapshot} initialDraft={data.manual_supplier_draft}
-                saving={savingSupplier} onSaving={setSavingSupplier} onSaved={() => {
-                  setSupplierSaved(true);
-                  refresh();
-                }} /> : null} />
+              {supplierWatermarks}
               <details className='ztapi-pnl-section ztapi-pnl-evidence'>
                 <summary>实扣、返利与核验口径</summary>
                 <MetricGrid totals={data.totals} fields={detailFields} />

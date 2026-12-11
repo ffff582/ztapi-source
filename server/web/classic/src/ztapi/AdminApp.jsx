@@ -188,6 +188,7 @@ function AdminRoutes() {
         element={
           <ProtectedPage permission={AdminPermission.overviewRead} title='概览'>
             <AdminOverviewPage canViewOperatingPnl={financeCanRead} username={auth.session?.user?.username}
+              canEditFactor={hasAdminPermission(auth.session?.user?.role, AdminPermission.systemWrite)}
               canViewChannels={hasAdminPermission(auth.session?.user?.role, AdminPermission.channelRead)} />
           </ProtectedPage>
         }

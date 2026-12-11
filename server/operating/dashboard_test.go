@@ -21,11 +21,15 @@ func TestDashboardQuoteMetricsUseMatchedRevenue(t *testing.T) {
 	b.usage(costEvent{model: "gift", channel: 6, posted: now, amount: 100, quote: quote{present: true, value: decimal.NewFromInt(1)}},
 		allocated{quota: 100}, true)
 	report := b.finish()
-	require.Equal(t, "20", report.Totals.QuotedGrossMarginPct.String())
-	require.Equal(t, "7", report.Totals.QuotedContributionCNY.String())
-	require.Equal(t, "66.666667", report.Totals.QuotedCoveragePct.String())
+	require.Equal(t, "40", report.Totals.QuotedGrossMarginPct.String())
+	require.Equal(t, "14", report.Totals.QuotedContributionCNY.String())
+	require.Equal(t, "50", report.Totals.QuotedCoveragePct.String())
 	require.Equal(t, "40", report.Channels[0].QuotedGrossMarginPct.String())
-	require.Equal(t, "-7", report.Channels[1].QuotedContributionCNY.String())
+	require.Nil(t, report.Channels[1].QuotedContributionCNY)
+	require.Nil(t, report.Channels[1].QuotedCostU)
+	require.Nil(t, report.Channels[1].QuotedMatchedRev)
+	require.Zero(t, report.Channels[1].QuoteCount)
+	require.Equal(t, "1", report.Channels[1].InternalCostU.String())
 	require.Nil(t, report.Channels[1].QuotedGrossMarginPct)
 	require.Nil(t, report.Totals.ActualCostU)
 }
@@ -46,7 +50,7 @@ func TestDashboardManualRunwayUsesSupplierWeekAndNotSelectedWindow(t *testing.T)
 		{"Yunxin", 7, 14}, {"Xcloud", 1, 7}, {"Yunxin", 8, 100}, {"Xcloud", 0, 100},
 	} {
 		b.usage(costEvent{provider: item.provider, posted: now.AddDate(0, 0, -item.days), amount: 1,
-			quote: quote{present: true, value: decimal.NewFromInt(item.cost)}}, allocated{quota: 1}, false)
+			quote: quote{present: true, value: decimal.NewFromInt(item.cost)}}, allocated{quota: 1}, item.provider == "Xcloud")
 	}
 	snapshot, err := NewManualSupplierSnapshot("14000", "28", now)
 	require.NoError(t, err)

@@ -162,18 +162,24 @@ func (b *book) usage(e costEvent, a allocated, internal bool) {
 	if !b.window.includes(e.posted) {
 		return
 	}
-	rev := a.paid
 	if internal {
-		rev = decimal.Zero
 		b.report.Coverage.ExcludedInternalCash = b.report.Coverage.ExcludedInternalCash.Add(a.paid)
 	}
 	for _, r := range []*Aggregate{&b.report.Totals, bucket(b.days, e.posted.In(beijing).Format("2006-01-02")), bucket(b.models, e.model), bucket(b.channels, e.channel)} {
-		r.Settled++
-		r.PaidEarnedU = r.PaidEarnedU.Add(rev)
 		r.GiftConsumptionU = r.GiftConsumptionU.Add(toU(a.gift))
+		if e.sample != nil {
+			r.ActualSampleCount++
+			addAmount(&r.ActualSampleU, *e.sample)
+		}
 		if internal {
 			r.InternalUsageU = r.InternalUsageU.Add(toU(decimal.NewFromInt(a.quota)))
+			if e.quote.present && !e.quote.upper && a.quota == e.amount {
+				addAmount(&r.InternalCostU, e.quote.value)
+			}
+			continue
 		}
+		r.Settled++
+		r.PaidEarnedU = r.PaidEarnedU.Add(a.paid)
 		if !e.quote.present || a.quota != e.amount {
 			r.Unquoted++
 		} else if e.quote.upper {
@@ -182,17 +188,11 @@ func (b *book) usage(e costEvent, a allocated, internal bool) {
 		} else {
 			r.QuoteCount++
 			addAmount(&r.QuotedCostU, e.quote.value)
-			addAmount(&r.QuotedMatchedRev, rev)
-			addAmount(&r.QuoteContribution, rev.Sub(e.quote.value))
-			if internal {
-				addAmount(&r.InternalCostU, e.quote.value)
-			} else if a.gift.IsPositive() && a.quota > 0 {
+			addAmount(&r.QuotedMatchedRev, a.paid)
+			addAmount(&r.QuoteContribution, a.paid.Sub(e.quote.value))
+			if a.gift.IsPositive() && a.quota > 0 {
 				addAmount(&r.IdentifiedGiftU, e.quote.value.Mul(a.gift.DivRound(decimal.NewFromInt(a.quota), 18)))
 			}
-		}
-		if e.sample != nil {
-			r.ActualSampleCount++
-			addAmount(&r.ActualSampleU, *e.sample)
 		}
 	}
 }
