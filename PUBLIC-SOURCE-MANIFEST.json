@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "b9ebd591f70ef70067957ca0f46b3f01c4757b6b",
+  "release_commit": "0e137187ae470199ade37ca20090944895fd0ec7",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-b9ebd591f70ef70067957ca0f46b3f01c4757b6b",
+  "source_tag": "production-0e137187ae470199ade37ca20090944895fd0ec7",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "a7a451e0cecbf954b6c57329f32811bf90d66a3abf23db61c3eadf2685170b95",
+      "sha256": "5211660729703ca9e1fe818d28ed87fbe2b29b795c9c8df6eec4351f173e5306",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "31b56e4b8c8a9383ac30c4aea5ce0af6797c7180d51070c029d1bd15491835e8",
+      "sha256": "aa37c6c4e45d4db80541d3d31b7d4dd51e7fa9289a8de0d91022cca329555352",
       "size": 942
     },
     {
@@ -1841,8 +1841,8 @@
     },
     {
       "path": "server/controller/token.go",
-      "sha256": "d7327f2cef91248de1051d2c121008bfaa213385aaf2fbcbfbc6ec3faa8e3328",
-      "size": 14917
+      "sha256": "d2a7ceafd0c1b2e5a4b138e7572137715ed1dcd5890596ab3168fac6cb9eee33",
+      "size": 15295
     },
     {
       "path": "server/controller/token_create_contract_test.go",
@@ -3131,8 +3131,8 @@
     },
     {
       "path": "server/middleware/distributor.go",
-      "sha256": "39c9718ea92c67a70ee103cd285771f9b914aff84fee6815b26c7d2097813ee5",
-      "size": 29295
+      "sha256": "7862bd8b795a3deaab2196a86c83156119fe435fa092b6c8c84c7f370af0bc7b",
+      "size": 30604
     },
     {
       "path": "server/middleware/distributor_quotation_race_test.go",
@@ -3330,6 +3330,11 @@
       "size": 1206
     },
     {
+      "path": "server/middleware/ztapi_yunxin_image_compat.go",
+      "sha256": "3ca8f331b234858afd67c904d3fcc3fa749764decb088e3c89d02bd92068c322",
+      "size": 3337
+    },
+    {
       "path": "server/model/ability.go",
       "sha256": "ea0386be968fa7bc58132ebcec1a5c773eabf9bf86461a600be20ce97242c459",
       "size": 9142
@@ -3476,8 +3481,8 @@
     },
     {
       "path": "server/model/main.go",
-      "sha256": "29c1360d83548cbc91ce3aed64c79fc79338b9e118cafdd09fe92328634be9bf",
-      "size": 30057
+      "sha256": "d4fd6f7190f2adcf5e7c3c1a1d2cb039c69ceb91e1caf6ff2b8e3ae4953670b4",
+      "size": 30298
     },
     {
       "path": "server/model/main_secret_sql_logger_test.go",
@@ -4565,6 +4570,11 @@
       "size": 2588
     },
     {
+      "path": "server/model/ztapi_startup_db_migration_test.go",
+      "sha256": "af0ed4ecce06e172092581651c114179324d4a6b1e8985c209252a01c5533bd5",
+      "size": 1745
+    },
+    {
       "path": "server/model/ztapi_supplier_admission_20261019_test.go",
       "sha256": "8c411bb09b2f19355495ab19e08b4486a528f0e30348554ee95d3a54df3464f0",
       "size": 10321
@@ -4846,8 +4856,8 @@
     },
     {
       "path": "server/model/ztapi_yunxin_image_20261211.go",
-      "sha256": "a3cbcd0c090260136cb26110740ce9c99e77cb208a6074fb90491204d2b600a9",
-      "size": 7226
+      "sha256": "653e26af994c4749c1d6bba5c59c38f487da71b0caf3f29fff5dfec4dec550dd",
+      "size": 7703
     },
     {
       "path": "server/model/ztapi_yunxin_image_20261211_test.go",
@@ -6828,6 +6838,11 @@
       "path": "server/router/ztapi_real_redis_integration_test.go",
       "sha256": "b91f6eec870fa07d57aee856030cfba3c3f657dea7a076efe8f16b03cc57e969",
       "size": 3080
+    },
+    {
+      "path": "server/router/ztapi_yunxin_image_compat_test.go",
+      "sha256": "11d24fe0d53c82ad7d801213136dbce3f5f7dff96889a3afecd56c3749fc12e7",
+      "size": 10404
     },
     {
       "path": "server/router/ztapi_yunxin_image_workbench_test.go",
@@ -14101,8 +14116,8 @@
     },
     {
       "path": "web/console/src/features/guide/ClientSetupGuide.tsx",
-      "sha256": "c466c96faaf02e08f5d4ca746fe2959bac490f9dc2d54800e64fbc6f7e13185d",
-      "size": 8149
+      "sha256": "08d7b9fb49039a81597ebe79c24cbcc14e9384ae3e7875c55863d790136e041f",
+      "size": 8370
     },
     {
       "path": "web/console/src/features/guide/UsageGuidePage.test.tsx",
@@ -14116,13 +14131,13 @@
     },
     {
       "path": "web/console/src/features/guide/client-setup.test.tsx",
-      "sha256": "c29b06d3766bb83149dd843044f02f32faeacd32c08181de02d2839e6788c292",
-      "size": 15329
+      "sha256": "3bd73b0048576da5c1b0e028d5d8e80fbc5dc4c2d63b247e49469ee952e05091",
+      "size": 21737
     },
     {
       "path": "web/console/src/features/guide/client-setup.ts",
-      "sha256": "8e882266ef6e3e49d24b7eb0c4b49880a30531d60ab824d5de3f1c221ab4776e",
-      "size": 5027
+      "sha256": "47d95bf400153ddb38e402110cc19798006ad2f151fc1c8ab4e7d015f3261ac5",
+      "size": 8489
     },
     {
       "path": "web/console/src/features/guide/codex-setup.ts",

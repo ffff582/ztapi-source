@@ -86,7 +86,14 @@ func normalizeTokenModelLimits(raw string, enabled bool) (string, error) {
 			return "", fmt.Errorf("model allowlist contains a blank entry")
 		}
 		if _, ok := knownModels[normalized]; !ok {
-			return "", fmt.Errorf("unknown public model %q", modelName)
+			if modelName != model.ZTAPIYunxinImage2Spelling {
+				return "", fmt.Errorf("unknown public model %q", modelName)
+			}
+			image, err := model.GetZTAPIRuntimePublication(model.ZTAPIYunxinImage2PublicName)
+			if err != nil || !model.IsZTAPIYunxinImage2SpellingPublication(image.ModelConfigID, image.PublicName,
+				image.SourceModel, image.Modality, image.PricePolicy) {
+				return "", fmt.Errorf("unknown public model %q", modelName)
+			}
 		}
 		normalizedModels[normalized] = struct{}{}
 	}

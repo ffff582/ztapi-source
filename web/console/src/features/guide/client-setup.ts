@@ -53,9 +53,91 @@ const clientDetails: Record<GuideClient, {
   },
 };
 
-type SetupModel = Pick<UserModelCatalogItem, 'model_name' | 'modality' | 'supported_endpoint_types'>;
+const imageDetails = {
+  ...clientDetails.openai,
+  endpoint: 'images' as const,
+  path: '/v1/images/generations',
+};
+
+const nativeImageModelIDs = new Set([
+  'zt-gp-image-2', 'zt-gpt-image-2.5-flare', 'zt-gpt-image-2.5-sunburst',
+]);
+
+type SetupModel = Pick<UserModelCatalogItem,
+  'model_name' | 'modality' | 'supported_endpoint_types' | 'billing_unit' | 'supported_options'>;
+
+function imageSnippet(modelName: string, responseFormat: 'b64_json' | 'url', requestOptions: string[] = []) {
+  const base64 = responseFormat === 'b64_json';
+  return [
+    '# Install: python -m pip install -U openai',
+    '# PowerShell: $env:ZTAPI_API_KEY = "YOUR_ZTAPI_API_KEY"',
+    'import os',
+    ...(base64 ? ['from base64 import b64decode', 'from pathlib import Path'] : []),
+    'from openai import OpenAI',
+    '',
+    'client = OpenAI(',
+    '    api_key=os.environ["ZTAPI_API_KEY"],',
+    '    base_url="https://ztapi.vip/v1",',
+    ')',
+    'response = client.images.generate(',
+    `    model=${JSON.stringify(modelName)},`,
+    '    prompt="A studio photograph of a white ceramic cup",',
+    ...requestOptions,
+    ')',
+    ...(base64 ? [
+      'image = response.data[0].b64_json if response.data else None',
+      'if not image:',
+      '    raise RuntimeError("Expected b64_json image data")',
+      'data = b64decode(image)',
+      'if not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):',
+      '    raise RuntimeError("Expected PNG image data")',
+      'Path("image.png").write_bytes(data)',
+    ] : [
+      'url = response.data[0].url if response.data else None',
+      'if not url:',
+      '    raise RuntimeError("Expected an image URL")',
+      'print(url)',
+    ]),
+  ].join('\n');
+}
+
+function getImageClientSetup(model: SetupModel) {
+  if (nativeImageModelIDs.has(model.model_name) && model.billing_unit === 'usd_per_million_tokens') {
+    return {
+      ...imageDetails, status: 'declared' as const,
+      message: '目录已声明 Images 端点；示例使用网关默认值（size=1024x1024、quality=low、n=1），从 b64_json 保存 PNG。所选模型与客户端版本的完整兼容性仍未验证。',
+      snippet: imageSnippet(model.model_name, 'b64_json'),
+    };
+  }
+
+  const options = model.supported_options;
+  const render = options?.render_options;
+  const size = render === undefined ? options?.sizes?.[0] : render[0]?.size;
+  const quality = render === undefined ? options?.qualities?.[0] : render[0]?.quality;
+  const n = options?.min_count;
+  const formats = options?.response_formats;
+  const format = formats?.includes('b64_json') ? 'b64_json' : formats?.includes('url') ? 'url' : null;
+  if (!size || !quality || n === undefined || !Number.isInteger(n) || n < 1 || !format) {
+    return {
+      ...imageDetails, status: 'unverified' as const, snippet: null,
+      message: '目录已声明 Images 端点，但缺少可用于示例的请求参数或返回格式；未提供 SDK 示例。',
+    };
+  }
+
+  return {
+    ...imageDetails, status: 'declared' as const,
+    message: '目录已声明 Images 端点；示例显式传入账户目录声明的尺寸、质量、数量和返回格式。所选模型与客户端版本的完整兼容性仍未验证。',
+    snippet: imageSnippet(model.model_name, format, [
+      `    size=${JSON.stringify(size)},`, `    quality=${JSON.stringify(quality)},`,
+      `    n=${n},`, `    response_format=${JSON.stringify(format)},`,
+    ]),
+  };
+}
 
 export function getClientSetup(model: SetupModel | undefined, client: GuideClient) {
+  if (client === 'openai' && model?.modality === 'image' && model.supported_endpoint_types.includes('images')) {
+    return getImageClientSetup(model);
+  }
   const details = clientDetails[client];
   let status: 'verified' | 'declared' | 'unsupported' | 'unverified';
   let message: string;

@@ -2,6 +2,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAuthSession } from '../../api/client';
+import { partialImageItem } from '../models/image-sale.fixture';
+import { nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
 import { UsageGuidePage } from './UsageGuidePage';
 import { getClientSetup } from './client-setup';
 
@@ -16,6 +18,15 @@ function model(model_name: string, supported_endpoint_types = ['openai'], overri
   };
 }
 
+const imageModel = partialImageItem();
+const nativeImageModels = [
+  'zt-gp-image-2', 'zt-gpt-image-2.5-flare', 'zt-gpt-image-2.5-sunburst',
+].map((model_name) => ({ ...nativeImageAccountCatalog.catalog[0], model_name }));
+const sizeOnlyImage = {
+  ...nativeImageAccountCatalog.catalog[0], model_name: 'zt-gpt-image-2',
+  supported_options: { sizes: ['1536x1024'], qualities: ['high'], min_count: 2, max_count: 3, response_formats: ['url'] },
+};
+
 const models = [
   model('public-chat', ['openai', 'anthropic']),
   model('public-responses', ['openai-response']),
@@ -28,6 +39,13 @@ const models = [
   }),
   model('zt-kimi-k2.6', ['openai', 'anthropic']),
   model('zt-claude-sonnet-5', ['openai', 'anthropic']),
+  { ...imageModel, supported_options: {
+    ...imageModel.supported_options,
+    render_options: [...imageModel.supported_options.render_options].reverse(),
+    response_formats: ['url', 'b64_json'],
+  } },
+  ...nativeImageModels,
+  sizeOnlyImage,
 ];
 
 function response(catalog = models) {
@@ -97,6 +115,114 @@ describe('model-aware client setup', () => {
     expect(code).toHaveTextContent('client.chat.completions.create(');
     expect(code).not.toHaveTextContent(/guide-session-fixture|YOUR_MODEL_ID/);
     expect(guide.getByRole('note', { name: '能力边界' })).toHaveTextContent('未验证');
+  });
+
+  it('keeps the Images endpoint but omits a snippet when request options are not declared', () => {
+    const setup = getClientSetup({
+      model_name: 'public-image', modality: 'image', supported_endpoint_types: ['images'],
+    }, 'openai');
+
+    expect(setup).toMatchObject({
+      status: 'unverified', endpoint: 'images', path: '/v1/images/generations', snippet: null,
+    });
+  });
+
+  it('requires an image modality and a declared Images endpoint on OpenAI', () => {
+    for (const [modality, endpoint] of [['image', 'openai'], ['text', 'images']] as const) {
+      expect(getClientSetup({
+        model_name: 'public-image', modality, supported_endpoint_types: [endpoint],
+      }, 'openai')).toMatchObject({ status: 'unsupported', snippet: null });
+    }
+  });
+
+  it.each(nativeImageModels.map((item) => item.model_name))('shows the minimal native Images request for %s', async (modelID) => {
+    const guide = await setup();
+    select(guide, modelID);
+
+    const status = guide.getByRole('note', { name: '客户端接入状态' });
+    expect(status).toHaveTextContent('目录已声明');
+    expect(status).toHaveTextContent('size=1024x1024');
+    expect(status).toHaveTextContent('quality=low');
+    expect(status).toHaveTextContent('n=1');
+    expect(guide.getByText('POST /v1/images/generations')).toBeVisible();
+    expect(guide.getByText('https://ztapi.vip/v1')).toBeVisible();
+    const code = guide.getByTestId('client-setup-code');
+    expect(code.textContent).toContain(`client.images.generate(\n    model="${modelID}",\n    prompt="A studio photograph of a white ceramic cup",\n)`);
+    expect(code).toHaveTextContent('.b64_json');
+    expect(code).toHaveTextContent('Path("image.png")');
+  });
+
+  it('shows an explicit advertised render pair and prefers b64_json for the legacy per-picture model', async () => {
+    const guide = await setup();
+    select(guide, 'zt-image-per-picture');
+
+    const status = guide.getByRole('note', { name: '客户端接入状态' });
+    expect(status).toHaveTextContent('目录已声明');
+    expect(status).not.toHaveTextContent(/默认值|1024x1024|quality=low|n=1/);
+    const drawingNote = guide.getByText(/Cherry Studio.*LobeChat.*Dify/);
+    expect(drawingNote).toHaveTextContent(/支持 OpenAI Images.*绘图面板/);
+    expect(drawingNote).toHaveTextContent('未逐一验收');
+    const code = guide.getByTestId('client-setup-code');
+    expect(code).toHaveTextContent('client.images.generate(');
+    expect(code).toHaveTextContent('model="zt-image-per-picture"');
+    expect(code).toHaveTextContent('size="1152x2048"');
+    expect(code).toHaveTextContent('quality="low"');
+    expect(code).toHaveTextContent('n=1');
+    expect(code).toHaveTextContent('response_format="b64_json"');
+    expect(code).toHaveTextContent('Path("image.png")');
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reuse native defaults for the historical per-image snapshot of #85', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response([
+      models[0], { ...imageModel, model_name: 'zt-gp-image-2' },
+    ]));
+    const guide = await setup();
+    select(guide, 'zt-gp-image-2');
+    expect(guide.getByRole('note', { name: '客户端接入状态' })).not.toHaveTextContent('默认值');
+    const code = guide.getByTestId('client-setup-code');
+    expect(code).toHaveTextContent('size="1024x1024"');
+    expect(code).toHaveTextContent('quality="low"');
+    expect(code).toHaveTextContent('n=1');
+    expect(code).toHaveTextContent('response_format="url"');
+  });
+
+  it('uses advertised size and quality without render options, even for a token-priced noncanonical ID', async () => {
+    const guide = await setup();
+    select(guide, sizeOnlyImage.model_name);
+    expect(guide.getByRole('note', { name: '客户端接入状态' })).not.toHaveTextContent('默认值');
+    const code = guide.getByTestId('client-setup-code');
+    expect(code).toHaveTextContent('size="1536x1024"');
+    expect(code).toHaveTextContent('quality="high"');
+    expect(code).toHaveTextContent('n=2');
+    expect(code).toHaveTextContent('response_format="url"');
+    expect(code).toHaveTextContent('.url');
+    expect(code).not.toHaveTextContent(/b64_json|image\.png/);
+  });
+
+  it('offers no snippet or copy action for an unsupported advertised image response format', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response([models[0], {
+      ...sizeOnlyImage, supported_options: { ...sizeOnlyImage.supported_options, response_formats: ['other'] },
+    }]));
+    const guide = await setup();
+    select(guide, sizeOnlyImage.model_name);
+    expect(guide.getByText('POST /v1/images/generations')).toBeVisible();
+    expect(guide.queryByTestId('client-setup-code')).not.toBeInTheDocument();
+    expect(guide.queryByRole('button', { name: '复制配置' })).not.toBeInTheDocument();
+  });
+
+  it('offers neither a snippet nor a copy action for image models in coding clients', async () => {
+    const guide = await setup();
+    select(guide, 'zt-image-per-picture');
+    expect(guide.getByTestId('client-setup-code')).toBeVisible();
+
+    for (const client of ['codex', 'claude-code']) {
+      select(guide, 'zt-image-per-picture', client);
+      expect(guide.getByRole('note', { name: '客户端接入状态' })).toHaveTextContent('不支持');
+      expect(guide.queryByTestId('client-setup-code')).not.toBeInTheDocument();
+      expect(guide.queryByRole('button', { name: '复制配置' })).not.toBeInTheDocument();
+      expect(guide.queryByText(/Cherry Studio/)).not.toBeInTheDocument();
+    }
   });
 
   it('uses Responses for Codex without Chat, stored login, or fabricated model metadata', async () => {

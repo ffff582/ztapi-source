@@ -94,6 +94,10 @@ func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublicati
 }
 
 func enforceTokenModelAccess(c *gin.Context, requestedModel string) bool {
+	return enforceZTAPITokenModelAccess(c, requestedModel, requestedModel)
+}
+
+func enforceZTAPITokenModelAccess(c *gin.Context, publicModel, requestedModel string) bool {
 	if !common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled) {
 		return true
 	}
@@ -103,7 +107,7 @@ func enforceTokenModelAccess(c *gin.Context, requestedModel string) bool {
 		return false
 	}
 
-	_, publicAlias := model.ResolveZTAPIPublicAlias(requestedModel)
+	_, publicAlias := model.ResolveZTAPIPublicAlias(publicModel)
 	if !publicAlias {
 		abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgDistributorTokenModelForbidden, map[string]any{"Model": requestedModel}))
 		return false
@@ -137,6 +141,11 @@ func Distribute() func(c *gin.Context) {
 		}
 		requestedModel := modelRequest.Model
 		identityRequestedModel := requestedModel
+		imageClientCompat := isZTAPIYunxinImageClientRequest(c)
+		imageSpellingAlias := imageClientCompat && requestedModel == model.ZTAPIYunxinImage2Spelling
+		if imageSpellingAlias {
+			identityRequestedModel = model.ZTAPIYunxinImage2PublicName
+		}
 		if strings.HasSuffix(requestedModel, ratio_setting.CompactModelSuffix) {
 			baseModel := strings.TrimSuffix(requestedModel, ratio_setting.CompactModelSuffix)
 			if _, found, resolveErr := model.ResolveZTAPICanonicalPublicName(baseModel); resolveErr == nil && found {
@@ -166,7 +175,7 @@ func Distribute() func(c *gin.Context) {
 				return
 			}
 			canonicalRequestedModel = canonical
-			if !enforceTokenModelAccess(c, canonicalRequestedModel) {
+			if !imageSpellingAlias && !enforceTokenModelAccess(c, canonicalRequestedModel) {
 				return
 			}
 			identity, resolveErr := model.ResolveZTAPIRequestIdentity(identityRequestedModel, usingGroup)
@@ -197,6 +206,23 @@ func Distribute() func(c *gin.Context) {
 				logZTAPIPublicationLookupFailure(c, identityRequestedModel, resolveErr)
 				abortWithOpenAiMessage(c, http.StatusServiceUnavailable, "model publication changed during authorization", types.ErrorCodeModelNotFound)
 				return
+			}
+			if imageSpellingAlias {
+				if !model.IsZTAPIYunxinImage2SpellingPublication(publicationSnapshot.PublicationID, publicationSnapshot.PublicName,
+					publicationSnapshot.SourceModel, publicationSnapshot.Modality, publicationSnapshot.PricePolicy) {
+					abortWithOpenAiMessage(c, http.StatusNotFound, "模型未发布或不可用", types.ErrorCodeModelNotFound)
+					return
+				}
+				if !enforceZTAPITokenModelAccess(c, canonicalRequestedModel, requestedModel) {
+					return
+				}
+			}
+			if imageClientCompat && publicationSnapshot.Modality == "image" && publicationSnapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211 {
+				if (requestedModel != publicationSnapshot.PublicName && !imageSpellingAlias) ||
+					!normalizeZTAPIYunxinImageClientBody(c, requestedModel, publicationSnapshot.PublicName) {
+					abortZTAPIYunxinImageClientRequest(c)
+					return
+				}
 			}
 			publicationGroups = publicationSnapshot.AllowedGroups
 			if usingGroup == "auto" && len(publicationGroups) > 0 {

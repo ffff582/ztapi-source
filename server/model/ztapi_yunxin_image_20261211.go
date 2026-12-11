@@ -42,8 +42,17 @@ type ztapiYunxinImageIdentity struct {
 	cell   string
 }
 
+const ZTAPIYunxinImage2PublicName = "zt-gp-image-2"
+const ZTAPIYunxinImage2Spelling = "zt-gpt-image-2"
+
+// The client spelling is not a published alias or a separate model.
+func IsZTAPIYunxinImage2SpellingPublication(id int, publicName, sourceModel, modality, policy string) bool {
+	return id == 85 && publicName == ZTAPIYunxinImage2PublicName && sourceModel == "gpt-image-2" &&
+		modality == ZTAPIModalityImage && policy == types.ZTAPIYunxinImagePolicy20261211
+}
+
 var ztapiYunxinImageIdentities20261211 = map[string]ztapiYunxinImageIdentity{
-	"gpt-image-2":            {85, "zt-gp-image-2", "D18"},
+	"gpt-image-2":            {85, ZTAPIYunxinImage2PublicName, "D18"},
 	"gpt-image-2.5-flare":    {119, "zt-gpt-image-2.5-flare", "D17"},
 	"gpt-image-2.5-sunburst": {120, "zt-gpt-image-2.5-sunburst", "D16"},
 }

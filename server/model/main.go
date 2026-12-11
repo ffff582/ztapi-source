@@ -182,6 +182,11 @@ func chooseDB(envName string, isLog bool) (*gorm.DB, error) {
 	return openDatabaseWithSecretSQLLogger(sqlite.Open(common.SQLitePath))
 }
 
+// Code-only releases can keep master workers without running database migrations.
+func ztapiStartupMigrationsEnabled() bool {
+	return common.IsMasterNode && os.Getenv("ZTAPI_SKIP_STARTUP_DB_MIGRATIONS") != "true"
+}
+
 func InitDB() (err error) {
 	if err := InitAdminOfflineFunding(); err != nil {
 		return err
@@ -216,7 +221,7 @@ func InitDB() (err error) {
 		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
-		if !common.IsMasterNode {
+		if !ztapiStartupMigrationsEnabled() {
 			return nil
 		}
 		if common.UsingMySQL {
@@ -264,7 +269,7 @@ func InitLogDB() (err error) {
 		sqlDB.SetMaxOpenConns(common.GetEnvOrDefault("SQL_MAX_OPEN_CONNS", 1000))
 		sqlDB.SetConnMaxLifetime(time.Second * time.Duration(common.GetEnvOrDefault("SQL_MAX_LIFETIME", 60)))
 
-		if !common.IsMasterNode {
+		if !ztapiStartupMigrationsEnabled() {
 			return nil
 		}
 		common.SysLog("database migration started")
