@@ -570,7 +570,10 @@ func ztapiPublicMediaMetadata(publication ZTAPIRuntimePublication) (*ZTAPIPublic
 		options.ResponseFormats = append([]string(nil), capabilities.ResponseFormats...)
 		options.MinCount = capabilities.MinCount
 		options.MaxCount = capabilities.MaxCount
-		if capabilities.SupportsEdits && types.ValidateZTAPIImagePriceProtocolCompatibilityForOperation(contract, *publication.ImageProtocolContract, "edit") == nil {
+		hasEditPrice := types.ZTAPIMediaPriceContractSupportsImageOperation(contract, "edit") ||
+			(publication.PricePolicy == types.ZTAPIYunxinImagePolicy20261211 &&
+				types.ZTAPIYunxinImageUsesSharedOperationPrices20261211(contract, *publication.ImageProtocolContract))
+		if capabilities.SupportsEdits && hasEditPrice {
 			if publication.ImageProtocolContract.Edit == nil {
 				return nil, nil, ""
 			}
@@ -950,7 +953,10 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 				o := item.SupportedOptions
 				// Do not advertise optional request parameters from upstream defaults.
 				item.ImageCapabilities = &ZTAPIPublicImageCapabilities{Sizes: o.Sizes, RenderOptions: o.RenderOptions,
-					Qualities: o.Qualities, ResponseFormats: o.ResponseFormats, MinCount: o.MinCount, MaxCount: o.MaxCount}
+					Qualities: o.Qualities, ResponseFormats: o.ResponseFormats, MinCount: o.MinCount, MaxCount: o.MaxCount, SupportsEdits: o.SupportsEdits}
+				if o.SupportsEdits && o.EditInput != nil {
+					item.ImageCapabilities.MaxInputFiles = o.EditInput.MaxFiles
+				}
 			}
 		} else {
 			applyZTAPIOfficialComparison20261107(publication.SourceModel, &item)

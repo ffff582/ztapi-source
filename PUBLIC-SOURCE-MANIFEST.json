@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "55ac48560617d038dfd951e2652fffe14b93ec5f",
+  "release_commit": "fee6fc75d7ad09e73aadc47b5636d808efb74bfd",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-55ac48560617d038dfd951e2652fffe14b93ec5f",
+  "source_tag": "production-fee6fc75d7ad09e73aadc47b5636d808efb74bfd",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "39bfc2e5c1ae5c1e68fd27357004567e19c6c184d5f6ea934064d78a39b92c3b",
+      "sha256": "098db2f2b6b9b3d98d0c3c8cd71e90e952d1d2380c494abbf19f0627daa908a8",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "6e1531f979f75da2bb51557801400c90a9445bb49f4fe9ec547a61f65546e3ef",
+      "sha256": "91f3d0b429eac36325ce12e7d89cb8888d359c8849e08bdf2063b3e6a892a88d",
       "size": 942
     },
     {
@@ -4296,8 +4296,8 @@
     },
     {
       "path": "server/model/ztapi_public_catalog.go",
-      "sha256": "0fddd02576e6f198bca11d7b9d66ad1ac34e8b9d3f831c072ec0324ffa48173f",
-      "size": 40889
+      "sha256": "08cbb266be108c6f7eabd9c22a673693527678108f9f36f9f9ac3a392bcb6db2",
+      "size": 41197
     },
     {
       "path": "server/model/ztapi_public_catalog_test.go",
@@ -4911,8 +4911,8 @@
     },
     {
       "path": "server/model/ztapi_yunxin_image_fulltiers_20261211_test.go",
-      "sha256": "e086622571f3ea5640b81606df09a80d33de319933e8e85d577624cf53b9e278",
-      "size": 7592
+      "sha256": "92962c9d0b09900bb8d58caa04f510d222f8d7f6b45a76b3033478a2da863276",
+      "size": 8117
     },
     {
       "path": "server/model/ztapi_yunxin_image_launch_20261211.go",

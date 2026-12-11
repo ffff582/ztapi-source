@@ -101,6 +101,20 @@ func TestZTAPIYunxinImageFullTiersTransaction(t *testing.T) {
 			}
 		}
 		require.Equal(t, 3, matches)
+		projected := 0
+		for _, model := range buildZTAPIPublicCatalog(items) {
+			if !IsZTAPIWorkbenchNativeImage(model.ModelName) {
+				continue
+			}
+			require.NotNil(t, model.SupportedOptions)
+			require.True(t, model.SupportedOptions.SupportsEdits)
+			require.Len(t, model.SupportedOptions.RenderOptions, 9)
+			require.NotNil(t, model.ImageCapabilities)
+			require.True(t, model.ImageCapabilities.SupportsEdits)
+			require.Equal(t, 1, model.ImageCapabilities.MaxInputFiles)
+			projected++
+		}
+		require.Equal(t, 3, projected)
 		return nil
 	}
 	count := func(row any) int64 {
