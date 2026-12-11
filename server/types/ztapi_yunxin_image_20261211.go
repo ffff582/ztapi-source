@@ -24,6 +24,42 @@ func BuildZTAPIYunxinImageProtocol20261211(source string) (ZTAPIImageProtocolCon
 	return SealZTAPIImageProtocolContract(ztapiYunxinImageProtocol20261211(source))
 }
 
+func BuildZTAPIYunxinImageFullTierProtocol20261211(source string) (ZTAPIImageProtocolContract, string, error) {
+	if ZTAPIYunxinImagePhysicalModel20261211(source) == "" {
+		return ZTAPIImageProtocolContract{}, "", errors.New("unverified Yunxin image model")
+	}
+	return SealZTAPIImageProtocolContract(ztapiYunxinImageFullTierProtocol20261211(source))
+}
+
+func ztapiYunxinImageFullTierProtocol20261211(source string) ZTAPIImageProtocolContract {
+	contract := ztapiYunxinImageProtocol20261211(source)
+	contract.Version = ZTAPIImageProtocolContractVersionV3
+	contract.Capabilities.Sizes = []string{"1024x1024", "1024x1536", "1536x1024"}
+	contract.Capabilities.Qualities = []string{"low", "medium", "high"}
+	contract.Capabilities.SupportsEdits = true
+	contract.Edit = &ZTAPIImageEditEndpointContract{
+		Method: "POST", Path: "/v1/images/edits", ContentType: "multipart/form-data",
+		WireProtocol: ZTAPIImageWireProtocolOpenAIImagesEdit, ProviderPath: "/v1/images/edits", InputField: "image",
+		MaxInputFiles: 1, MaxInputBytes: 20 << 20, MaxTotalInputBytes: 20 << 20, AllowedMimeTypes: []string{"image/png"},
+		RequestFields: maps.Clone(contract.UpstreamRequestFields),
+	}
+	contract.Reservations = nil
+	for _, size := range contract.Capabilities.Sizes {
+		ratio := map[string]string{"1024x1024": "1:1", "1024x1536": "2:3", "1536x1024": "3:2"}[size]
+		for _, quality := range contract.Capabilities.Qualities {
+			contract.Capabilities.RenderOptions = append(contract.Capabilities.RenderOptions,
+				ZTAPIImageRenderOption{AspectRatio: ratio, Resolution: quality, Size: size, Quality: quality})
+			for _, entry := range []struct{ operation, imageIn string }{{"generation", "0"}, {"edit", "16384"}} {
+				contract.Reservations = append(contract.Reservations, ZTAPIImageReservationAuthority{
+					Size: size, Quality: quality, ResponseFormat: "b64_json", N: 1, Operation: entry.operation,
+					MaximumDimensions: map[string]string{"text_input": "32000", "image_input": entry.imageIn, "image_output": "8192"},
+				})
+			}
+		}
+	}
+	return contract
+}
+
 func ztapiYunxinImageProtocol20261211(source string) ZTAPIImageProtocolContract {
 	return ZTAPIImageProtocolContract{
 		Version: ZTAPIImageProtocolContractVersionV2, EvidenceVersion: ZTAPIImageEvidenceVersion,
@@ -49,6 +85,27 @@ func IsZTAPIYunxinImageUsageProtocol(contract ZTAPIImageProtocolContract) bool {
 	return contract.UpstreamModel != "" && contract.UpstreamModel == ZTAPIYunxinImagePhysicalModel20261211(contract.ProviderModel)
 }
 
+// Both native endpoints have been reconciled against the same five prices.
+// Keep the original price IDs; every other supplier still needs explicit edit pricing.
+func ZTAPIYunxinImageUsesSharedOperationPrices20261211(price ZTAPIMediaPriceContract, contract ZTAPIImageProtocolContract) bool {
+	if price.Modality != ztapiMediaModalityImage || len(price.Rules) != len(ztapiYunxinImageOfficialTokenPrices20261211) ||
+		contract.Version != ZTAPIImageProtocolContractVersionV3 || !IsZTAPIYunxinImageUsageProtocol(contract) ||
+		validateZTAPIYunxinImageProtocol20261211(contract) != nil {
+		return false
+	}
+	seen := make(map[string]bool, len(price.Rules))
+	for _, rule := range price.Rules {
+		bucket := rule.Conditions["token_bucket"]
+		if ztapiYunxinImageOfficialTokenPrices20261211[bucket] == "" || seen[bucket] || len(rule.Conditions) != 1 || rule.ID != bucket ||
+			rule.BillingUnit != ZTAPIMediaBillingUnitUSDPerMillionTokens || len(rule.SaleUSD) != 1 || len(rule.CostUSD) != 1 ||
+			rule.SaleUSD[bucket] == "" || rule.CostUSD[bucket] == "" {
+			return false
+		}
+		seen[bucket] = true
+	}
+	return true
+}
+
 func IsZTAPIYunxinImageRoute20261211(channel int, baseURL string, source string, physical string) bool {
 	return channel == 2 && (baseURL == "https://ai.yunxinapi.com/hub" || baseURL == "https://ai.yunxinapi.com/hub/") &&
 		physical != "" && physical == ZTAPIYunxinImagePhysicalModel20261211(source)
@@ -63,9 +120,18 @@ func validateZTAPIYunxinImageProtocol20261211(contract ZTAPIImageProtocolContrac
 		return errors.New("unverified Yunxin image wire model")
 	}
 	expected := ztapiYunxinImageProtocol20261211(contract.ProviderModel)
+	if contract.Version == ZTAPIImageProtocolContractVersionV3 {
+		expected = ztapiYunxinImageFullTierProtocol20261211(contract.ProviderModel)
+		if err := normalizeZTAPIImageCapabilities(&expected.Capabilities); err != nil {
+			return err
+		}
+		if err := normalizeAndValidateZTAPIImageReservations(&expected); err != nil {
+			return err
+		}
+	}
 	contract.EvidenceHash = ""
 	if !reflect.DeepEqual(contract, expected) {
-		return errors.New("Yunxin image protocol differs from frozen generation-only contract")
+		return errors.New("Yunxin image protocol differs from the frozen contract for its version")
 	}
 	return nil
 }

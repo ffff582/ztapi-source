@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -15,19 +17,23 @@ import (
 )
 
 func isZTAPIYunxinImageClientRequest(c *gin.Context) bool {
-	const path = "/v1/images/generations"
-	return c.Request.Method == http.MethodPost && c.FullPath() == path && c.Request.URL.Path == path &&
+	path := c.Request.URL.Path
+	return c.Request.Method == http.MethodPost && c.FullPath() == path && (path == "/v1/images/generations" || path == "/v1/images/edits") &&
 		c.GetInt("token_id") > 0 && !strings.HasPrefix(c.GetString("token_name"), model.ZTAPIWorkbenchImageKeyPrefix)
 }
 
-func abortZTAPIYunxinImageClientRequest(c *gin.Context) {
+func abortZTAPIYunxinImageClientRequest(c *gin.Context, fullTier bool) {
+	message := "Use a published model and a non-empty prompt. Only n=1, size=1024x1024, quality=low, b64_json/png is supported; streaming and other options are not supported."
+	if fullTier {
+		message = "Use a published model and a non-empty prompt. Supported: n=1, size=1024x1024/1024x1536/1536x1024, quality=low/medium/high, b64_json/png. Edits accept one PNG reference up to 20 MiB; masks and streaming are not supported."
+	}
 	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": types.OpenAIError{
-		Message: common.MessageWithRequestId("Use a published model and a non-empty prompt. Only n=1, size=1024x1024, quality=low, b64_json/png is supported; streaming and other options are not supported.", c.GetString(common.RequestIdKey)),
+		Message: common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
 		Type:    "invalid_request_error", Code: types.ErrorCodeInvalidRequest,
 	}})
 }
 
-func normalizeZTAPIYunxinImageClientBody(c *gin.Context, requestedModel, canonicalModel string) bool {
+func normalizeZTAPIYunxinImageClientBody(c *gin.Context, requestedModel, canonicalModel string, fullTier bool) bool {
 	if c.ContentType() != gin.MIMEJSON {
 		return false
 	}
@@ -71,11 +77,13 @@ func normalizeZTAPIYunxinImageClientBody(c *gin.Context, requestedModel, canonic
 		case "prompt":
 			request.Prompt = *value
 		case "size":
-			if *value != request.Size && *value != "auto" {
+			request.Size = normalizeZTAPIYunxinImageSize(*value, fullTier)
+			if request.Size == "" {
 				return false
 			}
 		case "quality":
-			if *value != request.Quality && *value != "auto" && *value != "standard" {
+			request.Quality = normalizeZTAPIYunxinImageQuality(*value, fullTier)
+			if request.Quality == "" {
 				return false
 			}
 		case "response_format":
@@ -117,4 +125,106 @@ func normalizeZTAPIYunxinImageClientBody(c *gin.Context, requestedModel, canonic
 	c.Request.ContentLength = int64(len(normalized))
 	_ = storage.Close()
 	return true
+}
+
+func normalizeZTAPIYunxinImageSize(value string, fullTier bool) string {
+	switch value {
+	case "auto", "1024x1024":
+		return "1024x1024"
+	case "1024x1792", "1024x1536":
+		if fullTier {
+			return "1024x1536"
+		}
+	case "1792x1024", "1536x1024":
+		if fullTier {
+			return "1536x1024"
+		}
+	}
+	return ""
+}
+
+func normalizeZTAPIYunxinImageQuality(value string, fullTier bool) string {
+	switch value {
+	case "auto", "low":
+		return "low"
+	case "standard":
+		if !fullTier {
+			return "low"
+		}
+		return "medium"
+	case "medium":
+		if fullTier {
+			return "medium"
+		}
+	case "hd", "high":
+		if fullTier {
+			return "high"
+		}
+	}
+	return ""
+}
+
+func normalizeZTAPIYunxinImageEdit(c *gin.Context, requestedModel, canonicalModel string) *multipart.Form {
+	if c.ContentType() != gin.MIMEMultipartPOSTForm {
+		return nil
+	}
+	form, err := common.ParseMultipartFormReusable(c)
+	if err != nil {
+		return nil
+	}
+	accepted := false
+	defer func() {
+		if !accepted {
+			_ = form.RemoveAll()
+		}
+	}()
+	values := url.Values{"model": {canonicalModel}, "n": {"1"}, "size": {"1024x1024"}, "quality": {"low"}}
+	for key, options := range form.Value {
+		if len(options) != 1 {
+			return nil
+		}
+		value := options[0]
+		switch key {
+		case "model":
+			if value != requestedModel {
+				return nil
+			}
+		case "prompt":
+			values.Set(key, value)
+		case "n":
+			if value != "1" {
+				return nil
+			}
+		case "size":
+			values.Set(key, normalizeZTAPIYunxinImageSize(value, true))
+		case "quality":
+			values.Set(key, normalizeZTAPIYunxinImageQuality(value, true))
+		case "response_format":
+			if value != "b64_json" {
+				return nil
+			}
+		case "user":
+		default:
+			return nil
+		}
+	}
+	if len(form.Value["model"]) != 1 || strings.TrimSpace(values.Get("prompt")) == "" || values.Get("size") == "" || values.Get("quality") == "" || len(form.File) != 1 {
+		return nil
+	}
+	for key, files := range form.File {
+		if (key != "image" && key != "image[]") || len(files) != 1 {
+			return nil
+		}
+		if key == "image[]" {
+			delete(form.File, key)
+			form.File["image"] = files
+		}
+		break
+	}
+	// Keep the original file handle; admission validates it and relay rebuilds the upstream body.
+	form.Value = values
+	c.Request.MultipartForm = form
+	c.Request.PostForm = values
+	accepted = true
+	return form
 }

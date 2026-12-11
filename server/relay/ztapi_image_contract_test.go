@@ -143,9 +143,17 @@ func managedImageEditFixture(t *testing.T, files []managedImageEditFile, fields 
 	}
 	clientContentType := writer.FormDataContentType()
 	require.NoError(t, writer.Close())
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	response := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(response)
+	c.Set("ztapi_image_test_recorder", response)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(body.Bytes()))
 	c.Request.Header.Set("Content-Type", clientContentType)
+	t.Cleanup(func() {
+		if c.Request.MultipartForm != nil {
+			require.NoError(t, c.Request.MultipartForm.RemoveAll())
+		}
+		common.CleanupBodyStorage(c)
+	})
 	request, err := helper.GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesEdits)
 	require.NoError(t, err)
 	for _, file := range files {

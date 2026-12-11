@@ -134,7 +134,7 @@ func AdmitZTAPIImageRequest(c *gin.Context, info *relaycommon.RelayInfo) *types.
 	if !promptOK || strings.TrimSpace(prompt) == "" || prompt != request.Prompt {
 		return ztapiImageProtocolError(errors.New("managed image prompt is invalid"))
 	}
-	if types.IsZTAPIYunxinImageUsageProtocol(*contract) && (len(prompt) > 128000 || service.CountTextToken(prompt, contract.ProviderModel) > 32000) {
+	if exceedsZTAPIYunxinImagePromptLimit(contract, prompt) {
 		return ztapiImageProtocolError(errors.New("managed image prompt exceeds the admitted input limit"))
 	}
 	size, sizeOK := body["size"].(string)
@@ -160,6 +160,11 @@ func AdmitZTAPIImageRequest(c *gin.Context, info *relaycommon.RelayInfo) *types.
 		}
 	}
 	return nil
+}
+
+func exceedsZTAPIYunxinImagePromptLimit(contract *types.ZTAPIImageProtocolContract, prompt string) bool {
+	return types.IsZTAPIYunxinImageUsageProtocol(*contract) &&
+		(len(prompt) > 128000 || service.CountTextToken(prompt, contract.ProviderModel) > 32000)
 }
 
 func admitZTAPIImageEditRequest(c *gin.Context, info *relaycommon.RelayInfo, contract *types.ZTAPIImageProtocolContract) *types.NewAPIError {
@@ -219,6 +224,9 @@ func admitZTAPIImageEditRequest(c *gin.Context, info *relaycommon.RelayInfo, con
 	if strings.TrimSpace(prompt) == "" || prompt != request.Prompt {
 		return ztapiImageProtocolError(errors.New("managed image edit prompt is invalid"))
 	}
+	if exceedsZTAPIYunxinImagePromptLimit(contract, prompt) {
+		return ztapiImageProtocolError(errors.New("managed image edit prompt exceeds the admitted input limit"))
+	}
 	count, err := strconv.Atoi(formData.Get("n"))
 	if err != nil || count < contract.Capabilities.MinCount || count > contract.Capabilities.MaxCount || request.N == nil || int(*request.N) != count {
 		return ztapiImageProtocolError(errors.New("managed image edit count is not supported by the frozen contract"))
@@ -267,7 +275,7 @@ func admitZTAPIImageEditRequest(c *gin.Context, info *relaycommon.RelayInfo, con
 			return ztapiImageProtocolError(errors.New("managed image edit input exceeds the frozen size limits"))
 		}
 		totalBytes += fileHeader.Size
-		if _, _, fileErr := readManagedImageEditFile(fileHeader, edit); fileErr != nil {
+		if _, _, fileErr := readManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract)); fileErr != nil {
 			return ztapiImageProtocolError(fileErr)
 		}
 	}
@@ -287,7 +295,7 @@ func managedImageEditMultipartForm(c *gin.Context) (*multipart.Form, error) {
 	return form, nil
 }
 
-func readManagedImageEditFile(fileHeader *multipart.FileHeader, edit *types.ZTAPIImageEditEndpointContract) ([]byte, string, error) {
+func readManagedImageEditFile(fileHeader *multipart.FileHeader, edit *types.ZTAPIImageEditEndpointContract, requireBoundedPNG bool) ([]byte, string, error) {
 	file, err := fileHeader.Open()
 	if err != nil {
 		return nil, "", fmt.Errorf("open managed image edit reference: %w", err)
@@ -304,18 +312,21 @@ func readManagedImageEditFile(fileHeader *multipart.FileHeader, edit *types.ZTAP
 	if !containsZTAPIImageCapability(edit.AllowedMimeTypes, detected) {
 		return nil, "", fmt.Errorf("managed image edit reference MIME type %q is not allowed", detected)
 	}
+	if requireBoundedPNG && !validZTAPIYunxinPNGData(data) {
+		return nil, "", errors.New("managed image edit reference must have a valid PNG configuration within the image bounds")
+	}
 	return data, detected, nil
 }
 
-func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageProtocolContract) ([]byte, string, error) {
+func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageProtocolContract, upstreamModel string) ([]byte, string, error) {
+	edit := contract.Edit
 	form, err := managedImageEditMultipartForm(c)
 	if err != nil {
 		return nil, "", err
 	}
-	edit := contract.Edit
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	if err := writer.WriteField("model", contract.ProviderModel); err != nil {
+	if err := writer.WriteField("model", upstreamModel); err != nil {
 		return nil, "", err
 	}
 	for _, field := range []string{"prompt", "n", "size", "quality", "response_format"} {
@@ -332,7 +343,7 @@ func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageP
 		}
 	}
 	for index, fileHeader := range form.File[edit.InputField] {
-		data, detected, err := readManagedImageEditFile(fileHeader, edit)
+		data, detected, err := readManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract))
 		if err != nil {
 			return nil, "", err
 		}
@@ -426,7 +437,7 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 		if info.ChannelMeta == nil || info.ChannelType != constant.ChannelTypeOpenAI || info.ApiType != constant.APITypeOpenAI {
 			return nil, ztapiImageProtocolError(errors.New("frozen OpenAI image edit binding requires the exact verified OpenAI channel family"))
 		}
-		body, contentType, buildErr := rebuildManagedImageEditDispatch(c, contract)
+		body, contentType, buildErr := rebuildManagedImageEditDispatch(c, contract, upstreamModel)
 		if buildErr != nil {
 			return nil, ztapiImageProtocolError(fmt.Errorf("build frozen managed image edit dispatch: %w", buildErr))
 		}
@@ -437,7 +448,7 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 		if !info.SetZTAPIManagedImageDispatch(dispatch) {
 			return nil, ztapiImageProtocolError(errors.New("frozen managed image edit dispatch is invalid"))
 		}
-		info.UpstreamModelName = contract.ProviderModel
+		info.UpstreamModelName = upstreamModel
 		info.RequestURLPath = contract.Edit.ProviderPath
 		return info.GetZTAPIManagedImageDispatch(), nil
 	}
@@ -652,9 +663,10 @@ func validZTAPIYunxinImagePNG(value string) bool {
 		return false
 	}
 	data, err := base64.StdEncoding.DecodeString(value)
-	if err != nil {
-		return false
-	}
+	return err == nil && validZTAPIYunxinPNGData(data)
+}
+
+func validZTAPIYunxinPNGData(data []byte) bool {
 	config, err := png.DecodeConfig(bytes.NewReader(data))
 	return err == nil && config.Width > 0 && config.Height > 0 && config.Width <= 4096 && config.Height <= 4096
 }

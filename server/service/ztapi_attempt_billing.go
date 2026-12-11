@@ -236,7 +236,11 @@ func priceZTAPIImageAttemptBilling(parent model.ZTAPIRequestSettlement, submissi
 		!matchesZTAPIImageRawUsage(protocol, submission.RawUsageJSON, dimensions) {
 		return invalid, model.ErrZTAPIAttemptBillingInvalid
 	}
-	selectedRuleID, ruleIDs, err := deriveZTAPIImageAttemptRules(contract, dimensions, selector.Operation)
+	priceOperation := selector.Operation
+	if priceOperation == "edit" && types.ZTAPIYunxinImageUsesSharedOperationPrices20261211(contract, protocol) {
+		priceOperation = "generation"
+	}
+	selectedRuleID, ruleIDs, err := deriveZTAPIImageAttemptRules(contract, dimensions, priceOperation)
 	if err != nil || submission.SelectedRuleID != selectedRuleID || !equalZTAPIStringMaps(submission.PriceRuleIDs, ruleIDs) {
 		return invalid, model.ErrZTAPIAttemptBillingInvalid
 	}

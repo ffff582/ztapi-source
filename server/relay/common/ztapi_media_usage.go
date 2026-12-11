@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	basecommon "github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/shopspring/decimal"
@@ -138,10 +139,12 @@ func NormalizeZTAPIImageUsageCandidate(info *RelayInfo, handoff *ZTAPIValidatedI
 	if !usageResult.IsObject() || basecommon.RejectDuplicateJsonObjectMembers(bytes.NewReader(handoff.RawUsageJSON)) != nil {
 		return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: usage is malformed", ErrZTAPIMediaUsagePending))
 	}
+	operation := ztapiImageOperation(info)
 	if types.IsZTAPIYunxinImageUsageProtocol(contract) {
 		counts, parseErr := types.ParseZTAPIGPTImage2NativeUsage(string(handoff.RawUsageJSON))
-		if parseErr != nil || counts["image_output"] <= 0 || counts["image_input"] != 0 {
-			return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: Yunxin image usage does not match the reviewed text-to-image receipt", ErrZTAPIMediaUsagePending))
+		editAuthorized := operation == "edit" && contract.Edit != nil
+		if parseErr != nil || counts["image_output"] <= 0 || (!editAuthorized && counts["image_input"] != 0) {
+			return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: Yunxin image usage does not match the reviewed %s receipt", ErrZTAPIMediaUsagePending, operation))
 		}
 	} else if reason := ZTAPIGPTImage2UsagePendingReason(handoff.RawUsageJSON, contract); reason != "" {
 		return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: %s", ErrZTAPIMediaUsagePending, reason))
@@ -162,7 +165,15 @@ func NormalizeZTAPIImageUsageCandidate(info *RelayInfo, handoff *ZTAPIValidatedI
 	if !ok || total != sum || total == 0 {
 		return pendingZTAPIMediaUsageEvidence(evidence, fmt.Errorf("%w: usage total does not equal the declared dimension sum", ErrZTAPIMediaUsagePending))
 	}
-	selectedRuleID, priceRuleIDs, err := selectZTAPIImageUsageRules(info.ZTAPIPublicationSnapshot.MediaPriceContractJSON, quantities, ztapiImageOperation(info))
+	snapshot := info.ZTAPIPublicationSnapshot
+	var sharedEditProtocol *types.ZTAPIImageProtocolContract
+	if operation == "edit" && snapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211 &&
+		snapshot.SourceModel == contract.ProviderModel && info.ChannelMeta != nil &&
+		info.ChannelType == constant.ChannelTypeOpenAI && info.ApiType == constant.APITypeOpenAI &&
+		types.IsZTAPIYunxinImageRoute20261211(info.ChannelId, info.ChannelBaseUrl, contract.ProviderModel, info.UpstreamModelName) {
+		sharedEditProtocol = &contract
+	}
+	selectedRuleID, priceRuleIDs, err := selectZTAPIImageUsageRules(snapshot.MediaPriceContractJSON, quantities, operation, sharedEditProtocol)
 	if err != nil {
 		return ZTAPIMediaUsageEvidence{}, err
 	}
@@ -237,10 +248,15 @@ func pendingZTAPIMediaUsageEvidence(evidence ZTAPIMediaUsageEvidence, err error)
 	return evidence, err
 }
 
-func selectZTAPIImageUsageRules(mediaPriceContractJSON string, quantities map[string]int64, operation string) (string, map[string]string, error) {
+func selectZTAPIImageUsageRules(mediaPriceContractJSON string, quantities map[string]int64, operation string, sharedEditProtocol *types.ZTAPIImageProtocolContract) (string, map[string]string, error) {
 	contract, err := types.ParseZTAPIMediaPriceContract(mediaPriceContractJSON)
 	if err != nil {
 		return "", nil, fmt.Errorf("frozen ZTAPI media price contract is invalid: %w", err)
+	}
+	if operation == "edit" && sharedEditProtocol != nil && types.ZTAPIYunxinImageUsesSharedOperationPrices20261211(contract, *sharedEditProtocol) {
+		// Only rule selection uses the shared buckets. Reservation and settlement
+		// keep the admitted edit operation and its larger image-input authority.
+		operation = "generation"
 	}
 	if _, tiered := contract.Rules[0].Conditions["prompt_tokens_tier"]; !tiered {
 		conditionsFor := func(bucket string) (map[string]string, error) {

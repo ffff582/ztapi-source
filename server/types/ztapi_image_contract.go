@@ -649,7 +649,7 @@ func validateZTAPIImageJSONFields(raw []byte) error {
 			return err
 		}
 	case ZTAPIImageProtocolContractVersionV2, ZTAPIImageProtocolContractVersionV3:
-		if _, exists := root["upstream_model"]; exists && version == ZTAPIImageProtocolContractVersionV2 {
+		if _, exists := root["upstream_model"]; exists {
 			baseFields = append(baseFields, "upstream_model")
 		}
 		if policy, exists := root["upstream_request_fields"]; exists {

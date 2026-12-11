@@ -29,13 +29,14 @@ func TestZTAPIYunxinImageNativeDispatchAndUsage20261211(t *testing.T) {
 			path, receipt, base string
 			pending, denied     bool
 		}{
-			"settlement":          {"/v1/images/generations", usage, "https://ai.yunxinapi.com/hub", false, false},
-			"missing usage":       {"/v1/images/generations", "null", "https://ai.yunxinapi.com/hub", true, false},
-			"inconsistent totals": {"/v1/images/generations", strings.Replace(usage, `"total_tokens":2186`, `"total_tokens":0`, 1), "https://ai.yunxinapi.com/hub", true, false},
-			"unverified cache":    {"/v1/images/generations", strings.Replace(usage, `"text_tokens":128`, `"text_tokens":128,"cached_tokens":5`, 1), "https://ai.yunxinapi.com/hub", true, false},
-			"edits rejected":      {"/v1/images/edits", usage, "https://ai.yunxinapi.com/hub", false, true},
-			"variations rejected": {"/v1/images/variations", usage, "https://ai.yunxinapi.com/hub", false, true},
-			"unexpected route":    {"/v1/images/generations", usage, "https://supplier.invalid/hub", false, true},
+			"settlement":                      {"/v1/images/generations", usage, "https://ai.yunxinapi.com/hub", false, false},
+			"missing usage":                   {"/v1/images/generations", "null", "https://ai.yunxinapi.com/hub", true, false},
+			"inconsistent totals":             {"/v1/images/generations", strings.Replace(usage, `"total_tokens":2186`, `"total_tokens":0`, 1), "https://ai.yunxinapi.com/hub", true, false},
+			"unverified cache":                {"/v1/images/generations", strings.Replace(usage, `"text_tokens":128`, `"text_tokens":128,"cached_tokens":5`, 1), "https://ai.yunxinapi.com/hub", true, false},
+			"generation image input rejected": {"/v1/images/generations", strings.Replace(usage, `"text_tokens":128,"image_tokens":0`, `"text_tokens":127,"image_tokens":1`, 1), "https://ai.yunxinapi.com/hub", true, false},
+			"edits rejected":                  {"/v1/images/edits", usage, "https://ai.yunxinapi.com/hub", false, true},
+			"variations rejected":             {"/v1/images/variations", usage, "https://ai.yunxinapi.com/hub", false, true},
+			"unexpected route":                {"/v1/images/generations", usage, "https://supplier.invalid/hub", false, true},
 		} {
 			t.Run(source+"/"+name, func(t *testing.T) {
 				body := validManagedImageBody()

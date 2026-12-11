@@ -244,6 +244,27 @@ export interface UserModelCatalogEnvelope {
   display_fx?: DisplayFXReference;
 }
 
+const yunxinNativeImageIDs = new Set([
+  'zt-gp-image-2', 'zt-gpt-image-2.5-flare', 'zt-gpt-image-2.5-sunburst',
+]);
+
+export const yunxinNativeImageDefaults = { size: '1024x1024', quality: 'low' } as const;
+
+export function defaultYunxinNativeImageRenderOption(options: readonly UserModelImageRenderOption[]) {
+  const { size, quality } = yunxinNativeImageDefaults;
+  return options.find((option) => option.size === size && option.quality === quality) ??
+    options.find((option) => option.quality === quality) ?? options[0];
+}
+
+export function isYunxinNativeImageModel(model: {
+  model_name?: unknown;
+  modality?: unknown;
+  billing_unit?: unknown;
+} | null | undefined): boolean {
+  return model?.modality === 'image' && model.billing_unit === 'usd_per_million_tokens' &&
+    typeof model.model_name === 'string' && yunxinNativeImageIDs.has(model.model_name);
+}
+
 export interface UserLogItem {
   timestamp: number;
   request_id: string;
@@ -584,6 +605,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
       supportedOptions.sizes = parseRequiredStringArray(options.sizes);
       supportedOptions.qualities = parseRequiredStringArray(options.qualities);
       if (options.render_options !== undefined) {
+        const separateQuality = isYunxinNativeImageModel(value);
         const seenDisplayOptions = new Set<string>();
         const seenUpstreamOptions = new Set<string>();
         if (!Array.isArray(options.render_options) || options.render_options.length === 0 || options.render_options.some((option) => {
@@ -595,7 +617,8 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
           }
           const displayKey = `${option.aspect_ratio}\u0000${option.resolution}`;
           const upstreamKey = `${option.size}\u0000${option.quality}`;
-          if (seenDisplayOptions.has(displayKey) || seenUpstreamOptions.has(upstreamKey)) {
+          // Native images choose quality independently of the display size.
+          if ((!separateQuality && seenDisplayOptions.has(displayKey)) || seenUpstreamOptions.has(upstreamKey)) {
             return true;
           }
           seenDisplayOptions.add(displayKey);

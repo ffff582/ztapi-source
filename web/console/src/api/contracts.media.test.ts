@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { parseUserModelCatalog } from './contracts';
+import { parsePricingModels, parseUserModelCatalog } from './contracts';
+import { fullTierNativeImageAccountCatalog, nativeImagePublicPricing } from '../features/models/native-image-pricing.fixture';
 
 function mediaItem(modality: 'image' | 'video', overrides: Record<string, unknown> = {}) {
   const image = modality === 'image';
@@ -55,11 +56,37 @@ function mediaItem(modality: 'image' | 'video', overrides: Record<string, unknow
   };
 }
 
-function envelope(item: ReturnType<typeof mediaItem>) {
+function envelope<T extends { model_name: string }>(item: T) {
   return { success: true, data: [item.model_name], catalog: [item] };
 }
 
 describe('Media catalog contract', () => {
+  it('keeps all nine native size/quality pairs in the account and pricing catalogs', () => {
+    const { catalog } = fullTierNativeImageAccountCatalog;
+    const publicModels = catalog.map((item) => ({ ...nativeImagePublicPricing.data[0], ...item }));
+    expect(parseUserModelCatalog(fullTierNativeImageAccountCatalog).catalog.map((item) =>
+      item.supported_options?.render_options?.length)).toEqual([9, 9, 9]);
+    expect(parsePricingModels(publicModels).map((item) =>
+      item.supported_options?.render_options?.length)).toEqual([9, 9, 9]);
+  });
+
+  it('rejects duplicate wire pairs for native images and ambiguous display pairs for other contracts', () => {
+    const item = fullTierNativeImageAccountCatalog.catalog[0];
+    const duplicate = {
+      ...item, supported_options: {
+        ...item.supported_options, render_options: [...item.supported_options.render_options, item.supported_options.render_options[0]],
+      },
+    };
+    expect(() => parseUserModelCatalog(envelope(duplicate))).toThrow();
+    const sharedPresentation = {
+      ...item, supported_options: {
+        ...item.supported_options, render_options: item.supported_options.render_options.map((option) => ({ ...option, resolution: '1K' })),
+      },
+    };
+    expect(parseUserModelCatalog(envelope(sharedPresentation)).catalog[0].supported_options?.render_options).toHaveLength(9);
+    expect(() => parseUserModelCatalog(envelope({ ...sharedPresentation, model_name: 'other-image-model' }))).toThrow();
+  });
+
   it.each(['image', 'video'] as const)('accepts a complete %s catalog item', (modality) => {
     const parsed = parseUserModelCatalog(envelope(mediaItem(modality))).catalog[0];
     expect(parsed.modality).toBe(modality);

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, getAuthSession, setAuthSession } from '../../api/client';
-import { nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
+import { fullTierNativeImageAccountCatalog, nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
 import { PlaygroundPage } from './PlaygroundPage';
 
 function jsonResponse(body: unknown, status = 200, headers?: HeadersInit) {
@@ -1203,6 +1203,100 @@ describe('PlaygroundPage', () => {
     expect(generated).toHaveBeenCalledExactlyOnceWith({
       model: 'zt-gp-image-2', prompt: 'offline prompt', size: '1024x1024', quality: 'low', n: 1, response_format: 'b64_json',
     });
+  });
+
+  it.each([
+    ...fullTierNativeImageAccountCatalog.data.map((model) => ({ model, workbench: true })),
+    { model: 'zt-gp-image-2', workbench: false },
+  ])('uses advertised full tiers and switches to single-PNG multipart for $model (workbench=$workbench)', async ({ model, workbench }) => {
+    const generated = vi.fn();
+    const edited = vi.fn();
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(fullTierNativeImageAccountCatalog);
+      if (path === '/pg/images/generations' && init?.method === 'POST') {
+        generated(JSON.parse(String(init.body)));
+        return jsonResponse({ data: [{ b64_json: 'c3ludGhldGlj' }] });
+      }
+      if (path === '/pg/images/edits' && init?.method === 'POST') {
+        edited(init.body);
+        return jsonResponse({ data: [{ b64_json: 'c3ludGhldGljLWVkaXQ=' }] });
+      }
+      throw new Error(`Unexpected offline request: ${path}`);
+    });
+    render(<MemoryRouter initialEntries={[`/?model=${model}`]}>
+      <PlaygroundPage initialMode="image" workbench={workbench} />
+    </MemoryRouter>);
+    expect(await screen.findByLabelText('图片模型')).toHaveValue(model);
+    expect(screen.getByText('实返像素可能与请求尺寸不同。')).toBeVisible();
+    const size = screen.getByLabelText('图片尺寸');
+    const quality = screen.getByLabelText('图片画质');
+    expect(size).toHaveValue('1024x1024');
+    expect(quality).toHaveValue('low');
+    expect(screen.getByTestId('playground-code')).toHaveTextContent('"quality": "low"');
+    if (workbench) {
+      fireEvent.change(size, { target: { value: '1536x1024' } });
+      fireEvent.change(quality, { target: { value: 'high' } });
+      fireEvent.click(screen.getByRole('button', { name: '重置图像参数' }));
+      expect(size).toHaveValue('1024x1024');
+      expect(quality).toHaveValue('low');
+    }
+    expect(within(size).getAllByRole('option').map((option) => option.textContent)).toEqual(['1024x1024', '1024x1536', '1536x1024']);
+    for (const dimension of ['1024x1024', '1024x1536', '1536x1024']) {
+      fireEvent.change(size, { target: { value: dimension } });
+      expect(within(quality).getAllByRole('option').map((option) => option.textContent)).toEqual(['high', 'low', 'medium']);
+      for (const value of ['low', 'medium', 'high']) {
+        fireEvent.change(quality, { target: { value } });
+        expect(screen.getByTestId('playground-code')).toHaveTextContent(`"size": "${dimension}"`);
+        expect(screen.getByTestId('playground-code')).toHaveTextContent(`"quality": "${value}"`);
+      }
+    }
+    fireEvent.change(screen.getByLabelText('图片提示词'), { target: { value: 'offline reference fixture' } });
+    const generate = screen.getByRole('button', { name: '生成图片' });
+    await waitFor(() => expect(generate).toBeEnabled());
+    fireEvent.click(generate);
+    await waitFor(() => expect(generated).toHaveBeenCalledExactlyOnceWith({
+      model, prompt: 'offline reference fixture', size: '1536x1024', quality: 'high', n: 1, response_format: 'b64_json',
+    }));
+    await screen.findByRole('img', { name: '生成结果 1' });
+
+    const upload = screen.getByLabelText('上传参考图');
+    const png = new File(['offline fixture'], 'reference.png', { type: 'image/png' });
+    expect(upload).toHaveAttribute('accept', 'image/png');
+    expect(upload).not.toHaveAttribute('multiple');
+    fireEvent.change(upload, { target: { files: [new File(['webp'], 'invalid.webp', { type: 'image/webp' })] } });
+    expect(screen.getByText(/请上传 PNG。/)).toBeVisible();
+    fireEvent.change(upload, { target: { files: [png, png] } });
+    expect(screen.getByText('最多上传 1 张参考图。')).toBeVisible();
+    const oversized = new File([], 'oversized.png', { type: 'image/png' });
+    Object.defineProperty(oversized, 'size', { value: 20 * 1024 * 1024 + 1 });
+    fireEvent.change(upload, { target: { files: [oversized] } });
+    expect(screen.getByText(/超过单张 20\.0 MiB/)).toBeVisible();
+    expect(edited).not.toHaveBeenCalled();
+    fireEvent.change(upload, { target: { files: [png] } });
+    expect(await screen.findByAltText('参考图 1')).toBeVisible();
+    expect(screen.getByLabelText('图片尺寸')).toHaveValue('1536x1024');
+    expect(screen.getByLabelText('图片画质')).toHaveValue('high');
+    expect(screen.queryByLabelText(workbench ? '返回格式' : '图片格式')).toBeNull();
+    const editCode = screen.getByTestId('playground-code');
+    expect(editCode).toHaveTextContent('/v1/images/edits');
+    expect(editCode).toHaveTextContent('-F "size=1536x1024"');
+    expect(editCode).toHaveTextContent('-F "quality=high"');
+    expect(editCode).not.toHaveTextContent('response_format');
+    const editButton = screen.getByRole('button', { name: '编辑图片' });
+    await waitFor(() => expect(editButton).toBeEnabled());
+    fireEvent.click(editButton);
+    await waitFor(() => expect(edited).toHaveBeenCalledTimes(1));
+    const body = edited.mock.calls[0][0] as FormData;
+    expect(body.getAll('image')).toEqual([png]);
+    expect(body.get('model')).toBe(model);
+    expect(body.get('prompt')).toBe('offline reference fixture');
+    expect(body.get('size')).toBe('1536x1024');
+    expect(body.get('quality')).toBe('high');
+    expect(body.get('n')).toBe('1');
+    expect(body.has('response_format')).toBe(false);
+    expect(body.has('mask')).toBe(false);
+    expect(generated).toHaveBeenCalledTimes(1);
   });
 
   it('accepts ordered reference images, supports ten outputs, and removes previews safely', async () => {

@@ -2,7 +2,7 @@ const billingUnit = 'usd_per_million_tokens';
 
 const nativeImage = {
   model_name: 'zt-gp-image-2',
-  modality: 'image',
+  modality: 'image' as const,
   provider_family: 'openai',
   enable_groups: ['default'],
   supported_endpoint_types: ['images'],
@@ -61,4 +61,42 @@ export const nativeImageAccountCatalog = {
   success: true,
   data: [nativeImage.model_name],
   catalog: [{ ...nativeImage, provider_name: 'OpenAI', protocol: 'openai_compatible' }],
+};
+
+const fullTierSizes = [
+  ['1024x1024', '1:1'],
+  ['1024x1536', '2:3'],
+  ['1536x1024', '3:2'],
+];
+// The sealed catalog orders resolution and quality lexicographically, not by default priority.
+const fullTierQualities = ['high', 'low', 'medium'];
+const fullTierCatalog = [
+  'zt-gp-image-2', 'zt-gpt-image-2.5-flare', 'zt-gpt-image-2.5-sunburst',
+].map((model_name) => ({
+  ...nativeImageAccountCatalog.catalog[0],
+  model_name,
+  pricing_version: 'fixture-native-image-v3',
+  supported_options: {
+    ...nativeImage.supported_options,
+    sizes: fullTierSizes.map(([size]) => size),
+    qualities: fullTierQualities,
+    render_options: fullTierSizes.flatMap(([size, aspect_ratio]) =>
+      fullTierQualities.map((quality) => ({ size, aspect_ratio, resolution: quality, quality }))),
+    supports_edits: true,
+    edit_input: {
+      max_files: 1, max_bytes: 20 * 1024 * 1024, max_total_bytes: 20 * 1024 * 1024, mime_types: ['image/png'],
+    },
+  },
+  pricing_rules: [
+    ...nativeImage.pricing_rules,
+    ...nativeImage.pricing_rules.map((rule) => ({
+      ...rule, id: rule.id.replace('generation_', 'edit_'), conditions: { ...rule.conditions, image_operation: 'edit' },
+    })),
+  ],
+}));
+
+export const fullTierNativeImageAccountCatalog = {
+  success: true,
+  data: fullTierCatalog.map((model) => model.model_name),
+  catalog: fullTierCatalog,
 };

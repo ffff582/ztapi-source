@@ -18,7 +18,7 @@ func TestZTAPIWorkbenchImageTaskRouteScope(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	for _, path := range []string{"/v1/images/generations", "/v1/images/edits", "/v1/images/variations", "/v1/chat/completions", "/v1/v1/images/generations"} {
 		c.Request = httptest.NewRequest(http.MethodPost, path, nil)
-		require.Equal(t, path == "/v1/images/generations", allowZTAPIWorkbenchImageTask(c, token), path)
+		require.Equal(t, path == "/v1/images/generations" || path == "/v1/images/edits", allowZTAPIWorkbenchImageTask(c, token), path)
 	}
 	c.Request = httptest.NewRequest(http.MethodGet, "/v1/images/generations", nil)
 	require.False(t, allowZTAPIWorkbenchImageTask(c, token))

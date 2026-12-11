@@ -570,7 +570,7 @@ func ztapiPublicMediaMetadata(publication ZTAPIRuntimePublication) (*ZTAPIPublic
 		options.ResponseFormats = append([]string(nil), capabilities.ResponseFormats...)
 		options.MinCount = capabilities.MinCount
 		options.MaxCount = capabilities.MaxCount
-		if capabilities.SupportsEdits && types.ZTAPIMediaPriceContractSupportsImageOperation(contract, "edit") {
+		if capabilities.SupportsEdits && types.ValidateZTAPIImagePriceProtocolCompatibilityForOperation(contract, *publication.ImageProtocolContract, "edit") == nil {
 			if publication.ImageProtocolContract.Edit == nil {
 				return nil, nil, ""
 			}

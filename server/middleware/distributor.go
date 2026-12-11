@@ -217,10 +217,31 @@ func Distribute() func(c *gin.Context) {
 					return
 				}
 			}
-			if imageClientCompat && publicationSnapshot.Modality == "image" && publicationSnapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211 {
-				if (requestedModel != publicationSnapshot.PublicName && !imageSpellingAlias) ||
-					!normalizeZTAPIYunxinImageClientBody(c, requestedModel, publicationSnapshot.PublicName) {
-					abortZTAPIYunxinImageClientRequest(c)
+			nativeImage := publicationSnapshot.Modality == "image" && publicationSnapshot.PricePolicy == types.ZTAPIYunxinImagePolicy20261211
+			imageContract := publicationSnapshot.ImageProtocolContract
+			fullTier := nativeImage && imageContract != nil && imageContract.Version == types.ZTAPIImageProtocolContractVersionV3 && imageContract.Edit != nil
+			if c.Request.URL.Path == "/v1/images/edits" && !fullTier && strings.HasPrefix(c.GetString("token_name"), model.ZTAPIWorkbenchImageKeyPrefix) {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "This Workbench key requires a published native image edit contract")
+				return
+			}
+			if imageClientCompat && nativeImage {
+				if requestedModel != publicationSnapshot.PublicName && !imageSpellingAlias {
+					abortZTAPIYunxinImageClientRequest(c, fullTier)
+					return
+				}
+				if c.Request.URL.Path == "/v1/images/edits" {
+					if !fullTier {
+						abortZTAPIYunxinImageClientRequest(c, false)
+						return
+					}
+					form := normalizeZTAPIYunxinImageEdit(c, requestedModel, publicationSnapshot.PublicName)
+					if form == nil {
+						abortZTAPIYunxinImageClientRequest(c, true)
+						return
+					}
+					defer form.RemoveAll()
+				} else if !normalizeZTAPIYunxinImageClientBody(c, requestedModel, publicationSnapshot.PublicName, fullTier) {
+					abortZTAPIYunxinImageClientRequest(c, fullTier)
 					return
 				}
 			}

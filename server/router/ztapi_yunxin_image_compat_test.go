@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -92,13 +93,23 @@ func TestZTAPIYunxinImageClientCompatibility(t *testing.T) {
 	t.Cleanup(func() { client.Transport = previous })
 	hits := 0
 	wantWire := ""
+	wantPath, wantSize, wantQuality := path, "1024x1024", "low"
 	client.Transport = ztapiImageOfflineTransport(func(r *http.Request) (*http.Response, error) {
-		require.Equal(t, base+path, r.URL.String())
-		payload, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		require.JSONEq(t, fmt.Sprintf(`{"model":%q,"prompt":"an empty cup","size":"1024x1024","quality":"low","n":1}`, wantWire), string(payload))
+		require.Equal(t, base+wantPath, r.URL.String())
+		imageIn := 0
+		if wantPath == "/v1/images/edits" {
+			require.NoError(t, r.ParseMultipartForm(1<<20))
+			defer r.MultipartForm.RemoveAll()
+			require.Len(t, r.MultipartForm.File["image"], 1)
+			require.Equal(t, map[string][]string{"model": {wantWire}, "prompt": {"an empty cup"}, "size": {wantSize}, "quality": {wantQuality}, "n": {"1"}}, r.MultipartForm.Value)
+			imageIn = 194
+		} else {
+			payload, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, fmt.Sprintf(`{"model":%q,"prompt":"an empty cup","size":%q,"quality":%q,"n":1}`, wantWire, wantSize, wantQuality), string(payload))
+		}
 		hits++
-		body := fmt.Sprintf(`{"data":[{"b64_json":%q}],"usage":{"input_tokens":128,"input_tokens_details":{"text_tokens":128,"image_tokens":0},"output_tokens":2058,"output_tokens_details":{"image_tokens":2058,"text_tokens":0},"total_tokens":2186}}`, base64.StdEncoding.EncodeToString(small.Bytes()))
+		body := fmt.Sprintf(`{"data":[{"b64_json":%q}],"usage":{"input_tokens":%d,"input_tokens_details":{"text_tokens":128,"image_tokens":%d},"output_tokens":2058,"output_tokens_details":{"image_tokens":2058,"text_tokens":0},"total_tokens":%d}}`, base64.StdEncoding.EncodeToString(small.Bytes()), 128+imageIn, imageIn, 2186+imageIn)
 		return &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"application/json"}, "X-Request-Id": {fmt.Sprintf("req_compat_fixture_%d", hits)}}, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	post := func(endpoint, key, input string) *httptest.ResponseRecorder {
@@ -186,4 +197,64 @@ func TestZTAPIYunxinImageClientCompatibility(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, post(path, regularKey, minimal(spelling, "")).Code)
 	require.Contains(t, issueSpelling().Body.String(), `"success":false`)
 	require.Equal(t, before, hits)
+
+	// Append a V3 snapshot exactly as a rollout does; the historical snapshot stays readable.
+	var full model.ZTAPIModelPublicationSnapshot
+	require.NoError(t, db.First(&full, 2085).Error)
+	_, fullProtocol, err := types.BuildZTAPIYunxinImageFullTierProtocol20261211(full.SourceModel)
+	require.NoError(t, err)
+	full.ID, full.ModelVersion, full.ImageProtocolContractJSON = 3085, 2, fullProtocol
+	require.NoError(t, db.Create(&full).Error)
+	require.NoError(t, db.Model(&model.ZTAPIModelConfig{ID: 85}).Updates(map[string]any{"publication_snapshot_id": full.ID, "version": full.ModelVersion}).Error)
+	model.InvalidateZTAPIAliasCache()
+	wantWire = "gpt-image-2-hc"
+	for _, tc := range []struct{ size, quality, targetSize, targetQuality string }{
+		{"1024x1024", "low", "1024x1024", "low"}, {"1024x1536", "high", "1024x1536", "high"},
+		{"1792x1024", "hd", "1536x1024", "high"}, {"1024x1792", "standard", "1024x1536", "medium"},
+	} {
+		wantSize, wantQuality = tc.targetSize, tc.targetQuality
+		resp := post(path, spellingKey, minimal(spelling, fmt.Sprintf(`,"size":%q,"quality":%q`, tc.size, tc.quality)))
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+	}
+
+	edit := func(key, name, fileField string, options map[string]string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		require.NoError(t, form.WriteField("model", name))
+		require.NoError(t, form.WriteField("prompt", "an empty cup"))
+		for field, value := range options {
+			require.NoError(t, form.WriteField(field, value))
+		}
+		file, fileErr := form.CreateFormFile(fileField, "fixture.png")
+		require.NoError(t, fileErr)
+		_, fileErr = file.Write(small.Bytes())
+		require.NoError(t, fileErr)
+		require.NoError(t, form.Close())
+		req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+key)
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, req)
+		return rec
+	}
+	wantPath, wantSize, wantQuality = "/v1/images/edits", "1024x1536", "medium"
+	for _, tc := range []struct {
+		key, name, file string
+		options         map[string]string
+	}{
+		{spellingKey, spelling, "image[]", map[string]string{"size": "1024x1792", "quality": "standard", "response_format": "b64_json", "user": "fixture"}},
+		{workbenchKey, canonical, "image", map[string]string{"size": "1024x1536", "quality": "medium", "n": "1"}},
+	} {
+		resp := edit(tc.key, tc.name, tc.file, tc.options)
+		require.Equal(t, http.StatusOK, resp.Code, resp.Body.String())
+		var row model.ZTAPIRequestSettlement
+		require.NoError(t, db.Order("id DESC").First(&row).Error)
+		require.Equal(t, canonical, row.PublicModel)
+		require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+		require.EqualValues(t, 24933, row.ChargedQuota)
+	}
+	after := hits
+	require.Equal(t, http.StatusBadRequest, edit(spellingKey, spelling, "mask", nil).Code)
+	require.Equal(t, http.StatusForbidden, edit(workbenchKey, spelling, "image", nil).Code)
+	require.Equal(t, after, hits)
 }

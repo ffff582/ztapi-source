@@ -676,7 +676,7 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 		if token.IsZTAPIWorkbenchImageTask() && !allowZTAPIWorkbenchImageTask(c, token) {
-			abortWithOpenAiMessage(c, http.StatusForbidden, "This Workbench key only supports POST /v1/images/generations")
+			abortWithOpenAiMessage(c, http.StatusForbidden, "This Workbench key only supports published native image generation and edits")
 			return
 		}
 
@@ -739,7 +739,8 @@ func TokenAuth() func(c *gin.Context) {
 }
 
 func allowZTAPIWorkbenchImageTask(c *gin.Context, token *model.Token) bool {
-	return c.Request.Method == http.MethodPost && c.Request.URL.Path == "/v1/images/generations" &&
+	path := c.Request.URL.Path
+	return c.Request.Method == http.MethodPost && (path == "/v1/images/generations" || path == "/v1/images/edits") &&
 		token.ValidZTAPIWorkbenchImageTaskScope(common.GetTimestamp())
 }
 

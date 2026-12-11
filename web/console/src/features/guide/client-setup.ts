@@ -1,4 +1,4 @@
-import type { UserModelCatalogItem, UserModelEndpointType } from '../../api/contracts';
+import { defaultYunxinNativeImageRenderOption, isYunxinNativeImageModel, yunxinNativeImageDefaults, type UserModelCatalogItem, type UserModelEndpointType } from '../../api/contracts';
 import { codexConfig, codexQualifiedModel } from './codex-setup';
 
 export type GuideClient = 'openai' | 'codex' | 'claude-code';
@@ -59,15 +59,17 @@ const imageDetails = {
   path: '/v1/images/generations',
 };
 
-const nativeImageModelIDs = new Set([
-  'zt-gp-image-2', 'zt-gpt-image-2.5-flare', 'zt-gpt-image-2.5-sunburst',
-]);
-
 type SetupModel = Pick<UserModelCatalogItem,
   'model_name' | 'modality' | 'supported_endpoint_types' | 'billing_unit' | 'supported_options'>;
 
-function imageSnippet(modelName: string, responseFormat: 'b64_json' | 'url', requestOptions: string[] = []) {
-  const base64 = responseFormat === 'b64_json';
+type ClientSetup = Omit<(typeof clientDetails)[GuideClient], 'snippet'> & {
+  status: 'verified' | 'declared' | 'unsupported' | 'unverified';
+  message: string;
+  snippet: string | null;
+  editPath?: string;
+};
+
+function imageClientHeader(base64: boolean) {
   return [
     '# Install: python -m pip install -U openai',
     '# PowerShell: $env:ZTAPI_API_KEY = "YOUR_ZTAPI_API_KEY"',
@@ -79,20 +81,29 @@ function imageSnippet(modelName: string, responseFormat: 'b64_json' | 'url', req
     '    api_key=os.environ["ZTAPI_API_KEY"],',
     '    base_url="https://ztapi.vip/v1",',
     ')',
+  ];
+}
+
+const savePngResponse = [
+  'image = response.data[0].b64_json if response.data else None',
+  'if not image:',
+  '    raise RuntimeError("Expected b64_json image data")',
+  'data = b64decode(image)',
+  'if not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):',
+  '    raise RuntimeError("Expected PNG image data")',
+  'Path("image.png").write_bytes(data)',
+];
+
+function imageSnippet(modelName: string, responseFormat: 'b64_json' | 'url', requestOptions: string[] = []) {
+  const base64 = responseFormat === 'b64_json';
+  return [
+    ...imageClientHeader(base64),
     'response = client.images.generate(',
     `    model=${JSON.stringify(modelName)},`,
     '    prompt="A studio photograph of a white ceramic cup",',
     ...requestOptions,
     ')',
-    ...(base64 ? [
-      'image = response.data[0].b64_json if response.data else None',
-      'if not image:',
-      '    raise RuntimeError("Expected b64_json image data")',
-      'data = b64decode(image)',
-      'if not data.startswith(b"\\x89PNG\\r\\n\\x1a\\n"):',
-      '    raise RuntimeError("Expected PNG image data")',
-      'Path("image.png").write_bytes(data)',
-    ] : [
+    ...(base64 ? savePngResponse : [
       'url = response.data[0].url if response.data else None',
       'if not url:',
       '    raise RuntimeError("Expected an image URL")',
@@ -101,8 +112,56 @@ function imageSnippet(modelName: string, responseFormat: 'b64_json' | 'url', req
   ].join('\n');
 }
 
-function getImageClientSetup(model: SetupModel) {
-  if (nativeImageModelIDs.has(model.model_name) && model.billing_unit === 'usd_per_million_tokens') {
+function nativeImageEditSnippet(modelName: string, size: string, quality: string, sizes: string[], qualities: string[]) {
+  return [
+    ...imageClientHeader(true),
+    '',
+    'operation = "generate"  # Set to "edit" to use one PNG reference instead.',
+    `model = ${JSON.stringify(modelName)}`,
+    `size = ${JSON.stringify(size)}  # Request sizes: ${JSON.stringify(sizes)}`,
+    `quality = ${JSON.stringify(quality)}  # Quality tiers: ${JSON.stringify(qualities)}`,
+    '# Returned pixel dimensions may differ from the requested size.',
+    'prompt = "A studio photograph of a white ceramic cup"',
+    '',
+    'if operation == "edit":',
+    '    with Path("reference.png").open("rb") as reference:',
+    '        response = client.images.edit(',
+    '            model=model, prompt=prompt, size=size, quality=quality, n=1,',
+    '            image=("reference.png", reference, "image/png"),',
+    '        )',
+    'else:',
+    '    if operation != "generate":',
+    '        raise ValueError("Set operation to generate or edit")',
+    '    response = client.images.generate(',
+    '        model=model, prompt=prompt, size=size, quality=quality, n=1,',
+    '        response_format="b64_json",',
+    '    )',
+    '',
+    ...savePngResponse,
+  ].join('\n');
+}
+
+function getImageClientSetup(model: SetupModel): ClientSetup {
+  const options = model.supported_options;
+  if (isYunxinNativeImageModel(model)) {
+    const render = options?.render_options;
+    const sizes = render ? [...new Set(render.map((option) => option.size))] : options?.sizes ?? [];
+    const qualities = render ? [...new Set(render.map((option) => option.quality))] : options?.qualities ?? [];
+    const preferred = render && defaultYunxinNativeImageRenderOption(render);
+    const size = preferred?.size ?? (sizes.includes(yunxinNativeImageDefaults.size) ? yunxinNativeImageDefaults.size : sizes[0]);
+    const quality = preferred?.quality ?? (qualities.includes(yunxinNativeImageDefaults.quality) ? yunxinNativeImageDefaults.quality : qualities[0]);
+    const edit = options?.edit_input;
+    if (options?.supports_edits === true && edit?.max_files === 1 && edit.mime_types.length === 1 &&
+      edit.mime_types[0] === 'image/png' && options.min_count === 1 && options.max_count === 1 &&
+      options.response_formats?.includes('b64_json') && size && quality) {
+      return {
+        ...imageDetails, status: 'declared', editPath: '/v1/images/edits',
+        message: `目录已声明 Images 端点。请求尺寸：${sizes.join(' / ')}；画质：${qualities.join(' / ')}。每次生成或编辑 1 张，改图限单张 PNG（${Math.min(edit.max_bytes, edit.max_total_bytes) / (1024 * 1024)} MiB 以内）；返回 b64_json PNG。实返像素可能与请求尺寸不同。所选模型与客户端版本的完整兼容性仍未验证。`,
+        snippet: nativeImageEditSnippet(model.model_name, size, quality, sizes, qualities),
+      };
+    }
+  }
+  if (isYunxinNativeImageModel(model) && (options?.sizes?.length ?? 0) <= 1 && (options?.qualities?.length ?? 0) <= 1) {
     return {
       ...imageDetails, status: 'declared' as const,
       message: '目录已声明 Images 端点；示例使用网关默认值（size=1024x1024、quality=low、n=1），从 b64_json 保存 PNG。所选模型与客户端版本的完整兼容性仍未验证。',
@@ -110,7 +169,6 @@ function getImageClientSetup(model: SetupModel) {
     };
   }
 
-  const options = model.supported_options;
   const render = options?.render_options;
   const size = render === undefined ? options?.sizes?.[0] : render[0]?.size;
   const quality = render === undefined ? options?.qualities?.[0] : render[0]?.quality;
@@ -134,7 +192,7 @@ function getImageClientSetup(model: SetupModel) {
   };
 }
 
-export function getClientSetup(model: SetupModel | undefined, client: GuideClient) {
+export function getClientSetup(model: SetupModel | undefined, client: GuideClient): ClientSetup {
   if (client === 'openai' && model?.modality === 'image' && model.supported_endpoint_types.includes('images')) {
     return getImageClientSetup(model);
   }

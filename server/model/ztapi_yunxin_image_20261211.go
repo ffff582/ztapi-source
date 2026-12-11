@@ -120,16 +120,16 @@ func validateZTAPIYunxinImageSnapshot20261211(source *ZTAPIModelPriceSource, sna
 		return err
 	}
 	identity := ztapiYunxinImageIdentities20261211[source.SourceModel]
-	_, protocol, err := types.BuildZTAPIYunxinImageProtocol20261211(source.SourceModel)
-	if err != nil {
-		return err
-	}
 	if snapshot == nil || snapshot.ModelConfigID != identity.id || snapshot.SourceModel != source.SourceModel || snapshot.PublicName != identity.public ||
 		snapshot.ProviderFamily != ZTAPIProviderOpenAI || snapshot.Protocol != ZTAPIProtocolOpenAICompatible || !slices.Equal(snapshot.ChannelIDs(), []int{2}) ||
 		snapshot.PricePolicy != source.PricePolicy || snapshot.PriceSourceID != source.ID || snapshot.ImageSaleContractJSON != "" ||
-		snapshot.ImageProtocolContractJSON != protocol || snapshot.VideoProtocolContractJSON != "" || snapshot.MediaPriceContractJSON != source.MediaPriceContractJSON ||
+		snapshot.VideoProtocolContractJSON != "" || snapshot.MediaPriceContractJSON != source.MediaPriceContractJSON ||
 		snapshot.TokenPriceRulesJSON != "" || snapshot.XcloudCostSourceID != 0 || snapshot.CacheWritePricingMode != "" || !ztapiSameDecimal(snapshot.SaleMultiplier, "1") {
-		return errors.New("Yunxin image snapshot is outside the verified single-route generation contract")
+		return errors.New("Yunxin image snapshot is outside the verified single-route contract")
+	}
+	contract, canonical, err := types.ParseZTAPIImageProtocolContract(snapshot.ImageProtocolContractJSON)
+	if err != nil || canonical != snapshot.ImageProtocolContractJSON || contract.ProviderModel != source.SourceModel || !types.IsZTAPIYunxinImageUsageProtocol(contract) {
+		return errors.New("Yunxin image snapshot lacks the frozen native image protocol")
 	}
 	return nil
 }

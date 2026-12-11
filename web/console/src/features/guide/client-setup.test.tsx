@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearAuthSession, setAuthSession } from '../../api/client';
 import { partialImageItem } from '../models/image-sale.fixture';
-import { nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
+import { fullTierNativeImageAccountCatalog, nativeImageAccountCatalog } from '../models/native-image-pricing.fixture';
 import { UsageGuidePage } from './UsageGuidePage';
 import { getClientSetup } from './client-setup';
 
@@ -150,6 +150,31 @@ describe('model-aware client setup', () => {
     expect(code.textContent).toContain(`client.images.generate(\n    model="${modelID}",\n    prompt="A studio photograph of a white ceramic cup",\n)`);
     expect(code).toHaveTextContent('.b64_json');
     expect(code).toHaveTextContent('Path("image.png")');
+    expect(code).not.toHaveTextContent('client.images.edit');
+  });
+
+  it.each(fullTierNativeImageAccountCatalog.data)('documents the advertised full tiers and single PNG edit for %s', async (modelID) => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(fullTierNativeImageAccountCatalog)));
+    render(<MemoryRouter><UsageGuidePage /></MemoryRouter>);
+    const guide = within(screen.getByRole('region', { name: '模型与客户端配置' }));
+    await guide.findByRole('option', { name: modelID });
+    select(guide, modelID);
+    const status = guide.getByRole('note', { name: '客户端接入状态' });
+    expect(status).toHaveTextContent('1024x1024 / 1024x1536 / 1536x1024');
+    expect(status).toHaveTextContent('high / low / medium');
+    expect(status).toHaveTextContent('单张 PNG');
+    expect(status).toHaveTextContent('实返像素可能与请求尺寸不同');
+    expect(guide.getByText('POST /v1/images/edits')).toBeVisible();
+    const code = guide.getByTestId('client-setup-code').textContent ?? '';
+    expect(code).toContain(`model = "${modelID}"`);
+    expect(code).toContain('client.images.generate(');
+    expect(code).toContain('client.images.edit(');
+    expect(code).toContain('Request sizes: ["1024x1024","1024x1536","1536x1024"]');
+    expect(code).toContain('quality = "low"  # Quality tiers: ["high","low","medium"]');
+    expect(code).toContain('image=("reference.png", reference, "image/png")');
+    const edit = code.slice(code.indexOf('client.images.edit('), code.indexOf('else:'));
+    expect(edit).not.toContain('response_format');
+    expect(code).toContain('response.data[0].b64_json');
   });
 
   it('shows an explicit advertised render pair and prefers b64_json for the legacy per-picture model', async () => {

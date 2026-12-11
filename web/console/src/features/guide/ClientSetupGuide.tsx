@@ -107,6 +107,7 @@ export function ClientSetupGuide() {
           <div><dt>{t('模型 ID')}</dt><dd><code aria-label={t('所选模型 ID')}>{model.model_name}</code></dd></div>
           <div><dt>{t('目录声明的端点')}</dt><dd><code>{model.supported_endpoint_types.join(', ')}</code></dd></div>
           <div><dt>{t('所需请求地址')}</dt><dd><code>{`POST ${setup.path}`}</code></dd></div>
+          {setup.editPath && <div><dt>{t('参考图编辑')}</dt><dd><code>{`POST ${setup.editPath}`}</code></dd></div>}
         </dl>
       )}
 

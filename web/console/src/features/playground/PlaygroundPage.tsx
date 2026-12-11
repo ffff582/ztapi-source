@@ -2,7 +2,7 @@ import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDollarSign, Co
 import { ChangeEvent, type ClipboardEvent, DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { apiClient, getAuthSession, getAuthSessionLifecycle, subscribeAuthSession } from '../../api/client';
-import { parseUserLogPage, parseUserModelCatalog, type UserModelCatalogItem, type UserModelSupportedOptions } from '../../api/contracts';
+import { defaultYunxinNativeImageRenderOption, isYunxinNativeImageModel, parseUserLogPage, parseUserModelCatalog, type UserModelCatalogItem, type UserModelSupportedOptions } from '../../api/contracts';
 import {
   PlaygroundClientError,
   PLAYGROUND_VISION_MAX_IMAGES,
@@ -78,9 +78,23 @@ function testErrorMessage(error: unknown) {
   return '测试请求失败，请稍后重试。';
 }
 
-function codeExample(mode: PlaygroundMode, model: string, size: string, duration: number, imageOptions?: { quality: string; responseFormat: string }) {
+function codeExample(mode: PlaygroundMode, model: string, size: string, duration: number, imageOptions?: { quality: string; responseFormat: string; pngEdit: boolean }) {
   const selectedModel = model || 'YOUR_MODEL_ID';
   if (mode === 'image') {
+    if (imageOptions?.pngEdit) {
+      return [
+        'export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"',
+        '',
+        'curl https://ztapi.vip/v1/images/edits \\',
+        '  -H "Authorization: Bearer $ZTAPI_API_KEY" \\',
+        `  -F "model=${selectedModel}" \\`,
+        '  -F "prompt=编辑参考图" \\',
+        `  -F "size=${size}" \\`,
+        `  -F "quality=${imageOptions.quality}" \\`,
+        '  -F "n=1" \\',
+        '  -F "image=@reference.png;type=image/png"',
+      ].join('\n');
+    }
     return `export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"
 
 curl https://ztapi.vip/v1/images/generations \\
@@ -145,7 +159,7 @@ function imagePresentationFromSize(size: string, quality = '') {
   };
 }
 
-function getImageRenderOptions(options: UserModelSupportedOptions | undefined): ImageRenderOption[] {
+function getImageRenderOptions(options: UserModelSupportedOptions | undefined, separateQuality = false): ImageRenderOption[] {
   if (options?.render_options !== undefined && options.render_options.length > 0) {
     return options.render_options;
   }
@@ -155,6 +169,7 @@ function getImageRenderOptions(options: UserModelSupportedOptions | undefined): 
       size,
       quality,
     })).filter((option) => {
+      if (separateQuality) return true;
       const key = `${option.aspect_ratio}\u0000${option.resolution}`;
       if (seenPresentation.has(key)) return false;
       seenPresentation.add(key);
@@ -183,8 +198,8 @@ function imageSource(image: PlaygroundImageResult['images'][number]) {
 }
 
 function formatBytes(value: number) {
-  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
-  if (value >= 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+  if (value >= 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+  if (value >= 1024) return `${Math.max(1, Math.round(value / 1024))} KiB`;
   return `${value} B`;
 }
 
@@ -207,6 +222,11 @@ function imageEditCapability(item: UserModelCatalogItem | null): ImageEditInput 
   return item.supported_options.edit_input ?? null;
 }
 
+function referenceFormats(mimeTypes: readonly string[]) {
+  const labels: Record<string, string> = { 'image/png': 'PNG', 'image/jpeg': 'JPG', 'image/webp': 'WebP' };
+  return mimeTypes.map((mime) => labels[mime] ?? mime).join('、');
+}
+
 function referenceValidationError(
   existing: ReferenceImage[],
   files: File[],
@@ -217,7 +237,7 @@ function referenceValidationError(
   }
   for (const file of files) {
     if (!limits.mime_types.includes(file.type)) {
-      return `不支持 ${file.type || '未知'} 格式，请上传 JPG、PNG 或 WebP。`;
+      return `不支持 ${file.type || '未知'} 格式，请上传 ${referenceFormats(limits.mime_types)}。`;
     }
     if (file.size > limits.max_bytes) {
       return `${file.name} 超过单张 ${formatBytes(limits.max_bytes)} 的大小限制。`;
@@ -407,15 +427,27 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     const options = selectedCatalog?.supported_options;
     return partialSale && options ? { ...options, min_count: 1, max_count: 1 } : options;
   }, [selectedCatalog, partialSale]);
-  const imageRenderOptions = useMemo(() => {
-    const options = getImageRenderOptions(selectedOptions);
-    return partialSale ? options.filter((option) => approvedImageRequests(partialSale, referenceImages.length > 0)
-      .some((r) => r.size === option.size && r.quality === option.quality)) : options;
-  }, [selectedOptions, partialSale, referenceImages.length]);
-  const selectedImageRenderOption = useMemo(
-    () => imageRenderOptions.find((option) => option.size === imageSize && option.quality === imageQuality) ?? imageRenderOptions[0],
-    [imageQuality, imageRenderOptions, imageSize],
+  const nativeTiers = isYunxinNativeImageModel(selectedCatalog) &&
+    ((selectedOptions?.sizes?.length ?? 0) > 1 || (selectedOptions?.qualities?.length ?? 0) > 1);
+  const isEditingImage = referenceImages.length > 0;
+  const catalogImageRenderOptions = useMemo(
+    () => getImageRenderOptions(selectedOptions, nativeTiers),
+    [selectedOptions, nativeTiers],
   );
+  const initialImageRenderOption = nativeTiers
+    ? defaultYunxinNativeImageRenderOption(catalogImageRenderOptions)
+    : catalogImageRenderOptions[0];
+  const imageRenderOptions = useMemo(() => {
+    return partialSale ? catalogImageRenderOptions.filter((option) => approvedImageRequests(partialSale, isEditingImage)
+      .some((r) => r.size === option.size && r.quality === option.quality)) : catalogImageRenderOptions;
+  }, [catalogImageRenderOptions, partialSale, isEditingImage]);
+  const selectedImageRenderOption = useMemo(
+    () => imageRenderOptions.find((option) => option.size === imageSize && option.quality === imageQuality) ??
+      (nativeTiers ? defaultYunxinNativeImageRenderOption(imageRenderOptions) : imageRenderOptions[0]),
+    [imageQuality, imageRenderOptions, imageSize, nativeTiers],
+  );
+  const requestImageSize = nativeTiers ? selectedImageRenderOption?.size ?? '' : imageSize;
+  const requestImageQuality = nativeTiers ? selectedImageRenderOption?.quality ?? '' : imageQuality;
   const imageAspectRatios = useMemo(
     () => [...new Set(imageRenderOptions.map((option) => option.aspect_ratio))],
     [imageRenderOptions],
@@ -426,12 +458,14 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   );
   const rawEditInput = imageEditCapability(selectedCatalog);
   const editInput = partialSale && rawEditInput ? { ...rawEditInput, max_files: 1 } : rawEditInput;
+  const pngEditExample = nativeTiers && isEditingImage && editInput?.max_files === 1 &&
+    editInput.mime_types.length === 1 && editInput.mime_types[0] === 'image/png';
   const example = useMemo(() => selectedCatalog === null || catalogStatus !== 'ready' ? '' : codeExample(
     mode, model,
-    mode === 'image' ? imageSize || firstOption(selectedOptions, 'sizes') : videoSize || firstOption(selectedOptions, 'resolutions'),
+    mode === 'image' ? requestImageSize || firstOption(selectedOptions, 'sizes') : videoSize || firstOption(selectedOptions, 'resolutions'),
     selectedOptions?.duration_seconds?.includes(videoDuration) ? videoDuration : selectedOptions?.duration_seconds?.[0] ?? 0,
-    { quality: selectedImageRenderOption?.quality || firstOption(selectedOptions, 'qualities'), responseFormat: selectedOptions?.response_formats?.includes(imageResponseFormat) ? imageResponseFormat : firstOption(selectedOptions, 'response_formats') },
-  ), [catalogStatus, imageSize, selectedImageRenderOption, imageResponseFormat, mode, model, selectedCatalog, selectedOptions, videoDuration, videoSize]);
+    { quality: selectedImageRenderOption?.quality || firstOption(selectedOptions, 'qualities'), responseFormat: selectedOptions?.response_formats?.includes(imageResponseFormat) ? imageResponseFormat : firstOption(selectedOptions, 'response_formats'), pngEdit: pngEditExample },
+  ), [catalogStatus, requestImageSize, selectedImageRenderOption, imageResponseFormat, mode, model, pngEditExample, selectedCatalog, selectedOptions, videoDuration, videoSize]);
   const prompt = promptByMode[mode];
   const userID = useSyncExternalStore(subscribeAuthSession, getAuthSession, getAuthSession)?.user.id;
   const authLifecycle = useSyncExternalStore(subscribeAuthSession, getAuthSessionLifecycle, getAuthSessionLifecycle);
@@ -567,7 +601,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
 
   useEffect(() => {
     if (mode === 'image') {
-      setImageRenderOption(getImageRenderOptions(selectedOptions)[0]);
+      setImageRenderOption(initialImageRenderOption);
       setImageResponseFormat(firstOption(selectedOptions, 'response_formats'));
       setImageCount(Math.max(1, selectedOptions?.min_count ?? 1));
     }
@@ -575,7 +609,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       setVideoSize(firstOption(selectedOptions, 'resolutions'));
       setVideoDuration(selectedOptions?.duration_seconds?.[0] ?? 5);
     }
-  }, [mode, selectedCatalog, selectedOptions]);
+  }, [mode, selectedCatalog, selectedOptions, initialImageRenderOption]);
 
   const loadBilling = useCallback(async (requestID: string, sequence: number) => {
     if (requestID === '') return;
@@ -652,7 +686,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       return [];
     });
     setReferenceError('');
-    setImageRenderOption(getImageRenderOptions(selectedOptions)[0]);
+    setImageRenderOption(initialImageRenderOption);
     setImageResponseFormat(firstOption(selectedOptions, 'response_formats'));
     setImageCount(Math.max(1, selectedOptions?.min_count ?? 1));
   }
@@ -686,7 +720,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       }
     }
     setReferenceError('');
-    setReferenceImages((current) => partialSale && current.length + files.length > 1 ? current : [...current, ...files.map((file, index) => ({ ...createReferencePreview(file), ...(partialSale ? { pixels: pixels[index] } : {}) }))]);
+    setReferenceImages((current) => referenceValidationError(current, files, editInput) !== '' ? current : [...current, ...files.map((file, index) => ({ ...createReferencePreview(file), ...(partialSale ? { pixels: pixels[index] } : {}) }))]);
   }
 
   function handleReferenceImages(event: ChangeEvent<HTMLInputElement>) {
@@ -734,7 +768,13 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     if (userID === undefined || userID !== getAuthSession()?.user.id) return;
     if (workbench && mode === 'text' && !textHistoryIsCurrent) return;
     if (mode === 'text' && vision.reading) return;
+    if (mode === 'image' && nativeTiers && !selectedImageRenderOption) return;
 
+    if (mode === 'image' && isEditingImage) {
+      const validation = editInput === null ? '当前模型不支持参考图。'
+        : referenceValidationError([], referenceImages.map((reference) => reference.file), editInput);
+      if (validation) { setReferenceError(validation); return; }
+    }
     if (mode === 'image' && partialSale) {
       const validation = validatePartialImageRequest(partialSale, { size: imageSize, quality: imageQuality,
           count: imageCount, prompt: normalizedPrompt,
@@ -833,8 +873,8 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
         const input = {
           model,
           prompt: normalizedPrompt,
-          ...(imageSize === '' ? {} : { size: imageSize }),
-          ...(imageQuality === '' ? {} : { quality: imageQuality }),
+          ...(requestImageSize === '' ? {} : { size: requestImageSize }),
+          ...(requestImageQuality === '' ? {} : { quality: requestImageQuality }),
           n: imageCount,
           ...(referenceImages.length === 0 && imageResponseFormat !== '' ? { response_format: imageResponseFormat } : {}),
         };
@@ -974,6 +1014,8 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       );
     }
     const referenceBytes = referenceImages.reduce((total, reference) => total + reference.file.size, 0);
+    const full = referenceImages.length >= editInput.max_files;
+    const formats = referenceFormats(editInput.mime_types);
     return (
       <div className="zt-workbench__reference-field">
         <div className="zt-workbench__reference-heading">
@@ -982,7 +1024,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
             <p>最多 {editInput.max_files} 张，单张不超过 {formatBytes(editInput.max_bytes)}，总大小不超过 {formatBytes(editInput.max_total_bytes)}。</p>
             <span className="zt-workbench__reference-summary">已选 {referenceImages.length} / {editInput.max_files} 张 · {formatBytes(referenceBytes)} / {formatBytes(editInput.max_total_bytes)}</span>
           </div>
-          <button className="console-button console-button--secondary" disabled={!!partialSale && referenceImages.length >= 1} type="button" onClick={() => referenceInput.current?.click()}>
+          <button className="console-button console-button--secondary" disabled={full} type="button" onClick={() => referenceInput.current?.click()}>
             <Plus aria-hidden="true" size={15} />添加参考图
           </button>
         </div>
@@ -992,7 +1034,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           aria-label="上传参考图"
           accept={editInput.mime_types.join(',')}
           hidden
-          multiple={!partialSale}
+          multiple={editInput.max_files > 1}
           type="file"
           onChange={handleReferenceImages}
         />
@@ -1000,7 +1042,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           <button className="zt-workbench__reference-dropzone" type="button" onDragOver={(event) => event.preventDefault()} onDrop={handleReferenceDrop} onClick={() => referenceInput.current?.click()}>
             <Images aria-hidden="true" size={20} />
             <span>拖入参考图，或点击上传</span>
-            <small>{partialSale ? '支持 JPG、PNG、WebP，仅限 1 张，最多 4194304 像素' : '支持 JPG、PNG、WebP，可一次选择多张'}</small>
+            <small>支持 {formats}{partialSale ? '，最多 4194304 像素' : ''}</small>
           </button>
         ) : (
           <div className="zt-workbench__reference-list" aria-label="已选参考图">
@@ -1011,7 +1053,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                 <button aria-label={`删除参考图 ${index + 1}`} className="zt-workbench__reference-remove" type="button" onClick={() => removeReferenceImage(index)}>移除</button>
               </div>
             ))}
-            <button className="zt-workbench__reference-add" disabled={!!partialSale && referenceImages.length >= 1} type="button" onClick={() => referenceInput.current?.click()}>
+            <button className="zt-workbench__reference-add" disabled={full} type="button" onClick={() => referenceInput.current?.click()}>
               <Plus aria-hidden="true" size={16} />继续添加参考图
             </button>
           </div>
@@ -1168,6 +1210,31 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   }
 
   function renderImageRenderControls(idPrefix: 'workbench' | 'playground') {
+    if (nativeTiers) {
+      const selectedSize = selectedImageRenderOption?.size ?? '';
+      const sizes = [...new Set(imageRenderOptions.map((option) => option.size))];
+      const optionsForSize = imageRenderOptions.filter((option) => option.size === selectedSize);
+      return <>
+        <div className="console-field">
+          <label htmlFor={`${idPrefix}-image-size`}>{t('图片尺寸')}</label>
+          <select id={`${idPrefix}-image-size`} value={selectedSize} onChange={(event) => {
+            const nextSize = event.target.value;
+            setImageRenderOption(imageRenderOptions.find((option) => option.size === nextSize && option.quality === requestImageQuality) ??
+              imageRenderOptions.find((option) => option.size === nextSize));
+          }}>
+            {sizes.map((size) => <option key={size} value={size}>{size}</option>)}
+          </select>
+          <p className="console-field__help">{t('实返像素可能与请求尺寸不同。')}</p>
+        </div>
+        <div className="console-field">
+          <label htmlFor={`${idPrefix}-image-quality`}>{t('图片画质')}</label>
+          <select id={`${idPrefix}-image-quality`} value={selectedImageRenderOption?.quality ?? ''}
+            onChange={(event) => setImageRenderOption(optionsForSize.find((option) => option.quality === event.target.value))}>
+            {optionsForSize.map((option) => <option key={option.quality} value={option.quality}>{option.quality}</option>)}
+          </select>
+        </div>
+      </>;
+    }
     return (
       <>
         <div className="console-field">
@@ -1348,7 +1415,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                     <div className="playground-option-grid">
                       {renderImageRenderControls('playground')}
                       <div className="console-field"><label htmlFor="playground-image-count">图片数量</label><select id="playground-image-count" value={imageCount} onChange={(event) => setImageCount(Number(event.target.value))}>{Array.from({ length: Math.max(1, (selectedOptions.max_count ?? 1) - (selectedOptions.min_count ?? 1) + 1) }, (_, index) => (selectedOptions.min_count ?? 1) + index).map((count) => <option key={count} value={count}>{count}</option>)}</select></div>
-                      <div className="console-field"><label htmlFor="playground-image-format">图片格式</label><select id="playground-image-format" value={imageResponseFormat} onChange={(event) => setImageResponseFormat(event.target.value)}>{selectedOptions.response_formats?.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>
+                      {!isEditingImage && <div className="console-field"><label htmlFor="playground-image-format">图片格式</label><select id="playground-image-format" value={imageResponseFormat} onChange={(event) => setImageResponseFormat(event.target.value)}>{selectedOptions.response_formats?.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>}
                     </div>
                   )}
                   {mode === 'video' && selectedOptions && (
@@ -1359,7 +1426,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                   )}
                   <button className="console-button console-button--primary" disabled={requestStatus === 'sending' || (mode === 'text' && vision.reading) || !canRun || prompt.trim() === ''} type="submit">
                     <Play aria-hidden="true" size={16} />
-                    {requestStatus === 'sending' ? (mode === 'video' ? '正在等待任务...' : t('正在调用...')) : mode === 'image' ? '生成图片' : mode === 'video' ? '生成视频' : t('发送测试请求')}
+                    {requestStatus === 'sending' ? (mode === 'video' ? '正在等待任务...' : t('正在调用...')) : mode === 'image' ? (isEditingImage ? '编辑图片' : '生成图片') : mode === 'video' ? '生成视频' : t('发送测试请求')}
                   </button>
                 </form>
               )}

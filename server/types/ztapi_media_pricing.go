@@ -373,7 +373,8 @@ func ZTAPIMediaPriceContractSupportsImageOperation(price ZTAPIMediaPriceContract
 }
 
 func ValidateZTAPIImagePriceProtocolCompatibilityForOperation(price ZTAPIMediaPriceContract, protocol ZTAPIImageProtocolContract, operation string) error {
-	if !ZTAPIMediaPriceContractSupportsImageOperation(price, operation) {
+	if !ZTAPIMediaPriceContractSupportsImageOperation(price, operation) &&
+		!(operation == "edit" && ZTAPIYunxinImageUsesSharedOperationPrices20261211(price, protocol)) {
 		return fmt.Errorf("image media pricing does not cover %s operation", operation)
 	}
 	return ValidateZTAPIImagePriceProtocolCompatibility(price, protocol)
