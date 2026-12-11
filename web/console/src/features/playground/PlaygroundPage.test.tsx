@@ -138,6 +138,31 @@ function mediaCatalogWithoutEditsResponse() {
   };
 }
 
+function nativeMultirefCatalog() {
+  return {
+    ...fullTierNativeImageAccountCatalog,
+    catalog: fullTierNativeImageAccountCatalog.catalog.map((item) => ({
+      ...item,
+      supported_options: { ...item.supported_options, edit_input: {
+        ...item.supported_options.edit_input, max_files: 10, max_total_bytes: 100 * 1024 * 1024,
+        mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+      } },
+    })),
+  };
+}
+
+function offlineImage(index: number) {
+  return jsonResponse({ data: [{ b64_json: btoa('offline-image-' + index) }] }, 200, { 'X-Request-ID': 'image-job-' + index });
+}
+
+function mockImageDimensions(image: HTMLElement, width: number, height: number) {
+  Object.defineProperties(image, {
+    naturalWidth: { value: width, configurable: true },
+    naturalHeight: { value: height, configurable: true },
+  });
+  fireEvent.load(image);
+}
+
 describe('PlaygroundPage', () => {
   beforeEach(() => {
     setAuthSession({
@@ -266,6 +291,185 @@ describe('PlaygroundPage', () => {
     expect(screen.getByRole('img', { name: '图片附件 1' })).toBeVisible();
     expect(prompt).toHaveValue('中'.repeat(130_000));
     expect(sent).not.toHaveBeenCalled();
+  });
+
+  it('maps seven creator ratios without modifying the prompt and crops only matching directions without scaling', async () => {
+    const generated = vi.fn();
+    const drawImage = vi.fn();
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage } as unknown as CanvasRenderingContext2D);
+    const cropped = 'data:image/png;base64,Y3JvcHBlZA==';
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockImplementation(function (this: HTMLCanvasElement, type) {
+      expect(type).toBe('image/png');
+      expect([this.width, this.height]).toEqual([864, 1536]);
+      return cropped;
+    });
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(nativeMultirefCatalog());
+      if (path === '/pg/images/generations') {
+        generated(JSON.parse(String(init?.body)));
+        return offlineImage(generated.mock.calls.length);
+      }
+      throw new Error('Unexpected offline request: ' + path);
+    });
+    render(<MemoryRouter><PlaygroundPage initialMode="image" workbench /></MemoryRouter>);
+    const ratio = await screen.findByLabelText('图片比例');
+    const quality = screen.getByLabelText('图片画质');
+    expect(within(ratio).getAllByRole('option').map((option) => (option as HTMLOptionElement).value))
+      .toEqual(['1:1', '3:4', '9:16', '2:3', '4:3', '16:9', '3:2']);
+    expect(ratio).toHaveValue('1:1');
+    expect(quality).toHaveValue('low');
+    expect(screen.queryByLabelText('返回格式')).not.toBeInTheDocument();
+    expect(within(quality).getByRole('option', { name: '精绘 · 超清 (high)' })).toBeVisible();
+    fireEvent.change(ratio, { target: { value: '9:16' } });
+    expect(quality).toHaveValue('high');
+    fireEvent.change(quality, { target: { value: 'medium' } });
+    fireEvent.change(screen.getByLabelText('图片提示词'), { target: { value: '  宽屏不修改提示词\n' } });
+    const run = screen.getByRole('button', { name: '生成图片' });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    const first = await screen.findByRole('img', { name: '生成结果 1' });
+    expect(generated).toHaveBeenCalledWith(expect.objectContaining({
+      prompt: '  宽屏不修改提示词\n', size: '1024x1536', quality: 'medium', n: 1, response_format: 'b64_json',
+    }));
+    mockImageDimensions(first, 1024, 1536);
+    expect(drawImage).toHaveBeenCalledExactlyOnceWith(first, 80, 0, 864, 1536, 0, 0, 864, 1536);
+    const card = within(first.closest('figure')!);
+    expect(card.getByRole('link', { name: '下载 9:16 图' })).toHaveAttribute('href', cropped);
+    fireEvent.click(card.getByRole('button', { name: '查看原图' }));
+    expect(first).toHaveAttribute('src', 'data:image/png;base64,' + btoa('offline-image-1'));
+    expect(card.getByRole('link', { name: '下载原图' })).toHaveAttribute('href', first.getAttribute('src'));
+    fireEvent.click(card.getByRole('button', { name: '查看裁切图' }));
+    expect(first).toHaveAttribute('src', cropped);
+
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() => expect(screen.getAllByRole('img', { name: '生成结果 1' })).toHaveLength(2));
+    const second = screen.getAllByRole('img', { name: '生成结果 1' })[0];
+    mockImageDimensions(second, 1536, 1024);
+    expect(second).toHaveAttribute('src', 'data:image/png;base64,' + btoa('offline-image-2'));
+    expect(screen.getByText(/方向与所选比例不符，已保留原图/)).toBeVisible();
+    expect(drawImage).toHaveBeenCalledTimes(1);
+  });
+
+  it('uploads, drops and pastes ordered native references; checks dimensions and count before sending repeated image fields', async () => {
+    const edited = vi.fn();
+    const close = vi.fn();
+    vi.stubGlobal('createImageBitmap', vi.fn(async (file: File) => ({ width: file.name === 'wide.png' ? 4097 : 256, height: 256, close })));
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(nativeMultirefCatalog());
+      if (path === '/pg/images/edits') {
+        edited(init?.body);
+        return offlineImage(1);
+      }
+      throw new Error('Unexpected offline request: ' + path);
+    });
+    render(<MemoryRouter><PlaygroundPage initialMode="image" workbench /></MemoryRouter>);
+    const upload = await screen.findByLabelText('上传参考图');
+    expect(upload).toHaveAttribute('multiple');
+    expect(upload).toHaveAttribute('accept', 'image/jpeg,image/png,image/webp');
+    const png = new File(['png'], 'first.png', { type: 'image/png' });
+    const jpeg = new File(['jpeg'], 'second.jpg', { type: 'image/jpeg' });
+    const webp = new File(['webp'], 'third.webp', { type: 'image/webp' });
+    fireEvent.drop(screen.getByRole('button', { name: /拖入参考图/ }), { dataTransfer: { files: [png] } });
+    expect(await screen.findByText('first.png')).toBeVisible();
+    const prompt = screen.getByLabelText('图片提示词');
+    fireEvent.change(prompt, { target: { value: 'draft remains' } });
+    fireEvent.paste(prompt, { clipboardData: { files: [jpeg], getData: () => '' } });
+    expect(await screen.findByText('second.jpg')).toBeVisible();
+    expect(prompt).toHaveValue('draft remains');
+    fireEvent.change(upload, { target: { files: [new File(['wide'], 'wide.png', { type: 'image/png' })] } });
+    expect(await screen.findByText(/宽高均不得超过 4096/)).toBeVisible();
+    fireEvent.change(upload, { target: { files: Array.from({ length: 9 }, () => webp) } });
+    expect(screen.getByText('最多上传 10 张参考图。')).toBeVisible();
+    fireEvent.change(upload, { target: { files: [webp] } });
+    expect(await screen.findByText('third.webp')).toBeVisible();
+    expect(close).toHaveBeenCalledTimes(4);
+    const run = screen.getByRole('button', { name: '编辑图片' });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() => expect(edited).toHaveBeenCalledTimes(1));
+    const body = edited.mock.calls[0][0] as FormData;
+    expect(body.getAll('image')).toEqual([png, jpeg, webp]);
+    expect(body.get('n')).toBe('1');
+    expect(body.has('response_format')).toBe(false);
+  });
+
+  it.each(['manual', 'balance', 'identity', 'expired', 'unmount'] as const)('does not send queued images after %s', async (stop) => {
+    const jobs: ((response: Response) => void)[] = [];
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(nativeMultirefCatalog());
+      if (path === '/pg/images/generations') {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ n: 1, prompt: 'queued offline' });
+        return new Promise<Response>((resolve) => jobs.push(resolve));
+      }
+      throw new Error('Unexpected offline request: ' + path);
+    });
+    const view = render(<MemoryRouter><PlaygroundPage initialMode="image" workbench /></MemoryRouter>);
+    const count = await screen.findByLabelText('图片数量');
+    expect(within(count).getAllByRole('option')).toHaveLength(10);
+    fireEvent.change(count, { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText('图片提示词'), { target: { value: 'queued offline' } });
+    const run = screen.getByRole('button', { name: '生成图片' });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() => expect(jobs).toHaveLength(3));
+    if (stop === 'manual') fireEvent.click(screen.getByRole('button', { name: '停止剩余生成' }));
+    if (stop === 'identity') act(() => setAuthSession({ ...getAuthSession()!, access_token: 'new-login-same-user' }));
+    if (stop === 'expired') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 901_000);
+    if (stop === 'unmount') view.unmount();
+    if (stop === 'balance') {
+      await act(async () => jobs[0](jsonResponse({ error: { code: 'insufficient_user_quota' } }, 403)));
+    } else {
+      await act(async () => jobs[0](offlineImage(1)));
+    }
+    await act(async () => { jobs[1](offlineImage(2)); jobs[2](offlineImage(3)); });
+    expect(jobs).toHaveLength(3);
+    if (stop === 'manual' || stop === 'balance') {
+      expect(screen.getByText(/未派发 7 张/)).toBeVisible();
+      expect(screen.getByRole('img', { name: '生成结果 2' })).toBeVisible();
+    }
+    if (stop === 'identity') expect(screen.queryByRole('img', { name: /生成结果/ })).not.toBeInTheDocument();
+  });
+
+  it('shows successful images and confirmed charges progressively while retaining submission order through failures', async () => {
+    const jobs: ((response: Response) => void)[] = [];
+    stubFetch('fetch', async (input, init) => {
+      const path = String(input);
+      if (path === '/api/user/models') return jsonResponse(nativeMultirefCatalog());
+      if (path === '/pg/images/generations') {
+        expect(JSON.parse(String(init?.body)).n).toBe(1);
+        return new Promise<Response>((resolve) => jobs.push(resolve));
+      }
+      if (path.startsWith('/api/log/self?')) {
+        const id = new URLSearchParams(path.split('?')[1]).get('request_id');
+        const items = id === 'image-job-3' ? [] : [{
+          request_id: id, timestamp: 1, model: 'zt-gp-image-2', status: 'success',
+          latency: 100, prompt_tokens: 1, completion_tokens: 1, total_tokens: 2, billed_amount: 0.012345,
+        }];
+        return jsonResponse({ success: true, data: { page: 1, page_size: 1, total: items.length, items } });
+      }
+      throw new Error('Unexpected offline request: ' + path);
+    });
+    render(<MemoryRouter><PlaygroundPage initialMode="image" workbench /></MemoryRouter>);
+    fireEvent.change(await screen.findByLabelText('图片数量'), { target: { value: '4' } });
+    fireEvent.change(screen.getByLabelText('图片提示词'), { target: { value: 'offline ordered batch' } });
+    const run = screen.getByRole('button', { name: '生成图片' });
+    await waitFor(() => expect(run).toBeEnabled());
+    fireEvent.click(run);
+    await waitFor(() => expect(jobs).toHaveLength(3));
+    await act(async () => { jobs[1](offlineImage(2)); });
+    await waitFor(() => expect(jobs).toHaveLength(4));
+    expect(screen.getByRole('img', { name: '生成结果 2' })).toBeVisible();
+    expect(await screen.findByText(/0\.012345 U/)).toBeVisible();
+    await act(async () => { jobs[3](jsonResponse({ error: { code: 'fixture_failure' } }, 500)); jobs[2](offlineImage(3)); jobs[0](offlineImage(1)); });
+    expect(screen.getAllByRole('img', { name: /生成结果/ }).map((node) => node.getAttribute('alt')))
+      .toEqual(['生成结果 1', '生成结果 2', '生成结果 3']);
+    expect(await screen.findByText(/0\.024690 U/)).toBeVisible();
+    expect(screen.getByText(/失败 1 张/)).toBeVisible();
+    expect(screen.getByText(/1 笔待确认/)).toBeVisible();
   });
 
   it.each([
@@ -1181,12 +1385,13 @@ describe('PlaygroundPage', () => {
 
     expect(await screen.findByLabelText('图片模型')).toHaveValue('zt-gp-image-2');
     for (const [label, name] of [
-      ['图片比例', '1:1'], ['图片分辨率', '1K'], ['图片数量', '1'], ['返回格式', 'b64_json'],
+      ['图片比例', '1:1'], ['图片分辨率', '1K'], ['图片数量', '1'],
     ]) {
       const options = within(screen.getByLabelText(label));
       expect(options.getAllByRole('option')).toEqual([options.getByRole('option', { name })]);
     }
     expect(screen.getByText('参考图编辑未开放')).toBeVisible();
+    expect(screen.queryByLabelText('返回格式')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('上传参考图')).not.toBeInTheDocument();
     const example = screen.getByTestId('playground-code');
     expect(example).toHaveTextContent('https://ztapi.vip/v1/images/generations');
@@ -1209,6 +1414,7 @@ describe('PlaygroundPage', () => {
     ...fullTierNativeImageAccountCatalog.data.map((model) => ({ model, workbench: true })),
     { model: 'zt-gp-image-2', workbench: false },
   ])('uses advertised full tiers and switches to single-PNG multipart for $model (workbench=$workbench)', async ({ model, workbench }) => {
+    vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 256, height: 256, close: vi.fn() })));
     const generated = vi.fn();
     const edited = vi.fn();
     stubFetch('fetch', async (input, init) => {
@@ -1229,22 +1435,21 @@ describe('PlaygroundPage', () => {
     </MemoryRouter>);
     expect(await screen.findByLabelText('图片模型')).toHaveValue(model);
     expect(screen.getByText('实返像素可能与请求尺寸不同。')).toBeVisible();
-    const size = screen.getByLabelText('图片尺寸');
+    const ratio = screen.getByLabelText('图片比例');
     const quality = screen.getByLabelText('图片画质');
-    expect(size).toHaveValue('1024x1024');
+    expect(ratio).toHaveValue('1:1');
     expect(quality).toHaveValue('low');
     expect(screen.getByTestId('playground-code')).toHaveTextContent('"quality": "low"');
     if (workbench) {
-      fireEvent.change(size, { target: { value: '1536x1024' } });
+      fireEvent.change(ratio, { target: { value: '3:2' } });
       fireEvent.change(quality, { target: { value: 'high' } });
       fireEvent.click(screen.getByRole('button', { name: '重置图像参数' }));
-      expect(size).toHaveValue('1024x1024');
+      expect(ratio).toHaveValue('1:1');
       expect(quality).toHaveValue('low');
     }
-    expect(within(size).getAllByRole('option').map((option) => option.textContent)).toEqual(['1024x1024', '1024x1536', '1536x1024']);
-    for (const dimension of ['1024x1024', '1024x1536', '1536x1024']) {
-      fireEvent.change(size, { target: { value: dimension } });
-      expect(within(quality).getAllByRole('option').map((option) => option.textContent)).toEqual(['high', 'low', 'medium']);
+    for (const [value, dimension] of [['1:1', '1024x1024'], ['2:3', '1024x1536'], ['3:2', '1536x1024']]) {
+      fireEvent.change(ratio, { target: { value } });
+      expect(within(quality).getAllByRole('option').map((option) => (option as HTMLOptionElement).value)).toEqual(['high', 'low', 'medium']);
       for (const value of ['low', 'medium', 'high']) {
         fireEvent.change(quality, { target: { value } });
         expect(screen.getByTestId('playground-code')).toHaveTextContent(`"size": "${dimension}"`);
@@ -1275,7 +1480,7 @@ describe('PlaygroundPage', () => {
     expect(edited).not.toHaveBeenCalled();
     fireEvent.change(upload, { target: { files: [png] } });
     expect(await screen.findByAltText('参考图 1')).toBeVisible();
-    expect(screen.getByLabelText('图片尺寸')).toHaveValue('1536x1024');
+    expect(screen.getByLabelText('图片比例')).toHaveValue('3:2');
     expect(screen.getByLabelText('图片画质')).toHaveValue('high');
     expect(screen.queryByLabelText(workbench ? '返回格式' : '图片格式')).toBeNull();
     const editCode = screen.getByTestId('playground-code');

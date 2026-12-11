@@ -41,3 +41,45 @@ func TestZTAPIYunxinImageFullTierProtocol(t *testing.T) {
 		})
 	}
 }
+
+func TestZTAPIYunxinImageMultiRefProtocol(t *testing.T) {
+	for _, source := range []string{"gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"} {
+		t.Run(source, func(t *testing.T) {
+			single, singleRaw, err := BuildZTAPIYunxinImageFullTierProtocol20261211(source)
+			require.NoError(t, err)
+			multi, raw, err := BuildZTAPIYunxinImageMultiRefProtocol20261211(source)
+			require.NoError(t, err)
+			require.Equal(t, single.Version, multi.Version)
+			require.NotEqual(t, single.EvidenceHash, multi.EvidenceHash)
+			require.Equal(t, single.Capabilities, multi.Capabilities)
+			require.Equal(t, []string{"image/jpeg", "image/png", "image/webp"}, multi.Edit.AllowedMimeTypes)
+			require.EqualValues(t, 10, multi.Edit.MaxInputFiles)
+			require.EqualValues(t, 20<<20, multi.Edit.MaxInputBytes)
+			require.EqualValues(t, 100<<20, multi.Edit.MaxTotalInputBytes)
+			for _, r := range multi.Reservations {
+				require.Equal(t, 1, r.N)
+				maxImageInput := "0"
+				if r.Operation == "edit" {
+					maxImageInput = "65536"
+				}
+				require.Equal(t, map[string]string{"text_input": "32000", "image_input": maxImageInput, "image_output": "8192"}, r.MaximumDimensions)
+			}
+			for _, frozen := range []string{singleRaw, raw} {
+				_, canonical, parseErr := ParseZTAPIImageProtocolContract(frozen)
+				require.NoError(t, parseErr)
+				require.Equal(t, frozen, canonical)
+			}
+			for _, tamper := range []func(*ZTAPIImageProtocolContract){
+				func(c *ZTAPIImageProtocolContract) { c.Edit.MaxInputFiles-- },
+				func(c *ZTAPIImageProtocolContract) { c.Edit.MaxTotalInputBytes-- },
+				func(c *ZTAPIImageProtocolContract) { c.Reservations[0].MaximumDimensions["image_input"] = "70000" },
+			} {
+				mutated := multi.Clone()
+				mutated.EvidenceHash = ""
+				tamper(&mutated)
+				_, _, err := SealZTAPIImageProtocolContract(mutated)
+				require.Error(t, err)
+			}
+		})
+	}
+}

@@ -133,6 +133,27 @@ func enforceZTAPITokenModelAccess(c *gin.Context, publicModel, requestedModel st
 func Distribute() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		var channel *model.Channel
+		var imageEditBodySize int64
+		if isZTAPICanonicalImageEdit(c) {
+			if c.ContentType() == gin.MIMEMultipartPOSTForm {
+				upload, err := admitZTAPIImageEditUpload(c)
+				if err != nil {
+					common.CleanupBodyStorage(c)
+					abortZTAPIImageEditUpload(c, err)
+					return
+				}
+				defer upload.release()
+				defer common.CleanupBodyStorage(c)
+				imageEditBodySize, err = prepareZTAPIImageEditForm(c, upload)
+				if err != nil {
+					abortZTAPIImageEditUpload(c, err)
+					return
+				}
+				defer c.Request.MultipartForm.RemoveAll()
+			} else {
+				c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, ztapiLegacyImageEditBodyLimit)
+			}
+		}
 		channelId, ok := common.GetContextKey(c, constant.ContextKeyTokenSpecificChannelId)
 		modelRequest, shouldSelectChannel, err := getModelRequest(c)
 		if err != nil {
@@ -234,12 +255,11 @@ func Distribute() func(c *gin.Context) {
 						abortZTAPIYunxinImageClientRequest(c, false)
 						return
 					}
-					form := normalizeZTAPIYunxinImageEdit(c, requestedModel, publicationSnapshot.PublicName)
+					form := normalizeZTAPIYunxinImageEdit(c, requestedModel, publicationSnapshot.PublicName, imageContract.Edit.MaxInputFiles)
 					if form == nil {
-						abortZTAPIYunxinImageClientRequest(c, true)
+						abortZTAPIYunxinImageEdit(c, http.StatusBadRequest, ztapiYunxinImageEditHelp(imageContract.Edit))
 						return
 					}
-					defer form.RemoveAll()
 				} else if !normalizeZTAPIYunxinImageClientBody(c, requestedModel, publicationSnapshot.PublicName, fullTier) {
 					abortZTAPIYunxinImageClientRequest(c, fullTier)
 					return
@@ -265,6 +285,10 @@ func Distribute() func(c *gin.Context) {
 				publicationSnapshot.AuthorizedGroup = usingGroup
 				relaycommon.SetZTAPIPublicationSnapshot(c, publicationSnapshot)
 			}
+		}
+		if imageEditBodySize > ztapiLegacyImageEditBodyLimit && !hasZTAPIYunxinMultiRefPublication(publicationSnapshot) {
+			abortZTAPIYunxinImageEdit(c, http.StatusRequestEntityTooLarge, "This image edit model accepts request bodies up to 32 MiB.")
+			return
 		}
 		matchingModel := ratio_setting.FormatMatchingModelName(selectionRequestedModel)
 		selectionModel := matchingModel
@@ -411,6 +435,13 @@ func Distribute() func(c *gin.Context) {
 // - application/x-www-form-urlencoded
 // - multipart/form-data
 func getModelFromRequest(c *gin.Context) (*ModelRequest, error) {
+	if isZTAPICanonicalImageEdit(c) && c.Request.MultipartForm != nil {
+		form := c.Request.PostForm
+		if len(form["model"]) > 1 || len(form["group"]) > 1 {
+			return nil, errors.New("image edit model and group fields may only occur once")
+		}
+		return &ModelRequest{Model: form.Get("model"), Group: form.Get("group")}, nil
+	}
 	if strings.HasPrefix(c.Request.Header.Get("Content-Type"), "application/json") {
 		modelRequest, err := getModelFromJSONBody(c)
 		if err != nil {
@@ -593,6 +624,9 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		contentType := c.ContentType()
 		if slices.Contains([]string{gin.MIMEPOSTForm, gin.MIMEMultipartPOSTForm}, contentType) {
 			req, err := getModelFromRequest(c)
+			if err != nil && isZTAPICanonicalImageEdit(c) {
+				return nil, false, err
+			}
 			if err == nil && req.Model != "" {
 				modelRequest.Model = req.Model
 			}

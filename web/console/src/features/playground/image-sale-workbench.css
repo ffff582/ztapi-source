@@ -1,3 +1,67 @@
+.zt-workbench__reference-list.zt-image-reference-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 108px), 1fr));
+}
+
+.zt-image-reference-grid .zt-workbench__reference-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+}
+
+.zt-image-reference-grid .zt-workbench__reference-item img {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  background: var(--surface-2);
+}
+
+.zt-image-reference-grid .zt-workbench__reference-remove {
+  justify-self: end;
+}
+
+.zt-image-batch {
+  display: grid;
+  gap: 8px;
+  margin-block: 0 12px;
+}
+
+.zt-image-batch__status,
+.zt-image-result__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.zt-image-batch__status {
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+
+.zt-image-batch > button {
+  justify-self: start;
+}
+
+.zt-workbench__gallery-card .zt-image-result__caption,
+.playground-media-card .zt-image-result__caption {
+  display: grid;
+  gap: 8px;
+}
+
+.zt-image-result__note {
+  margin: 0;
+  padding: 8px 10px;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}
+
+.zt-workbench__gallery,
+.playground-media-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+}
+
 @media (max-width: 480px) {
   .zt-workbench--media .zt-workbench__reference-heading {
     flex-wrap: wrap;

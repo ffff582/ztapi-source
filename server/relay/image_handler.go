@@ -68,7 +68,7 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 	var requestBody io.Reader
 
 	if managedImage {
-		body, size, closer, err := relaycommon.NewOutboundBody(managedDispatch.Body)
+		body, size, closer, err := openZTAPIManagedImageBody(managedDispatch)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
@@ -235,4 +235,15 @@ func ImageHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *type
 
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), logContent)
 	return nil
+}
+
+func openZTAPIManagedImageBody(dispatch *relaycommon.ZTAPIManagedImageDispatch) (io.Reader, int64, io.Closer, error) {
+	if dispatch.OpenMultipartBody == nil {
+		return relaycommon.NewOutboundBody(dispatch.Body)
+	}
+	body, size, err := dispatch.OpenMultipartBody()
+	if err != nil {
+		return nil, 0, nil, err
+	}
+	return common.ReaderOnly(body), size, body, nil
 }

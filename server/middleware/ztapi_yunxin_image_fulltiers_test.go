@@ -47,7 +47,7 @@ func TestZTAPIYunxinClientFullTierEditNormalization(t *testing.T) {
 			c, _ := gin.CreateTestContext(httptest.NewRecorder())
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", &payload)
 			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-			form := normalizeZTAPIYunxinImageEdit(c, "zt-gpt-image-2", "zt-gp-image-2")
+			form := normalizeZTAPIYunxinImageEdit(c, "zt-gpt-image-2", "zt-gp-image-2", 1)
 			if test.size == "" {
 				require.Nil(t, form)
 				return

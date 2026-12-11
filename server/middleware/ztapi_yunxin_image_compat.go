@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -25,12 +26,21 @@ func isZTAPIYunxinImageClientRequest(c *gin.Context) bool {
 func abortZTAPIYunxinImageClientRequest(c *gin.Context, fullTier bool) {
 	message := "Use a published model and a non-empty prompt. Only n=1, size=1024x1024, quality=low, b64_json/png is supported; streaming and other options are not supported."
 	if fullTier {
-		message = "Use a published model and a non-empty prompt. Supported: n=1, size=1024x1024/1024x1536/1536x1024, quality=low/medium/high, b64_json/png. Edits accept one PNG reference up to 20 MiB; masks and streaming are not supported."
+		message = "Use a published model and a non-empty prompt. Supported: n=1, size=1024x1024/1024x1536/1536x1024, quality=low/medium/high, b64_json/png. Streaming is not supported."
 	}
-	c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": types.OpenAIError{
+	abortZTAPIYunxinImageEdit(c, http.StatusBadRequest, message)
+}
+
+func abortZTAPIYunxinImageEdit(c *gin.Context, status int, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"error": types.OpenAIError{
 		Message: common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
 		Type:    "invalid_request_error", Code: types.ErrorCodeInvalidRequest,
 	}})
+}
+
+func ztapiYunxinImageEditHelp(edit *types.ZTAPIImageEditEndpointContract) string {
+	return fmt.Sprintf("Edits require 1 to %d reference files using only image or only image[] (%s, %d MiB each, %d MiB total). Use a non-empty prompt and n=1; masks and streaming are not supported.",
+		edit.MaxInputFiles, strings.Join(edit.AllowedMimeTypes, ", "), edit.MaxInputBytes>>20, edit.MaxTotalInputBytes>>20)
 }
 
 func normalizeZTAPIYunxinImageClientBody(c *gin.Context, requestedModel, canonicalModel string, fullTier bool) bool {
@@ -164,17 +174,22 @@ func normalizeZTAPIYunxinImageQuality(value string, fullTier bool) string {
 	return ""
 }
 
-func normalizeZTAPIYunxinImageEdit(c *gin.Context, requestedModel, canonicalModel string) *multipart.Form {
+func normalizeZTAPIYunxinImageEdit(c *gin.Context, requestedModel, canonicalModel string, maxFiles int) *multipart.Form {
 	if c.ContentType() != gin.MIMEMultipartPOSTForm {
 		return nil
 	}
-	form, err := common.ParseMultipartFormReusable(c)
-	if err != nil {
-		return nil
+	form := c.Request.MultipartForm
+	owned := form == nil
+	if owned {
+		var err error
+		form, err = common.ParseMultipartFormReusable(c)
+		if err != nil {
+			return nil
+		}
 	}
 	accepted := false
 	defer func() {
-		if !accepted {
+		if owned && !accepted {
 			_ = form.RemoveAll()
 		}
 	}()
@@ -212,7 +227,7 @@ func normalizeZTAPIYunxinImageEdit(c *gin.Context, requestedModel, canonicalMode
 		return nil
 	}
 	for key, files := range form.File {
-		if (key != "image" && key != "image[]") || len(files) != 1 {
+		if (key != "image" && key != "image[]") || len(files) < 1 || len(files) > maxFiles {
 			return nil
 		}
 		if key == "image[]" {

@@ -31,6 +31,28 @@ func BuildZTAPIYunxinImageFullTierProtocol20261211(source string) (ZTAPIImagePro
 	return SealZTAPIImageProtocolContract(ztapiYunxinImageFullTierProtocol20261211(source))
 }
 
+// BuildZTAPIYunxinImageMultiRefProtocol20261211 seals the multi-reference V3
+// variant without changing canonical bytes for either historical contract.
+func BuildZTAPIYunxinImageMultiRefProtocol20261211(source string) (ZTAPIImageProtocolContract, string, error) {
+	if ZTAPIYunxinImagePhysicalModel20261211(source) == "" {
+		return ZTAPIImageProtocolContract{}, "", errors.New("unverified Yunxin image model")
+	}
+	return SealZTAPIImageProtocolContract(ztapiYunxinImageMultiRefProtocol20261211(source))
+}
+
+func ztapiYunxinImageMultiRefProtocol20261211(source string) ZTAPIImageProtocolContract {
+	contract := ztapiYunxinImageFullTierProtocol20261211(source)
+	contract.Edit.MaxInputFiles = 10
+	contract.Edit.MaxTotalInputBytes = 100 << 20
+	contract.Edit.AllowedMimeTypes = []string{"image/jpeg", "image/png", "image/webp"}
+	for i := range contract.Reservations {
+		if contract.Reservations[i].Operation == "edit" {
+			contract.Reservations[i].MaximumDimensions["image_input"] = "65536"
+		}
+	}
+	return contract
+}
+
 func ztapiYunxinImageFullTierProtocol20261211(source string) ZTAPIImageProtocolContract {
 	contract := ztapiYunxinImageProtocol20261211(source)
 	contract.Version = ZTAPIImageProtocolContractVersionV3
@@ -119,21 +141,28 @@ func validateZTAPIYunxinImageProtocol20261211(contract ZTAPIImageProtocolContrac
 	if !IsZTAPIYunxinImageUsageProtocol(contract) {
 		return errors.New("unverified Yunxin image wire model")
 	}
-	expected := ztapiYunxinImageProtocol20261211(contract.ProviderModel)
-	if contract.Version == ZTAPIImageProtocolContractVersionV3 {
-		expected = ztapiYunxinImageFullTierProtocol20261211(contract.ProviderModel)
-		if err := normalizeZTAPIImageCapabilities(&expected.Capabilities); err != nil {
-			return err
-		}
-		if err := normalizeAndValidateZTAPIImageReservations(&expected); err != nil {
-			return err
-		}
-	}
 	contract.EvidenceHash = ""
-	if !reflect.DeepEqual(contract, expected) {
-		return errors.New("Yunxin image protocol differs from the frozen contract for its version")
+	if contract.Version == ZTAPIImageProtocolContractVersionV3 {
+		if matchesZTAPIYunxinImageV3(contract, ztapiYunxinImageFullTierProtocol20261211(contract.ProviderModel)) ||
+			matchesZTAPIYunxinImageV3(contract, ztapiYunxinImageMultiRefProtocol20261211(contract.ProviderModel)) {
+			return nil
+		}
+	} else if reflect.DeepEqual(contract, ztapiYunxinImageProtocol20261211(contract.ProviderModel)) {
+		return nil
 	}
-	return nil
+	return errors.New("Yunxin image protocol differs from the frozen contract for its version")
+}
+
+func matchesZTAPIYunxinImageV3(contract, expected ZTAPIImageProtocolContract) bool {
+	return normalizeZTAPIImageCapabilities(&expected.Capabilities) == nil &&
+		normalizeAndValidateZTAPIImageReservations(&expected) == nil && reflect.DeepEqual(contract, expected)
+}
+
+// IsZTAPIYunxinImageMultiRefProtocol20261211 recognizes only the exact new V3 shape.
+func IsZTAPIYunxinImageMultiRefProtocol20261211(contract ZTAPIImageProtocolContract) bool {
+	contract.EvidenceHash = ""
+	return IsZTAPIYunxinImageUsageProtocol(contract) && contract.Edit != nil && contract.Edit.MaxInputFiles == 10 &&
+		matchesZTAPIYunxinImageV3(contract, ztapiYunxinImageMultiRefProtocol20261211(contract.ProviderModel))
 }
 
 func ZTAPIYunxinImageOfficialTokenPrices20261211() map[string]string {

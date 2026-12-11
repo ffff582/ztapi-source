@@ -177,6 +177,32 @@ describe('model-aware client setup', () => {
     expect(code).toContain('response.data[0].b64_json');
   });
 
+  it('documents the advertised multi-reference contract and bounded SDK batch', async () => {
+    const item = fullTierNativeImageAccountCatalog.catalog[0];
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ ...fullTierNativeImageAccountCatalog, catalog: [{
+      ...item,
+      supported_options: { ...item.supported_options, edit_input: {
+        ...item.supported_options.edit_input, max_files: 10, max_total_bytes: 100 * 1024 ** 2,
+        mime_types: ['image/jpeg', 'image/png', 'image/webp'],
+      } },
+    }], data: [item.model_name] })));
+    render(<MemoryRouter><UsageGuidePage /></MemoryRouter>);
+    const guide = within(screen.getByRole('region', { name: '模型与客户端配置' }));
+    await guide.findByRole('option', { name: item.model_name });
+    select(guide, item.model_name);
+    const status = guide.getByRole('note', { name: '客户端接入状态' });
+    expect(status).toHaveTextContent('1024x1024 / 1024x1536 / 1536x1024');
+    expect(status).toHaveTextContent('1–10 张 PNG / JPEG / WebP');
+    expect(status).toHaveTextContent('单张 20 MiB，合计 100 MiB');
+    expect(guide.getByText('POST /v1/images/edits')).toBeVisible();
+    const code = guide.getByTestId('client-setup-code').textContent ?? '';
+    expect(code).toContain('ThreadPoolExecutor(max_workers=min(3, count))');
+    expect(code).toContain('max_retries=0');
+    expect(code).toContain('n=1');
+    expect(code).toContain('client.images.edit(**options, image=images)');
+    expect(code).toContain('Path(f"image-{index:02}.png")');
+  });
+
   it('shows an explicit advertised render pair and prefers b64_json for the legacy per-picture model', async () => {
     const guide = await setup();
     select(guide, 'zt-image-per-picture');

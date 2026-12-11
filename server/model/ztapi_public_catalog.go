@@ -53,6 +53,7 @@ type ZTAPIPublicImageCapabilities struct {
 	MaxCount        int                            `json:"max_count"`
 	SupportsEdits   bool                           `json:"supports_edits"`
 	MaxInputFiles   int                            `json:"max_input_files"`
+	EditInput       *ZTAPIPublicImageEditInput     `json:"edit_input,omitempty"`
 	SupportsMask    bool                           `json:"supports_mask"`
 }
 
@@ -956,6 +957,7 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 					Qualities: o.Qualities, ResponseFormats: o.ResponseFormats, MinCount: o.MinCount, MaxCount: o.MaxCount, SupportsEdits: o.SupportsEdits}
 				if o.SupportsEdits && o.EditInput != nil {
 					item.ImageCapabilities.MaxInputFiles = o.EditInput.MaxFiles
+					item.ImageCapabilities.EditInput = o.EditInput
 				}
 			}
 		} else {

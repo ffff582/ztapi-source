@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -220,6 +221,8 @@ type ZTAPIManagedImageDispatch struct {
 	ProviderPath string
 	WireProtocol string
 	ContentType  string
+	// OpenMultipartBody returns a fresh body from admitted reference files, not a flattened copy.
+	OpenMultipartBody func() (io.ReadCloser, int64, error)
 }
 
 func cloneZTAPIManagedImageDispatch(source *ZTAPIManagedImageDispatch) *ZTAPIManagedImageDispatch {
@@ -232,7 +235,10 @@ func cloneZTAPIManagedImageDispatch(source *ZTAPIManagedImageDispatch) *ZTAPIMan
 }
 
 func (info *RelayInfo) SetZTAPIManagedImageDispatch(dispatch *ZTAPIManagedImageDispatch) bool {
-	if info == nil || dispatch == nil || len(dispatch.Body) == 0 || dispatch.ProviderPath == "" || dispatch.WireProtocol == "" || dispatch.ContentType == "" {
+	if info == nil || dispatch == nil || dispatch.ProviderPath == "" || dispatch.WireProtocol == "" || dispatch.ContentType == "" {
+		return false
+	}
+	if (len(dispatch.Body) > 0) == (dispatch.OpenMultipartBody != nil) {
 		return false
 	}
 	info.ztapiImageResponseMu.Lock()

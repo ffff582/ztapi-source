@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"image/png"
 	"io"
 	"math"
@@ -24,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"golang.org/x/image/webp"
 )
 
 const (
@@ -99,7 +102,12 @@ func AdmitZTAPIImageRequest(c *gin.Context, info *relaycommon.RelayInfo) *types.
 		return ztapiImageProtocolError(errors.New("managed image request requires an HTTP request"))
 	}
 	if contract.Edit != nil && c.Request.URL.Path == contract.Edit.Path {
-		return admitZTAPIImageEditRequest(c, info, contract)
+		apiErr := admitZTAPIImageEditRequest(c, info, contract)
+		if apiErr != nil && types.IsZTAPIYunxinImageMultiRefProtocol20261211(*contract) {
+			return types.WithOpenAIError(types.OpenAIError{Type: "invalid_request_error", Code: types.ErrorCodeInvalidRequest, Message: apiErr.Error()},
+				http.StatusBadRequest, types.ErrOptionWithSkipRetry(), types.ErrOptionWithLocalOrigin())
+		}
+		return apiErr
 	}
 	if c.Request.Method != contract.Method || c.Request.URL.Path != contract.Path {
 		return ztapiImageProtocolError(errors.New("managed image requests require exact POST /v1/images/generations"))
@@ -275,7 +283,7 @@ func admitZTAPIImageEditRequest(c *gin.Context, info *relaycommon.RelayInfo, con
 			return ztapiImageProtocolError(errors.New("managed image edit input exceeds the frozen size limits"))
 		}
 		totalBytes += fileHeader.Size
-		if _, _, fileErr := readManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract)); fileErr != nil {
+		if _, fileErr := inspectManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract)); fileErr != nil {
 			return ztapiImageProtocolError(fileErr)
 		}
 	}
@@ -295,39 +303,54 @@ func managedImageEditMultipartForm(c *gin.Context) (*multipart.Form, error) {
 	return form, nil
 }
 
-func readManagedImageEditFile(fileHeader *multipart.FileHeader, edit *types.ZTAPIImageEditEndpointContract, requireBoundedPNG bool) ([]byte, string, error) {
+func inspectManagedImageEditFile(fileHeader *multipart.FileHeader, edit *types.ZTAPIImageEditEndpointContract, boundedConfig bool) (string, error) {
+	if fileHeader == nil || fileHeader.Size <= 0 || fileHeader.Size > edit.MaxInputBytes {
+		return "", errors.New("managed image edit reference exceeds the per-file size limit")
+	}
 	file, err := fileHeader.Open()
 	if err != nil {
-		return nil, "", fmt.Errorf("open managed image edit reference: %w", err)
+		return "", fmt.Errorf("open managed image edit reference: %w", err)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, edit.MaxInputBytes+1))
-	if err != nil {
-		return nil, "", fmt.Errorf("read managed image edit reference: %w", err)
+	var prefix [512]byte
+	n, err := io.ReadFull(file, prefix[:])
+	if (err != nil && err != io.ErrUnexpectedEOF) || n == 0 {
+		return "", errors.New("managed image edit reference is unreadable or empty")
 	}
-	if len(data) == 0 || int64(len(data)) > edit.MaxInputBytes {
-		return nil, "", errors.New("managed image edit reference exceeds the per-file size limit")
-	}
-	detected := http.DetectContentType(data)
+	detected := http.DetectContentType(prefix[:n])
 	if !containsZTAPIImageCapability(edit.AllowedMimeTypes, detected) {
-		return nil, "", fmt.Errorf("managed image edit reference MIME type %q is not allowed", detected)
+		return "", fmt.Errorf("managed image edit reference MIME type %q is not allowed", detected)
 	}
-	if requireBoundedPNG && !validZTAPIYunxinPNGData(data) {
-		return nil, "", errors.New("managed image edit reference must have a valid PNG configuration within the image bounds")
+	if boundedConfig {
+		reader := io.MultiReader(bytes.NewReader(prefix[:n]), file)
+		format, decode := "PNG", png.DecodeConfig
+		switch detected {
+		case "image/jpeg":
+			format, decode = "JPEG", jpeg.DecodeConfig
+		case "image/webp":
+			format, decode = "WebP", webp.DecodeConfig
+		}
+		config, err := decode(io.LimitReader(reader, fileHeader.Size))
+		if err != nil || !validZTAPIYunxinImageDimensions(config) {
+			return "", fmt.Errorf("managed image edit reference must have a valid %s configuration within the image bounds", format)
+		}
 	}
-	return data, detected, nil
+	return detected, nil
 }
 
-func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageProtocolContract, upstreamModel string) ([]byte, string, error) {
+func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageProtocolContract, upstreamModel string) (*relaycommon.ZTAPIManagedImageDispatch, error) {
 	edit := contract.Edit
 	form, err := managedImageEditMultipartForm(c)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
+	dispatch := &relaycommon.ZTAPIManagedImageDispatch{
+		ProviderPath: edit.ProviderPath, WireProtocol: edit.WireProtocol, ContentType: writer.FormDataContentType(),
+	}
 	if err := writer.WriteField("model", upstreamModel); err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	for _, field := range []string{"prompt", "n", "size", "quality", "response_format"} {
 		policy := edit.RequestFields[field]
@@ -336,32 +359,95 @@ func rebuildManagedImageEditDispatch(c *gin.Context, contract *types.ZTAPIImageP
 			continue
 		}
 		if len(values) != 1 {
-			return nil, "", fmt.Errorf("managed image edit field %q must contain exactly one value", field)
+			return nil, fmt.Errorf("managed image edit field %q must contain exactly one value", field)
 		}
 		if err := writer.WriteField(field, values[0]); err != nil {
-			return nil, "", err
+			return nil, err
 		}
 	}
-	for index, fileHeader := range form.File[edit.InputField] {
-		data, detected, err := readManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract))
+	files := form.File[edit.InputField]
+	if len(files) < 1 || len(files) > edit.MaxInputFiles {
+		return nil, errors.New("managed image edit reference count exceeds the frozen bounds")
+	}
+	stream := types.IsZTAPIYunxinImageMultiRefProtocol20261211(*contract)
+	frames := make([][]byte, 0, len(files)+1)
+	var fileBytes int64
+	for index, fileHeader := range files {
+		detected, err := inspectManagedImageEditFile(fileHeader, edit, types.IsZTAPIYunxinImageUsageProtocol(*contract))
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
+		if fileHeader.Size > edit.MaxTotalInputBytes-fileBytes {
+			return nil, errors.New("managed image edit input exceeds the frozen size limits")
+		}
+		fileBytes += fileHeader.Size
 		header := make(textproto.MIMEHeader)
 		header.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="reference-%d%s"`, edit.InputField, index+1, imageEditFilenameExtension(detected)))
 		header.Set("Content-Type", detected)
 		part, err := writer.CreatePart(header)
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
-		if _, err := part.Write(data); err != nil {
-			return nil, "", err
+		if stream {
+			// Keep only multipart framing in memory. Parsed references are reopened on each attempt.
+			frames = append(frames, bytes.Clone(body.Bytes()))
+			body.Reset()
+			continue
+		}
+		file, err := fileHeader.Open()
+		if err != nil {
+			return nil, err
+		}
+		_, copyErr := io.CopyN(part, file, fileHeader.Size)
+		_ = file.Close()
+		if copyErr != nil {
+			return nil, copyErr
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	return body.Bytes(), writer.FormDataContentType(), nil
+	if stream {
+		frames = append(frames, body.Bytes())
+		dispatch.OpenMultipartBody = managedImageEditBodyOpener(frames, files, fileBytes)
+	} else {
+		dispatch.Body = body.Bytes()
+	}
+	return dispatch, nil
+}
+
+type managedImageEditBody struct {
+	io.Reader
+	files []multipart.File
+}
+
+func (body *managedImageEditBody) Close() error {
+	var err error
+	for _, file := range body.files {
+		err = errors.Join(err, file.Close())
+	}
+	return err
+}
+
+func managedImageEditBodyOpener(frames [][]byte, headers []*multipart.FileHeader, size int64) func() (io.ReadCloser, int64, error) {
+	for _, frame := range frames {
+		size += int64(len(frame))
+	}
+	return func() (io.ReadCloser, int64, error) {
+		body := &managedImageEditBody{}
+		readers := make([]io.Reader, 0, 2*len(headers)+1)
+		for i, header := range headers {
+			file, err := header.Open()
+			if err != nil {
+				_ = body.Close()
+				return nil, 0, err
+			}
+			body.files = append(body.files, file)
+			readers = append(readers, bytes.NewReader(frames[i]), io.LimitReader(file, header.Size))
+		}
+		body.Reader = io.MultiReader(append(readers, bytes.NewReader(frames[len(headers)]))...)
+		return body, size, nil
+	}
 }
 
 func imageEditFilenameExtension(contentType string) string {
@@ -437,13 +523,9 @@ func PrepareZTAPIManagedImageDispatch(c *gin.Context, info *relaycommon.RelayInf
 		if info.ChannelMeta == nil || info.ChannelType != constant.ChannelTypeOpenAI || info.ApiType != constant.APITypeOpenAI {
 			return nil, ztapiImageProtocolError(errors.New("frozen OpenAI image edit binding requires the exact verified OpenAI channel family"))
 		}
-		body, contentType, buildErr := rebuildManagedImageEditDispatch(c, contract, upstreamModel)
+		dispatch, buildErr := rebuildManagedImageEditDispatch(c, contract, upstreamModel)
 		if buildErr != nil {
 			return nil, ztapiImageProtocolError(fmt.Errorf("build frozen managed image edit dispatch: %w", buildErr))
-		}
-		dispatch := &relaycommon.ZTAPIManagedImageDispatch{
-			Body: body, ProviderPath: contract.Edit.ProviderPath,
-			WireProtocol: contract.Edit.WireProtocol, ContentType: contentType,
 		}
 		if !info.SetZTAPIManagedImageDispatch(dispatch) {
 			return nil, ztapiImageProtocolError(errors.New("frozen managed image edit dispatch is invalid"))
@@ -668,7 +750,11 @@ func validZTAPIYunxinImagePNG(value string) bool {
 
 func validZTAPIYunxinPNGData(data []byte) bool {
 	config, err := png.DecodeConfig(bytes.NewReader(data))
-	return err == nil && config.Width > 0 && config.Height > 0 && config.Width <= 4096 && config.Height <= 4096
+	return err == nil && validZTAPIYunxinImageDimensions(config)
+}
+
+func validZTAPIYunxinImageDimensions(config image.Config) bool {
+	return config.Width > 0 && config.Height > 0 && config.Width <= 4096 && config.Height <= 4096
 }
 
 func validateZTAPIGeminiImageResponse(raw []byte, info *relaycommon.RelayInfo) (int, []byte, string, error) {

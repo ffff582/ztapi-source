@@ -141,6 +141,67 @@ function nativeImageEditSnippet(modelName: string, size: string, quality: string
   ].join('\n');
 }
 
+function nativeMultiReferenceSnippet(modelName: string, size: string, quality: string, sizes: string[]) {
+  return [
+    'import os',
+    'from base64 import b64decode',
+    'from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait',
+    'from contextlib import ExitStack',
+    'from pathlib import Path',
+    'from openai import APIError, OpenAI',
+    '',
+    'client = OpenAI(api_key=os.environ["ZTAPI_API_KEY"],',
+    '                base_url="https://ztapi.vip/v1", max_retries=0)',
+    'count = 1  # 1 to 10 independent requests',
+    'references = []  # For edits: ["reference.png", "photo.jpg", "layout.webp"]',
+    'mime = {".png": "image/png", ".jpg": "image/jpeg",',
+    '        ".jpeg": "image/jpeg", ".webp": "image/webp"}',
+    'options = dict(',
+    `    model=${JSON.stringify(modelName)},`,
+    '    prompt="A studio photograph of a white ceramic cup",',
+    `    size=${JSON.stringify(size)},  # Request sizes: ${JSON.stringify(sizes)}`,
+    `    quality=${JSON.stringify(quality)}, n=1,`,
+    ')',
+    'if not 1 <= count <= 10 or len(references) > 10:',
+    '    raise ValueError("Use 1 to 10 outputs and at most 10 reference files")',
+    '',
+    'def run_one(index):',
+    '    if references:',
+    '        with ExitStack() as stack:',
+    '            paths = map(Path, references)',
+    '            images = [(p.name, stack.enter_context(p.open("rb")),',
+    '                       mime[p.suffix.lower()]) for p in paths]',
+    '            response = client.images.edit(**options, image=images)',
+    '    else:',
+    '        response = client.images.generate(**options, response_format="b64_json")',
+    ...savePngResponse.map((line) => `    ${line.replace('Path("image.png")', 'Path(f"image-{index:02}.png")')}`),
+    '',
+    'with ThreadPoolExecutor(max_workers=min(3, count)) as pool:',
+    '    queue = iter(range(1, count + 1))',
+    '    active = {}',
+    '    stopped = False',
+    '    while True:',
+    '        while not stopped and len(active) < 3:',
+    '            index = next(queue, None)',
+    '            if index is None:',
+    '                break',
+    '            active[pool.submit(run_one, index)] = index',
+    '        if not active:',
+    '            break',
+    '        done, _ = wait(active, return_when=FIRST_COMPLETED)',
+    '        for job in done:',
+    '            index = active.pop(job)',
+    '            try:',
+    '                job.result()',
+    '            except APIError as exc:',
+    '                code = getattr(exc, "code", None)',
+    '                stopped |= code == "insufficient_balance"',
+    '                print(f"Image {index} failed: {code or type(exc).__name__}")',
+    '            except (OSError, ValueError, KeyError, RuntimeError) as exc:',
+    '                print(f"Image {index} failed: {type(exc).__name__}")',
+  ].join('\n');
+}
+
 function getImageClientSetup(model: SetupModel): ClientSetup {
   const options = model.supported_options;
   if (isYunxinNativeImageModel(model)) {
@@ -151,6 +212,15 @@ function getImageClientSetup(model: SetupModel): ClientSetup {
     const size = preferred?.size ?? (sizes.includes(yunxinNativeImageDefaults.size) ? yunxinNativeImageDefaults.size : sizes[0]);
     const quality = preferred?.quality ?? (qualities.includes(yunxinNativeImageDefaults.quality) ? yunxinNativeImageDefaults.quality : qualities[0]);
     const edit = options?.edit_input;
+    if (options?.supports_edits === true && edit?.max_files === 10 &&
+      [...edit.mime_types].sort().join(',') === 'image/jpeg,image/png,image/webp' &&
+      options.min_count === 1 && options.max_count === 1 && options.response_formats?.includes('b64_json') && size && quality) {
+      return {
+        ...imageDetails, status: 'declared', editPath: '/v1/images/edits',
+        message: `请求尺寸：${sizes.join(' / ')}；画质：${qualities.join(' / ')}。改图接受 1–10 张 PNG / JPEG / WebP（单张 ${edit.max_bytes / 1024 ** 2} MiB，合计 ${edit.max_total_bytes / 1024 ** 2} MiB）。每次请求生成 1 张 PNG；示例每批最多 10 张，同时最多 3 笔。实返像素可能与请求尺寸不同。`,
+        snippet: nativeMultiReferenceSnippet(model.model_name, size, quality, sizes),
+      };
+    }
     if (options?.supports_edits === true && edit?.max_files === 1 && edit.mime_types.length === 1 &&
       edit.mime_types[0] === 'image/png' && options.min_count === 1 && options.max_count === 1 &&
       options.response_formats?.includes('b64_json') && size && quality) {

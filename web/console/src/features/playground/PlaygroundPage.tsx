@@ -1,7 +1,7 @@
 import { CheckCircle2, ChevronDown, ChevronUp, CircleAlert, CircleDollarSign, Copy, Download, FilePlus2, Image as ImageIcon, ImagePlus, Images, MessageCircle, Paperclip, Play, Plus, RefreshCw, RotateCcw, Send, Settings2, Sparkles, Video as VideoIcon, X } from 'lucide-react';
 import { ChangeEvent, type ClipboardEvent, DragEvent as ReactDragEvent, FormEvent, PointerEvent as ReactPointerEvent, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { apiClient, getAuthSession, getAuthSessionLifecycle, subscribeAuthSession } from '../../api/client';
+import { apiClient, getAuthSession, getAuthSessionExpiryMs, getAuthSessionLifecycle, subscribeAuthSession } from '../../api/client';
 import { defaultYunxinNativeImageRenderOption, isYunxinNativeImageModel, parseUserLogPage, parseUserModelCatalog, type UserModelCatalogItem, type UserModelSupportedOptions } from '../../api/contracts';
 import {
   PlaygroundClientError,
@@ -10,6 +10,7 @@ import {
   playgroundClient,
   serializePlaygroundChatRequest,
   type PlaygroundChatResult,
+  type PlaygroundImageInput,
   type PlaygroundImageResult,
   type PlaygroundVideoTask,
 } from '../../api/playground';
@@ -20,6 +21,8 @@ import { useWorkbenchKeys } from './useWorkbenchKeys';
 import { useVideoTask } from './useVideoTask';
 import { useVisionAttachments } from './useVisionAttachments';
 import { approvedImageRequests, estimateImagePromptTokens, referenceImagePixels, validatePartialImageRequest } from './image-sale-policy';
+import { ImageBatchSummary, ImageWorkbenchResult, type ImageBatchProgress } from './ImageWorkbenchResult';
+import { IMAGE_SCENARIOS, NATIVE_IMAGE_CONCURRENCY, NATIVE_IMAGE_MAX_COUNT, NATIVE_REFERENCE_MAX_SIDE, readNativeReferenceDimensions, type ImageScenario } from './native-image-tools';
 import './image-sale-workbench.css';
 
 type PlaygroundMode = 'text' | 'image' | 'video';
@@ -30,11 +33,20 @@ const videoDefaultPrompt = '';
 type ReferenceImage = {
   file: File;
   pixels?: number;
+  nativeDimensionsChecked?: boolean;
   previewUrl: string;
   objectUrl?: string;
 };
 
 type ImageEditInput = NonNullable<UserModelSupportedOptions['edit_input']>;
+type ImageHistoryEntry = { sequence: number; index: number; result: PlaygroundImageResult; scenario?: ImageScenario };
+type ImageBatchControl = Pick<ImageBatchProgress, 'sequence' | 'total' | 'stop' | 'sent'>;
+
+const imageQualityLabels: Record<string, string> = {
+  low: '快速 · 标准 (low)',
+  medium: '均衡 · 高清 (medium)',
+  high: '精绘 · 超清 (high)',
+};
 
 function defaultPromptForMode(mode: PlaygroundMode) {
   if (mode === 'image') return imageDefaultPrompt;
@@ -78,26 +90,56 @@ function testErrorMessage(error: unknown) {
   return '测试请求失败，请稍后重试。';
 }
 
-function codeExample(mode: PlaygroundMode, model: string, size: string, duration: number, imageOptions?: { quality: string; responseFormat: string; pngEdit: boolean }) {
+function nativeImageBatchExample(command: string, count: number, editInput?: ImageEditInput) {
+  return [
+    'export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"',
+    '',
+    '# API sizes: 1024x1024 / 1024x1536 / 1536x1024. Browser crops are not API sizes.',
+    ...(editInput ? [`# Up to ${editInput.max_files} ${referenceFormats(editInput.mime_types)} references. Repeat -F image=... for each file.`] : []),
+    `count=${count} # 1..10 billable requests; each sends n=1.`,
+    'request_one() {',
+    ...command.split('\n').map((line) => `  ${line}`),
+    '}',
+    '',
+    '# Up to three concurrent requests. Stop after a wave with a failed request.',
+    'for ((start=1; start<=count; start+=3)); do',
+    '  pids=()',
+    '  for ((i=start; i<start+3 && i<=count; i++)); do',
+    '    request_one > "image-$i.json" &',
+    '    pids+=("$!")',
+    '  done',
+    '  failed=0',
+    '  for pid in "${pids[@]}"; do wait "$pid" || failed=1; done',
+    '  if ((failed)); then break; fi',
+    'done',
+  ].join('\n');
+}
+
+function codeExample(mode: PlaygroundMode, model: string, size: string, duration: number, imageOptions?: {
+  quality: string; responseFormat: string; native?: { count: number; editInput?: ImageEditInput };
+}) {
   const selectedModel = model || 'YOUR_MODEL_ID';
   if (mode === 'image') {
-    if (imageOptions?.pngEdit) {
-      return [
-        'export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"',
-        '',
-        'curl https://ztapi.vip/v1/images/edits \\',
+    const native = imageOptions?.native;
+    if (imageOptions && native?.editInput) {
+      const fileExamples = [
+        ['image/png', 'reference.png'], ['image/jpeg', 'reference.jpg'], ['image/webp', 'reference.webp'],
+      ].filter(([mime]) => native.editInput?.mime_types.includes(mime)).slice(0, native.editInput.max_files);
+      const command = [
+        'curl --fail-with-body https://ztapi.vip/v1/images/edits \\',
         '  -H "Authorization: Bearer $ZTAPI_API_KEY" \\',
         `  -F "model=${selectedModel}" \\`,
         '  -F "prompt=编辑参考图" \\',
         `  -F "size=${size}" \\`,
         `  -F "quality=${imageOptions.quality}" \\`,
-        '  -F "n=1" \\',
-        '  -F "image=@reference.png;type=image/png"',
+        '  -F "n=1"',
+        ...fileExamples.map(([mime, filename]) => `  -F "image=@${filename};type=${mime}"`),
       ].join('\n');
+      const continued = command.split('\n').map((line, index, lines) =>
+        index < lines.length - 1 && !line.endsWith('\\') ? `${line} \\` : line).join('\n');
+      return nativeImageBatchExample(continued, native.count, native.editInput);
     }
-    return `export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"
-
-curl https://ztapi.vip/v1/images/generations \\
+    const command = `curl ${native ? '--fail-with-body ' : ''}https://ztapi.vip/v1/images/generations \\
   -H "Authorization: Bearer $ZTAPI_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
@@ -108,6 +150,7 @@ curl https://ztapi.vip/v1/images/generations \\
     "response_format": "${imageOptions?.responseFormat || 'b64_json'}",
     "n": 1
   }'`;
+    return native ? nativeImageBatchExample(command, native.count) : `export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"\n\n${command}`;
   }
   if (mode === 'video') {
     return `export ZTAPI_API_KEY="YOUR_ZTAPI_API_KEY"
@@ -392,7 +435,11 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   const [imageQuality, setImageQuality] = useState('');
   const [imageCount, setImageCount] = useState(1);
   const [imageResponseFormat, setImageResponseFormat] = useState('url');
-  const [imageHistory, setImageHistory] = useState<PlaygroundImageResult[]>([]);
+  const [imageHistory, setImageHistory] = useState<ImageHistoryEntry[]>([]);
+  const [imageRatio, setImageRatio] = useState<ImageScenario['ratio']>('1:1');
+  const [imageBatch, setImageBatch] = useState<ImageBatchProgress | null>(null);
+  const [imageBatchBusy, setImageBatchBusy] = useState(false);
+  const [referenceReading, setReferenceReading] = useState(false);
   const [videoSize, setVideoSize] = useState('');
   const [videoDuration, setVideoDuration] = useState(5);
   const [videoStartedAt, setVideoStartedAt] = useState<number | null>(null);
@@ -410,6 +457,8 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   const visionInput = useRef<HTMLInputElement>(null);
   const referenceInput = useRef<HTMLInputElement>(null);
   const referenceImagesRef = useRef<ReferenceImage[]>([]);
+  const referenceRead = useRef<symbol | null>(null);
+  const activeImageBatch = useRef<ImageBatchControl | null>(null);
   const requestSequence = useRef(0);
   const textAttachmentSequence = useRef(0);
 
@@ -427,8 +476,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     const options = selectedCatalog?.supported_options;
     return partialSale && options ? { ...options, min_count: 1, max_count: 1 } : options;
   }, [selectedCatalog, partialSale]);
-  const nativeTiers = isYunxinNativeImageModel(selectedCatalog) &&
+  const nativeModel = !partialSale && isYunxinNativeImageModel(selectedCatalog);
+  const nativeTiers = nativeModel &&
     ((selectedOptions?.sizes?.length ?? 0) > 1 || (selectedOptions?.qualities?.length ?? 0) > 1);
+  const nativeBatch = nativeTiers && !partialSale && selectedOptions?.min_count === 1 && selectedOptions.max_count === 1;
   const isEditingImage = referenceImages.length > 0;
   const catalogImageRenderOptions = useMemo(
     () => getImageRenderOptions(selectedOptions, nativeTiers),
@@ -448,6 +499,9 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   );
   const requestImageSize = nativeTiers ? selectedImageRenderOption?.size ?? '' : imageSize;
   const requestImageQuality = nativeTiers ? selectedImageRenderOption?.quality ?? '' : imageQuality;
+  const scenarios = IMAGE_SCENARIOS.filter((item) => imageRenderOptions.some((option) => option.size === item.size));
+  const scenario = nativeTiers ? scenarios.find((item) => item.size === requestImageSize && item.ratio === imageRatio) ??
+    scenarios.find((item) => item.size === requestImageSize && !('crop' in item)) : undefined;
   const imageAspectRatios = useMemo(
     () => [...new Set(imageRenderOptions.map((option) => option.aspect_ratio))],
     [imageRenderOptions],
@@ -457,15 +511,21 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     [imageRenderOptions],
   );
   const rawEditInput = imageEditCapability(selectedCatalog);
-  const editInput = partialSale && rawEditInput ? { ...rawEditInput, max_files: 1 } : rawEditInput;
-  const pngEditExample = nativeTiers && isEditingImage && editInput?.max_files === 1 &&
-    editInput.mime_types.length === 1 && editInput.mime_types[0] === 'image/png';
+  const editInput = useMemo(() => rawEditInput && (partialSale || nativeModel)
+    ? { ...rawEditInput, max_files: partialSale ? 1 : Math.min(rawEditInput.max_files, NATIVE_IMAGE_MAX_COUNT) }
+    : rawEditInput, [rawEditInput, partialSale, nativeModel]);
+  const hideImageFormat = selectedOptions?.response_formats?.length === 1 && selectedOptions.response_formats[0] === 'b64_json';
   const example = useMemo(() => selectedCatalog === null || catalogStatus !== 'ready' ? '' : codeExample(
     mode, model,
     mode === 'image' ? requestImageSize || firstOption(selectedOptions, 'sizes') : videoSize || firstOption(selectedOptions, 'resolutions'),
     selectedOptions?.duration_seconds?.includes(videoDuration) ? videoDuration : selectedOptions?.duration_seconds?.[0] ?? 0,
-    { quality: selectedImageRenderOption?.quality || firstOption(selectedOptions, 'qualities'), responseFormat: selectedOptions?.response_formats?.includes(imageResponseFormat) ? imageResponseFormat : firstOption(selectedOptions, 'response_formats'), pngEdit: pngEditExample },
-  ), [catalogStatus, requestImageSize, selectedImageRenderOption, imageResponseFormat, mode, model, pngEditExample, selectedCatalog, selectedOptions, videoDuration, videoSize]);
+    {
+      quality: selectedImageRenderOption?.quality || firstOption(selectedOptions, 'qualities'),
+      responseFormat: selectedOptions?.response_formats?.includes(imageResponseFormat) ? imageResponseFormat : firstOption(selectedOptions, 'response_formats'),
+      native: nativeBatch ? { count: imageCount, editInput: isEditingImage ? editInput ?? undefined : undefined } : undefined,
+    },
+  ), [catalogStatus, requestImageSize, selectedImageRenderOption, imageResponseFormat, mode, model,
+    nativeBatch, imageCount, isEditingImage, editInput, selectedCatalog, selectedOptions, videoDuration, videoSize]);
   const prompt = promptByMode[mode];
   const userID = useSyncExternalStore(subscribeAuthSession, getAuthSession, getAuthSession)?.user.id;
   const authLifecycle = useSyncExternalStore(subscribeAuthSession, getAuthSessionLifecycle, getAuthSessionLifecycle);
@@ -476,6 +536,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   const video = useVideoTask(userID, mode === 'video', workbench, keys.canQuery);
   const videoTask = video.task;
   const canRun = keys.canSubmit && catalogOwnerID === userID && catalogStatus === 'ready' && selectedCatalog !== null && (mode !== 'video' || !video.pending);
+  const imageBlocked = referenceReading || imageBatchBusy;
   const textHistoryIsCurrent = textHistoryReady && userID !== undefined && textHistoryOwnerID === userID;
   const visibleTextConversations = textHistoryIsCurrent ? textConversations : [];
   const activeTextConversation = visibleTextConversations.find((conversation) => conversation.id === activeTextConversationID) ?? null;
@@ -511,9 +572,11 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     }
   }, [partialSale, imageRenderOptions, imageSize, imageQuality]);
 
-  useEffect(() => {
-    referenceImagesRef.current = referenceImages;
-  }, [referenceImages]);
+  const updateReferenceImages = useCallback((update: (current: ReferenceImage[]) => ReferenceImage[]) => {
+    const next = update(referenceImagesRef.current);
+    referenceImagesRef.current = next;
+    setReferenceImages(next);
+  }, []);
 
   useEffect(() => {
     requestSequence.current += 1;
@@ -529,12 +592,15 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     setPromptByMode({ text: '', image: '', video: '' });
     setTextAttachmentName('');
     setTextAttachmentError('');
-    setReferenceImages((current) => {
+    updateReferenceImages((current) => {
       current.forEach(revokeReferencePreview);
       return [];
     });
     setReferenceError('');
-  }, [userID]);
+    setImageBatch(null);
+    referenceRead.current = null;
+    setReferenceReading(false);
+  }, [userID, authLifecycle, updateReferenceImages]);
 
   useEffect(() => {
     textAttachmentSequence.current += 1;
@@ -562,6 +628,9 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   }, [textConversations, textHistoryIsCurrent, textHistoryWritable, userID, workbench]);
 
   useEffect(() => () => {
+    requestSequence.current += 1;
+    referenceRead.current = null;
+    activeImageBatch.current = null;
     referenceImagesRef.current.forEach(revokeReferencePreview);
   }, []);
 
@@ -602,6 +671,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   useEffect(() => {
     if (mode === 'image') {
       setImageRenderOption(initialImageRenderOption);
+      setImageRatio('1:1');
       setImageResponseFormat(firstOption(selectedOptions, 'response_formats'));
       setImageCount(Math.max(1, selectedOptions?.min_count ?? 1));
     }
@@ -637,6 +707,9 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     setRequestStatus('idle');
     setChatResult(null);
     setImageResult(null);
+    setImageBatch(null);
+    referenceRead.current = null;
+    setReferenceReading(false);
     setVideoStartedAt(null);
     setBilledAmount(null);
     setElapsedMs(null);
@@ -649,7 +722,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     if (nextMode === mode) return;
     clearResults();
     if (mode === 'image' && nextMode !== 'image') {
-      setReferenceImages((current) => {
+      updateReferenceImages((current) => {
         current.forEach(revokeReferencePreview);
         return [];
       });
@@ -665,8 +738,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     if (mode === 'image') {
       const nextCatalog = models.find((item) => item.model_name === nextModel) ?? null;
       const nextEditInput = imageEditCapability(nextCatalog);
-      if (nextEditInput === null || referenceValidationError([], referenceImages.map((reference) => reference.file), nextEditInput) !== '') {
-        setReferenceImages((current) => {
+      const nextNeedsNativeDimensions = isYunxinNativeImageModel(nextCatalog) && nextCatalog?.image_sale?.version !== 2;
+      if (nextEditInput === null || referenceValidationError([], referenceImages.map((reference) => reference.file), nextEditInput) !== '' ||
+        (nextNeedsNativeDimensions && referenceImages.some((reference) => !reference.nativeDimensionsChecked))) {
+        updateReferenceImages((current) => {
           current.forEach(revokeReferencePreview);
           return [];
         });
@@ -681,46 +756,76 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   function resetImageForm() {
     clearResults();
     setPrompt('');
-    setReferenceImages((current) => {
+    updateReferenceImages((current) => {
       current.forEach(revokeReferencePreview);
       return [];
     });
     setReferenceError('');
     setImageRenderOption(initialImageRenderOption);
+    setImageRatio('1:1');
     setImageResponseFormat(firstOption(selectedOptions, 'response_formats'));
     setImageCount(Math.max(1, selectedOptions?.min_count ?? 1));
   }
 
   async function addReferenceImages(files: File[]) {
-    const owner = getAuthSession();
+    const owner = getAuthSession()?.user.id;
+    const lifecycle = getAuthSessionLifecycle();
     const sequence = requestSequence.current;
-    if (files.length === 0) return;
+    if (files.length === 0 || owner === undefined || owner !== userID || lifecycle !== authLifecycle || activeImageBatch.current) return;
+    if (referenceRead.current !== null) return;
     if (editInput === null) {
       setReferenceError('当前模型不支持参考图。');
       return;
     }
-    const validationError = referenceValidationError(referenceImages, files, editInput);
+    const validationError = referenceValidationError(referenceImagesRef.current, files, editInput);
     if (validationError !== '') {
       setReferenceError(validationError);
       return;
     }
-    let pixels: number[] = [];
-    if (partialSale) {
-      try {
-        pixels = await Promise.all(files.map(referenceImagePixels));
-        if (owner !== getAuthSession() || sequence !== requestSequence.current) return;
-        if (pixels.some((area) => area <= 0 || area > 4194304)) {
-          setReferenceError('参考图最多 4194304 像素。');
-          return;
+    const read = Symbol();
+    const isCurrent = () => referenceRead.current === read && owner === getAuthSession()?.user.id &&
+      lifecycle === getAuthSessionLifecycle() && sequence === requestSequence.current;
+    referenceRead.current = read;
+    const pixels: number[] = [];
+    setReferenceError('');
+    if (partialSale || nativeModel) setReferenceReading(true);
+    try {
+      if (partialSale || nativeModel) {
+        // Decode in order so ten full-size references do not allocate bitmaps all at once.
+        for (const file of files) {
+          if (partialSale) {
+            const area = await referenceImagePixels(file);
+            if (!isCurrent()) return;
+            if (area <= 0 || area > 4194304) {
+              setReferenceError('参考图最多 4194304 像素。');
+              return;
+            }
+            pixels.push(area);
+          } else {
+            const { width, height } = await readNativeReferenceDimensions(file);
+            if (!isCurrent()) return;
+            if (width < 1 || height < 1 || width > NATIVE_REFERENCE_MAX_SIDE || height > NATIVE_REFERENCE_MAX_SIDE) {
+              setReferenceError(`${file.name} 的宽高均不得超过 4096 像素。`);
+              return;
+            }
+          }
         }
-      } catch {
-        if (owner !== getAuthSession() || sequence !== requestSequence.current) return;
-        setReferenceError('无法读取参考图像素，未添加文件。');
-        return;
+      }
+      if (!isCurrent()) return;
+      const error = referenceValidationError(referenceImagesRef.current, files, editInput);
+      if (error) { setReferenceError(error); return; }
+      updateReferenceImages((current) => [...current, ...files.map((file, index) => ({
+        ...createReferencePreview(file), ...(partialSale ? { pixels: pixels[index] } : {}),
+        ...(nativeModel ? { nativeDimensionsChecked: true } : {}),
+      }))]);
+    } catch {
+      if (isCurrent()) setReferenceError('无法读取参考图像素，未添加文件。');
+    } finally {
+      if (referenceRead.current === read) {
+        referenceRead.current = null;
+        setReferenceReading(false);
       }
     }
-    setReferenceError('');
-    setReferenceImages((current) => referenceValidationError(current, files, editInput) !== '' ? current : [...current, ...files.map((file, index) => ({ ...createReferencePreview(file), ...(partialSale ? { pixels: pixels[index] } : {}) }))]);
   }
 
   function handleReferenceImages(event: ChangeEvent<HTMLInputElement>) {
@@ -729,13 +834,26 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     addReferenceImages(files);
   }
 
-  function handleReferenceDrop(event: ReactDragEvent<HTMLButtonElement>) {
+  function handleReferenceDrop(event: ReactDragEvent<HTMLElement>) {
     event.preventDefault();
     addReferenceImages(Array.from(event.dataTransfer.files));
   }
 
+  function handleReferencePaste(event: ClipboardEvent<HTMLElement>) {
+    if (!nativeModel || editInput === null || requestStatus === 'sending') return;
+    const clipboard = event.clipboardData;
+    if (!clipboard) return;
+    const files = Array.from(clipboard.files ?? []).filter((file) => file.type.startsWith('image/'));
+    const images = files.length ? files : Array.from(clipboard.items ?? [])
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile()).filter((file): file is File => file !== null);
+    if (images.length === 0) return;
+    if (!clipboard.getData('text/plain')) event.preventDefault();
+    void addReferenceImages(images);
+  }
+
   function removeReferenceImage(index: number) {
-    setReferenceImages((current) => current.filter((reference, referenceIndex) => {
+    updateReferenceImages((current) => current.filter((reference, referenceIndex) => {
       if (referenceIndex !== index) return true;
       revokeReferencePreview(reference);
       return false;
@@ -761,19 +879,129 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     if (requestStatus !== 'sending') void vision.add(images);
   }
 
+  function updateImageBatch(sequence: number, update: (batch: ImageBatchProgress) => ImageBatchProgress) {
+    setImageBatch((batch) => batch?.sequence === sequence ? update(batch) : batch);
+  }
+
+  function stopImageBatch() {
+    const batch = activeImageBatch.current;
+    if (!batch || batch.stop || batch.sent === batch.total) return;
+    batch.stop = 'manual';
+    updateImageBatch(batch.sequence, (progress) => ({ ...progress, stop: 'manual' }));
+  }
+
+  async function submitNativeImageBatch(ownerID: number, input: PlaygroundImageInput, files: File[], requestedScenario: ImageScenario | undefined) {
+    if (activeImageBatch.current || authLifecycle !== getAuthSessionLifecycle() ||
+      !Number.isInteger(imageCount) || imageCount < 1 || imageCount > NATIVE_IMAGE_MAX_COUNT) return;
+
+    const sequence = ++requestSequence.current;
+    const batch: ImageBatchControl = { sequence, total: imageCount, sent: 0, stop: null };
+    const isCurrent = () => sequence === requestSequence.current && authLifecycle === getAuthSessionLifecycle() &&
+      ownerID === getAuthSession()?.user.id;
+    activeImageBatch.current = batch;
+    setImageBatchBusy(true);
+    setImageBatch({ ...batch, completed: 0, failed: 0, bills: {}, running: true });
+    setImageResult(null);
+    setRequestStatus('sending');
+    setErrorMessage('');
+    let succeeded = 0;
+    let failed = 0;
+
+    function stopDispatch(reason: NonNullable<ImageBatchControl['stop']>) {
+      if (batch.stop === null) {
+        batch.stop = reason;
+        updateImageBatch(sequence, (progress) => ({ ...progress, stop: reason }));
+      }
+    }
+
+    async function recordBill(requestID: string) {
+      if (!requestID || !isCurrent() || (getAuthSessionExpiryMs() ?? 0) <= Date.now()) return;
+      try {
+        const query = new URLSearchParams({ p: '1', page_size: '1', request_id: requestID });
+        const page = parseUserLogPage(await apiClient.get<unknown>(`/log/self?${query.toString()}`));
+        if (!isCurrent()) return;
+        const billed = page.items.find((item) => item.request_id === requestID && item.status === 'success');
+        if (billed) updateImageBatch(sequence, (progress) => ({
+          ...progress, bills: { ...progress.bills, [requestID]: billed.billed_amount },
+        }));
+      } catch {
+        // A missing or delayed log is unknown, not zero, and never holds a worker slot.
+      }
+    }
+
+    async function worker() {
+      while (batch.sent < batch.total && !batch.stop && isCurrent()) {
+        if ((getAuthSessionExpiryMs() ?? 0) <= Date.now()) {
+          stopDispatch('auth');
+          return;
+        }
+        const index = batch.sent++;
+        updateImageBatch(sequence, (progress) => ({ ...progress, sent: progress.sent + 1 }));
+        try {
+          const result = files.length === 0
+            ? await playgroundClient.imageGeneration(input)
+            : await playgroundClient.imageEdit(files, input);
+          if (!isCurrent()) return;
+          succeeded += 1;
+          setImageResult(result);
+          setImageHistory((history) => [
+            ...history, { sequence, index, result, scenario: requestedScenario },
+          ].sort((left, right) => right.sequence - left.sequence || left.index - right.index).slice(0, NATIVE_IMAGE_MAX_COUNT));
+          void recordBill(result.request_id);
+        } catch (error) {
+          if (!isCurrent()) return;
+          failed += 1;
+          if (error instanceof PlaygroundClientError && error.kind === 'insufficient_balance') stopDispatch('balance');
+          if (error instanceof PlaygroundClientError && error.kind === 'unauthorized') stopDispatch('auth');
+          if (failed === 1) setErrorMessage(testErrorMessage(error));
+          updateImageBatch(sequence, (progress) => ({ ...progress, failed: progress.failed + 1 }));
+        }
+        updateImageBatch(sequence, (progress) => ({ ...progress, completed: progress.completed + 1 }));
+      }
+    }
+
+    try {
+      if ((getAuthSessionExpiryMs() ?? 0) <= Date.now()) {
+        stopDispatch('auth');
+        return;
+      }
+      const keyReady = await keys.refresh();
+      if (!isCurrent() || batch.stop) return;
+      if (!keyReady) {
+        setImageBatch(null);
+        return;
+      }
+      await Promise.all(Array.from({ length: Math.min(NATIVE_IMAGE_CONCURRENCY, batch.total) }, worker));
+    } finally {
+      if (activeImageBatch.current === batch) {
+        activeImageBatch.current = null;
+        setImageBatchBusy(false);
+      }
+      if (isCurrent()) {
+        updateImageBatch(sequence, (progress) => ({ ...progress, running: false }));
+        setRequestStatus(succeeded ? 'success' : failed && !batch.stop ? 'error' : 'idle');
+      }
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const normalizedPrompt = mode === 'text' ? prompt : prompt.trim();
+    const normalizedPrompt = mode === 'text' || (mode === 'image' && nativeModel) ? prompt : prompt.trim();
     if (requestStatus === 'sending' || !canRun || prompt.trim() === '') return;
     if (userID === undefined || userID !== getAuthSession()?.user.id) return;
     if (workbench && mode === 'text' && !textHistoryIsCurrent) return;
     if (mode === 'text' && vision.reading) return;
+    if (mode === 'image' && (referenceRead.current || activeImageBatch.current)) return;
     if (mode === 'image' && nativeTiers && !selectedImageRenderOption) return;
 
     if (mode === 'image' && isEditingImage) {
       const validation = editInput === null ? '当前模型不支持参考图。'
         : referenceValidationError([], referenceImages.map((reference) => reference.file), editInput);
       if (validation) { setReferenceError(validation); return; }
+      if (nativeModel && referenceImages.some((reference) => !reference.nativeDimensionsChecked)) {
+        setReferenceError('参考图尺寸未验证，请重新添加。');
+        return;
+      }
     }
     if (mode === 'image' && partialSale) {
       const validation = validatePartialImageRequest(partialSale, { size: imageSize, quality: imageQuality,
@@ -781,6 +1009,14 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           references: referenceImages.map((r) => r.pixels ?? 0) });
       if (validation) { setErrorMessage(validation); setRequestStatus('error'); return; }
       if (userID !== getAuthSession()?.user.id) return;
+    }
+    if (mode === 'image' && nativeBatch) {
+      const files = referenceImages.map(({ file }) => file);
+      await submitNativeImageBatch(userID, {
+        model, prompt: normalizedPrompt, size: requestImageSize, quality: requestImageQuality, n: 1,
+        ...(files.length === 0 ? { response_format: firstOption(selectedOptions, 'response_formats') } : {}),
+      }, files, scenario);
+      return;
     }
 
     const chatInput = {
@@ -884,7 +1120,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
         if (sequence !== requestSequence.current || userID !== getAuthSession()?.user.id) return;
         setElapsedMs(Math.max(0, Math.round(performance.now() - startedAt)));
         setImageResult(value);
-        setImageHistory((current) => [value, ...current].slice(0, 6));
+        setImageHistory((current) => [{ sequence, index: 0, result: value, scenario }, ...current].slice(0, 6));
         setRequestStatus('success');
         await loadBilling(value.request_id, sequence);
         return;
@@ -1014,10 +1250,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
       );
     }
     const referenceBytes = referenceImages.reduce((total, reference) => total + reference.file.size, 0);
-    const full = referenceImages.length >= editInput.max_files;
+    const full = referenceImages.length >= editInput.max_files || referenceReading || imageBatchBusy;
     const formats = referenceFormats(editInput.mime_types);
     return (
-      <div className="zt-workbench__reference-field">
+      <div className="zt-workbench__reference-field" onDragOver={(event) => event.preventDefault()} onDrop={handleReferenceDrop}>
         <div className="zt-workbench__reference-heading">
           <div>
             <label htmlFor="workbench-image-references">参考图</label>
@@ -1034,23 +1270,24 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           aria-label="上传参考图"
           accept={editInput.mime_types.join(',')}
           hidden
+          disabled={referenceReading || imageBatchBusy}
           multiple={editInput.max_files > 1}
           type="file"
           onChange={handleReferenceImages}
         />
         {referenceImages.length === 0 ? (
-          <button className="zt-workbench__reference-dropzone" type="button" onDragOver={(event) => event.preventDefault()} onDrop={handleReferenceDrop} onClick={() => referenceInput.current?.click()}>
+          <button className="zt-workbench__reference-dropzone" disabled={full} type="button" onClick={() => referenceInput.current?.click()}>
             <Images aria-hidden="true" size={20} />
             <span>拖入参考图，或点击上传</span>
-            <small>支持 {formats}{partialSale ? '，最多 4194304 像素' : ''}</small>
+            <small>支持 {formats}{partialSale ? '，最多 4194304 像素' : nativeModel ? '，可粘贴，宽高均不超过 4096 像素' : ''}</small>
           </button>
         ) : (
-          <div className="zt-workbench__reference-list" aria-label="已选参考图">
+          <div className={nativeModel ? 'zt-workbench__reference-list zt-image-reference-grid' : 'zt-workbench__reference-list'} aria-label="已选参考图">
             {referenceImages.map((reference, index) => (
               <div className="zt-workbench__reference-item" key={`${reference.file.name}-${reference.file.lastModified}-${index}`}>
                 {reference.previewUrl === '' ? <Images aria-hidden="true" size={24} /> : <img alt={`参考图 ${index + 1}`} src={reference.previewUrl} />}
                 <div><strong>{reference.file.name}</strong><span>{formatBytes(reference.file.size)}</span></div>
-                <button aria-label={`删除参考图 ${index + 1}`} className="zt-workbench__reference-remove" type="button" onClick={() => removeReferenceImage(index)}>移除</button>
+                <button aria-label={`删除参考图 ${index + 1}`} className="zt-workbench__reference-remove" disabled={imageBatchBusy} type="button" onClick={() => removeReferenceImage(index)}>移除</button>
               </div>
             ))}
             <button className="zt-workbench__reference-add" disabled={full} type="button" onClick={() => referenceInput.current?.click()}>
@@ -1058,6 +1295,7 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
             </button>
           </div>
         )}
+        {referenceReading && <p className="console-field__help" role="status">正在校验参考图…</p>}
         {referenceError !== '' && <p className="zt-workbench__reference-error" role="alert">{referenceError}</p>}
       </div>
     );
@@ -1212,17 +1450,20 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
   function renderImageRenderControls(idPrefix: 'workbench' | 'playground') {
     if (nativeTiers) {
       const selectedSize = selectedImageRenderOption?.size ?? '';
-      const sizes = [...new Set(imageRenderOptions.map((option) => option.size))];
       const optionsForSize = imageRenderOptions.filter((option) => option.size === selectedSize);
       return <>
         <div className="console-field">
-          <label htmlFor={`${idPrefix}-image-size`}>{t('图片尺寸')}</label>
-          <select id={`${idPrefix}-image-size`} value={selectedSize} onChange={(event) => {
-            const nextSize = event.target.value;
-            setImageRenderOption(imageRenderOptions.find((option) => option.size === nextSize && option.quality === requestImageQuality) ??
-              imageRenderOptions.find((option) => option.size === nextSize));
+          <label htmlFor={`${idPrefix}-image-scenario`}>图片比例</label>
+          <select id={`${idPrefix}-image-scenario`} value={scenario?.ratio ?? ''} onChange={(event) => {
+            const next = scenarios.find((item) => item.ratio === event.target.value);
+            if (!next) return;
+            const preferredQuality = scenario?.ratio === '1:1' && next.ratio !== '1:1' ? 'high' : requestImageQuality;
+            const options = imageRenderOptions.filter((option) => option.size === next.size);
+            setImageRatio(next.ratio);
+            setImageRenderOption(options.find((option) => option.quality === preferredQuality) ??
+              options.find((option) => option.quality === requestImageQuality) ?? defaultYunxinNativeImageRenderOption(options));
           }}>
-            {sizes.map((size) => <option key={size} value={size}>{size}</option>)}
+            {scenarios.map((item) => <option key={item.ratio} value={item.ratio}>{t(item.label)}</option>)}
           </select>
           <p className="console-field__help">{t('实返像素可能与请求尺寸不同。')}</p>
         </div>
@@ -1230,8 +1471,9 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           <label htmlFor={`${idPrefix}-image-quality`}>{t('图片画质')}</label>
           <select id={`${idPrefix}-image-quality`} value={selectedImageRenderOption?.quality ?? ''}
             onChange={(event) => setImageRenderOption(optionsForSize.find((option) => option.quality === event.target.value))}>
-            {optionsForSize.map((option) => <option key={option.quality} value={option.quality}>{option.quality}</option>)}
+            {optionsForSize.map((option) => <option key={option.quality} value={option.quality}>{t(imageQualityLabels[option.quality] ?? option.quality)}</option>)}
           </select>
+          <p className="console-field__help">精绘（超清）通常更稳定，但不保证上游出图方向。场景比例仅按原像素居中裁切并保留原图，API 按实际用量计费。</p>
         </div>
       </>;
     }
@@ -1253,8 +1495,43 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
     );
   }
 
+  function renderImageRequestControls(prefix: 'workbench' | 'playground') {
+    const min = nativeBatch ? 1 : selectedOptions?.min_count ?? 1;
+    const max = nativeBatch ? NATIVE_IMAGE_MAX_COUNT : selectedOptions?.max_count ?? 1;
+    return (
+      <div className="playground-option-grid">
+        {renderImageRenderControls(prefix)}
+        <div className="console-field">
+          <label htmlFor={`${prefix}-image-count`}>图片数量</label>
+          <select id={`${prefix}-image-count`} value={imageCount} onChange={(event) => setImageCount(Number(event.target.value))}>
+            {Array.from({ length: Math.max(1, max - min + 1) }, (_, index) => min + index)
+              .map((count) => <option key={count} value={count}>{count}</option>)}
+          </select>
+        </div>
+        {!isEditingImage && !hideImageFormat && (
+          <div className="console-field">
+            <label htmlFor={`${prefix}-image-format`}>{prefix === 'workbench' ? '返回格式' : '图片格式'}</label>
+            <select id={`${prefix}-image-format`} value={imageResponseFormat} onChange={(event) => setImageResponseFormat(event.target.value)}>
+              {selectedOptions?.response_formats?.map((option) => <option key={option} value={option}>{option}</option>)}
+            </select>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderImageGallery(entries: ImageHistoryEntry[], inWorkbench: boolean) {
+    return <div className={inWorkbench ? 'zt-workbench__gallery' : 'playground-media-gallery'}>
+      {entries.flatMap(({ result, sequence, index, scenario: displayedScenario }) => result.images.map((image, offset) => {
+        const source = imageSource(image);
+        return source === '' ? null : <ImageWorkbenchResult key={`${sequence}-${index}-${offset}`} source={source}
+          scenario={displayedScenario} number={index + offset + 1} caption={image.revised_prompt} workbench={inWorkbench} />;
+      }))}
+    </div>;
+  }
+
   function renderImageWorkbench() {
-    const gallery = imageHistory.flatMap((result) => result.images.map((image, index) => ({ image, index, requestID: result.request_id })));
+    const galleryCount = imageHistory.reduce((total, { result }) => total + result.images.length, 0);
     const isEditing = referenceImages.length > 0;
     return (
       <div className="zt-workbench zt-workbench--media" onPointerLeave={handleWorkbenchPointerLeave} onPointerMove={handleWorkbenchPointerMove}>
@@ -1264,23 +1541,24 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
           {renderBillingNote()}
           {renderKeyState()}
           {renderCatalogState()}
-          {catalogStatus === 'ready' && modeModels.length > 0 && <form className="zt-workbench__media-form" onSubmit={handleSubmit}>
-            <div className="console-field"><label htmlFor="workbench-image-model">图片模型</label><select id="workbench-image-model" value={model} onChange={(event) => handleModelChange(event.target.value)}>{renderModelOptions()}</select></div>
+          {catalogStatus === 'ready' && modeModels.length > 0 && <form className="zt-workbench__media-form" onSubmit={handleSubmit} onPaste={handleReferencePaste}>
+            <div className="console-field"><label htmlFor="workbench-image-model">图片模型</label><select id="workbench-image-model" disabled={imageBatchBusy} value={model} onChange={(event) => handleModelChange(event.target.value)}>{renderModelOptions()}</select></div>
             <div className="zt-workbench__model-caption"><span>模型 ID</span><code>{model || '—'}</code></div>
             {renderImageReferenceField()}
             {partialSale && <p className="console-field__help">0.30 U / 张；每次 1 张。提示词 {estimateImagePromptTokens(prompt)} / 2000 本地估算 Token（非精确分词计数）。编辑限 1 张参考图、4194304 像素。其他规格及额外档位尚未开放，待验收。</p>}
             <div className="console-field"><label htmlFor="workbench-image-prompt">图片提示词</label><textarea id="workbench-image-prompt" maxLength={partialSale ? 8_000 : 4_000} rows={7} value={prompt} onChange={(event) => setPrompt(event.target.value)} /><p className="console-field__help">{prompt.length} / {partialSale ? 8000 : 4000} 字符</p></div>
-            <div className="playground-option-grid">{renderImageRenderControls('workbench')}<div className="console-field"><label htmlFor="workbench-image-count">图片数量</label><select id="workbench-image-count" value={imageCount} onChange={(event) => setImageCount(Number(event.target.value))}>{Array.from({ length: Math.max(1, (selectedOptions?.max_count ?? 1) - (selectedOptions?.min_count ?? 1) + 1) }, (_, index) => (selectedOptions?.min_count ?? 1) + index).map((count) => <option key={count} value={count}>{count}</option>)}</select></div>{!isEditing && <div className="console-field"><label htmlFor="workbench-image-format">返回格式</label><select id="workbench-image-format" value={imageResponseFormat} onChange={(event) => setImageResponseFormat(event.target.value)}>{selectedOptions?.response_formats?.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>}</div>
+            {renderImageRequestControls('workbench')}
             <div className="zt-workbench__action-row">
-              <button aria-label="重置图像参数" className="zt-workbench__reset" title="重置图像参数" type="button" onClick={resetImageForm}><RotateCcw aria-hidden="true" size={17} /></button>
-              <button aria-label={isEditing ? '编辑图片' : '生成图片'} className="zt-workbench__run" disabled={requestStatus === 'sending' || !canRun || prompt.trim() === ''} type="submit"><Play aria-hidden="true" size={15} /><span>RUN</span><small>{requestStatus === 'sending' ? '生成中...' : '按实际 API 计费'}</small></button>
+              <button aria-label="重置图像参数" className="zt-workbench__reset" title="重置图像参数" disabled={imageBatchBusy} type="button" onClick={resetImageForm}><RotateCcw aria-hidden="true" size={17} /></button>
+              <button aria-label={isEditing ? '编辑图片' : '生成图片'} className="zt-workbench__run" disabled={requestStatus === 'sending' || imageBlocked || !canRun || prompt.trim() === ''} type="submit"><Play aria-hidden="true" size={15} /><span>RUN</span><small>{requestStatus === 'sending' ? '生成中...' : '按实际 API 计费'}</small></button>
             </div>
           </form>}
           {requestStatus === 'error' && <div className="console-alert playground-result-alert" role="alert">{t(errorMessage)}</div>}
         </section>
         <section className="zt-workbench__results" aria-labelledby="image-results-heading">
-          <div className="zt-workbench__section-heading"><div><p className="console-eyebrow">输出记录</p><h2 id="image-results-heading">最近生成</h2></div><span className="zt-workbench__result-count">{gallery.length} 张图片</span></div>
-          {gallery.length === 0 ? <div className="zt-workbench__media-empty"><Images aria-hidden="true" size={28} /><strong>暂无生成记录</strong><p>生成完成后，图片会显示在这里。</p></div> : <div className="zt-workbench__gallery">{gallery.map(({ image, index, requestID }) => { const source = imageSource(image); return source === '' ? null : <figure className="zt-workbench__gallery-card" key={`${requestID}-${index}-${source}`}><img alt={`生成结果 ${index + 1}`} src={source} /><figcaption><span>{image.revised_prompt || '生成结果'}</span><a download href={source} rel="noreferrer" target="_blank"><Download aria-hidden="true" size={14} />下载</a></figcaption></figure>; })}</div>}
+          <div className="zt-workbench__section-heading"><div><p className="console-eyebrow">输出记录</p><h2 id="image-results-heading">最近生成</h2></div><span className="zt-workbench__result-count">{galleryCount} 张图片</span></div>
+          {imageBatch && <ImageBatchSummary batch={imageBatch} onStop={stopImageBatch} />}
+          {galleryCount === 0 ? <div className="zt-workbench__media-empty"><Images aria-hidden="true" size={28} /><strong>暂无生成记录</strong><p>生成完成后，图片会显示在这里。</p></div> : renderImageGallery(imageHistory, true)}
           {imageResult !== null && <ResultRequest requestID={imageResult.request_id} t={t} />}
         </section>
       </div>
@@ -1397,10 +1675,10 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                 })}
               </div>}
               {modeModels.length === 0 ? <div className="console-state">{t('当前能力暂无可用模型。')}</div> : (
-                <form className="playground-form" onSubmit={handleSubmit}>
+                <form className="playground-form" onSubmit={handleSubmit} onPaste={mode === 'image' ? handleReferencePaste : undefined}>
                   <div className="console-field">
                     <label htmlFor={mode === 'text' ? 'playground-model' : `playground-${mode}-model`}>{mode === 'text' ? t('测试模型') : `${mode === 'image' ? '图片' : '视频'}模型`}</label>
-                    <select id={mode === 'text' ? 'playground-model' : `playground-${mode}-model`} value={model} onChange={(event) => handleModelChange(event.target.value)}>
+                    <select id={mode === 'text' ? 'playground-model' : `playground-${mode}-model`} disabled={mode === 'image' && imageBatchBusy} value={model} onChange={(event) => handleModelChange(event.target.value)}>
                       {renderModelOptions()}
                     </select>
                   </div>
@@ -1411,20 +1689,14 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
                     {mode !== 'text' && <p className="console-field__help">{t('{{count}} / 4000 字符', { count: prompt.length })}</p>}
                   </div>
                   {mode === 'image' && renderImageReferenceField()}
-                  {mode === 'image' && selectedOptions && (
-                    <div className="playground-option-grid">
-                      {renderImageRenderControls('playground')}
-                      <div className="console-field"><label htmlFor="playground-image-count">图片数量</label><select id="playground-image-count" value={imageCount} onChange={(event) => setImageCount(Number(event.target.value))}>{Array.from({ length: Math.max(1, (selectedOptions.max_count ?? 1) - (selectedOptions.min_count ?? 1) + 1) }, (_, index) => (selectedOptions.min_count ?? 1) + index).map((count) => <option key={count} value={count}>{count}</option>)}</select></div>
-                      {!isEditingImage && <div className="console-field"><label htmlFor="playground-image-format">图片格式</label><select id="playground-image-format" value={imageResponseFormat} onChange={(event) => setImageResponseFormat(event.target.value)}>{selectedOptions.response_formats?.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>}
-                    </div>
-                  )}
+                  {mode === 'image' && selectedOptions && renderImageRequestControls('playground')}
                   {mode === 'video' && selectedOptions && (
                     <div className="playground-option-grid">
                       <div className="console-field"><label htmlFor="playground-video-size">视频分辨率</label><select id="playground-video-size" value={videoSize} onChange={(event) => setVideoSize(event.target.value)}>{selectedOptions.resolutions?.map((option) => <option key={option} value={option}>{option}</option>)}</select></div>
                       <div className="console-field"><label htmlFor="playground-video-duration">视频时长</label><select id="playground-video-duration" value={videoDuration} onChange={(event) => setVideoDuration(Number(event.target.value))}>{selectedOptions.duration_seconds?.map((duration) => <option key={duration} value={duration}>{duration} 秒</option>)}</select></div>
                     </div>
                   )}
-                  <button className="console-button console-button--primary" disabled={requestStatus === 'sending' || (mode === 'text' && vision.reading) || !canRun || prompt.trim() === ''} type="submit">
+                  <button className="console-button console-button--primary" disabled={requestStatus === 'sending' || (mode === 'text' && vision.reading) || (mode === 'image' && imageBlocked) || !canRun || prompt.trim() === ''} type="submit">
                     <Play aria-hidden="true" size={16} />
                     {requestStatus === 'sending' ? (mode === 'video' ? '正在等待任务...' : t('正在调用...')) : mode === 'image' ? (isEditingImage ? '编辑图片' : '生成图片') : mode === 'video' ? '生成视频' : t('发送测试请求')}
                   </button>
@@ -1445,6 +1717,12 @@ export function PlaygroundPage({ initialMode = 'text', workbench = false }: Play
               <div className="playground-answer">{chatResult.text}</div>
               <dl className="playground-metrics"><div><dt>{t('Token 用量')}</dt><dd>{chatResult.usage?.total_tokens ?? 0} tokens</dd></div><div><dt>{t('本次费用')}</dt><dd>{billedAmount === null ? t('入账中') : `${billedAmount.toFixed(6)} U`}</dd></div><div><dt>{t('页面耗时')}</dt><dd>{elapsedMs === null ? '—' : `${elapsedMs} ms`}</dd></div><div><dt>{t('结束原因')}</dt><dd>{chatResult.finish_reason || '—'}</dd></div></dl>
               <ResultRequest requestID={chatResult.request_id} t={t} />
+            </div>
+          ) : mode === 'image' && imageBatch !== null ? (
+            <div className="playground-result__body">
+              <ImageBatchSummary batch={imageBatch} onStop={stopImageBatch} />
+              {renderImageGallery(imageHistory.filter((item) => item.sequence === imageBatch.sequence), false)}
+              {imageResult !== null && <ResultRequest requestID={imageResult.request_id} t={t} />}
             </div>
           ) : mode === 'image' && imageResult !== null ? (
             <div className="playground-result__body">
