@@ -1,0 +1,10 @@
+.ztapi-pending-queue { display: grid; gap: 16px; min-width: 0; }
+.ztapi-pending-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0; padding: 16px; gap: 16px; }
+.ztapi-pending-summary dd { margin: 4px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ztapi-pending-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ztapi-pending-queue td small { display: block; margin-top: 4px; color: var(--text-2); }
+.ztapi-pending-queue td .v3-btn { margin-top: 6px; }
+.ztapi-pending-queue .ztapi-pending-paid, .ztapi-pending-queue .ztapi-pending-paid small { color: var(--danger-ink); }
+.ztapi-pending-dialog { width: min(480px, calc(100% - 32px)); color: inherit; padding: 20px; overflow-wrap: anywhere; }
+.ztapi-pending-dialog .ztapi-pending-filters { justify-content: flex-end; }
+@media (max-width: 480px) { .ztapi-pending-summary { grid-template-columns: 1fr; } }

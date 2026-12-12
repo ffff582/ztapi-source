@@ -20,6 +20,7 @@ For commercial licensing, please contact support@quantumnous.com
 import React from 'react';
 import {
   BrowserRouter,
+  Link,
   Navigate,
   Route,
   Routes,
@@ -49,6 +50,7 @@ import OperatingPnlPage from './features/finance/OperatingPnlPage.jsx';
 import ReferralWithdrawalsPage from './features/finance/ReferralWithdrawalsPage.jsx';
 import LedgerPage from './features/finance/LedgerPage.jsx';
 import ReconciliationPage from './features/finance/ReconciliationPage.jsx';
+import PendingQueuePage from './features/finance/PendingQueuePage.jsx';
 import WatchedAddressesPage from './features/finance/WatchedAddressesPage.jsx';
 import AdminLogsPage from './features/logs/AdminLogsPage.jsx';
 import AuditLogPage from './features/logs/AuditLogPage.jsx';
@@ -138,9 +140,10 @@ function NotFoundPage() {
 
 function FinanceLanding({ canWrite, canEditFactor }) {
   const [search] = useSearchParams();
+  if (search.get('view') === 'pending') return <PendingQueuePage canWrite={canWrite} />;
   return search.get('view') === 'legal'
     ? <FinanceOverviewPage canWrite={canWrite} />
-    : <OperatingPnlPage canEditFactor={canEditFactor} />;
+    : <><Link className='v3-btn' to='/finance/overview?view=pending'>待核对挂单队列</Link><OperatingPnlPage canEditFactor={canEditFactor} /></>;
 }
 
 function AdminRoutes() {

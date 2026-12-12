@@ -539,6 +539,16 @@ func ApproveZTAPIAttemptBilling(proofID uint, operatorID int, reference string, 
 		if e = validateZTAPIAttemptLineageTx(tx, &row, input); e != nil {
 			return pend("original_lineage_mismatch")
 		}
+		var observedTriage ZTAPIPendingTriage
+		if input.Source == "admin_observed_usage" {
+			observedTriage, e = inspectZTAPIPendingTriage(tx, row, time.Now(), true)
+			if e != nil {
+				return e
+			}
+			if target != "pending_final" || observedTriage.Tier != "B" || (observedTriage.Xcloud && observedTriage.XcloudVerifiedBillID != input.UpstreamBillID) {
+				return pend("evidence_conflict")
+			}
+		}
 		var review ZTAPIAttemptBillingReview
 		if e = tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("request_id = ? AND attempt = ?", row.RequestID, input.Attempt).Take(&review).Error; e != nil {
 			return e
@@ -568,6 +578,9 @@ func ApproveZTAPIAttemptBilling(proofID uint, operatorID int, reference string, 
 				return pend("billing_dimensions_pending")
 			}
 			if _, e = validateZTAPIAttemptPrice(&row, input, &priced); e != nil {
+				return pend("billing_dimensions_pending")
+			}
+			if observedTriage.Xcloud && !xcloudSampleFloor(int64(priced.ConsumeLog.Quota), observedTriage.CashMicroU) {
 				return pend("billing_dimensions_pending")
 			}
 			raw, e := common.Marshal(priced)

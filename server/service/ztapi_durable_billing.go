@@ -18,14 +18,14 @@ import (
 )
 
 type ztapiDurableBilling struct {
-	mu             sync.Mutex
-	row            *model.ZTAPIRequestSettlement
-	info           *relaycommon.RelayInfo
-	usageJSON        string
-	dimensionsJSON   string
-	attempt          *model.ZTAPIRequestAttempt
-	safetyOutcome    bool
-	safetyPersisted  bool
+	mu              sync.Mutex
+	row             *model.ZTAPIRequestSettlement
+	info            *relaycommon.RelayInfo
+	usageJSON       string
+	dimensionsJSON  string
+	attempt         *model.ZTAPIRequestAttempt
+	safetyOutcome   bool
+	safetyPersisted bool
 }
 
 func newZTAPIDurableBilling(info *relaycommon.RelayInfo, amount int) (*ztapiDurableBilling, *types.NewAPIError) {
@@ -447,5 +447,17 @@ func FinishZTAPIBilling(c *gin.Context, info *relaycommon.RelayInfo) error {
 	if !ok {
 		return nil
 	}
+	captureZTAPIPendingDelivery(c, info)
 	return s.Refund(c)
+}
+
+func captureZTAPIPendingDelivery(c *gin.Context, info *relaycommon.RelayInfo) {
+	if c == nil || c.Request == nil || c.Writer == nil || info == nil || info.ZTAPIMetering == nil {
+		return
+	}
+	size := int64(max(0, c.Writer.Size()))
+	info.ZTAPIMetering.DownstreamBytesWritten = &size
+	if c.Request.Context().Err() != nil && info.ZTAPIMetering.DownstreamWriteState != "complete" {
+		info.ZTAPIMetering.DownstreamWriteState = "disconnected"
+	}
 }

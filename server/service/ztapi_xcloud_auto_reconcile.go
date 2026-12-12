@@ -21,14 +21,14 @@ import (
 )
 
 const (
-	ztapiXcloudAutoReconcileInterval   = 3 * time.Minute
-	ztapiXcloudAutoReconcileMinAge     = 90 * time.Second
-	ztapiXcloudAutoReconcileAbsentAge  = 15 * time.Minute
-	ztapiXcloudAutoReconcileLookback   = 48 * time.Hour
-	ztapiXcloudAutoReconcileMaxBody    = 8 << 20
-	ztapiXcloudAutoReconcileOrigin     = "https://www.xcloudtoken.com"
-	ztapiXcloudLogTypeConsume          = 2
-	ztapiXcloudLogTypeError            = 5
+	ztapiXcloudAutoReconcileInterval  = 3 * time.Minute
+	ztapiXcloudAutoReconcileMinAge    = 90 * time.Second
+	ztapiXcloudAutoReconcileAbsentAge = 15 * time.Minute
+	ztapiXcloudAutoReconcileLookback  = 48 * time.Hour
+	ztapiXcloudAutoReconcileMaxBody   = 8 << 20
+	ztapiXcloudAutoReconcileOrigin    = "https://www.xcloudtoken.com"
+	ztapiXcloudLogTypeConsume         = 2
+	ztapiXcloudLogTypeError           = 5
 )
 
 var ztapiLastXcloudAutoReconcileUnix atomic.Int64
@@ -70,6 +70,25 @@ type xcloudTokenLogRow struct {
 	RequestID        string `json:"request_id"`
 	CreatedAt        int64  `json:"created_at"`
 	Other            string `json:"other"`
+	Group            string `json:"group"`
+	ExplicitQuota    bool   `json:"-"`
+}
+
+func (r *xcloudTokenLogRow) UnmarshalJSON(raw []byte) error {
+	type alias xcloudTokenLogRow
+	var parsed alias
+	if err := common.Unmarshal(raw, &parsed); err != nil {
+		return err
+	}
+	var quota struct {
+		Quota *int64 `json:"quota"`
+	}
+	if err := common.Unmarshal(raw, &quota); err != nil {
+		return err
+	}
+	*r = xcloudTokenLogRow(parsed)
+	r.ExplicitQuota = quota.Quota != nil
+	return nil
 }
 
 func fetchXcloudTokenLogRows(ctx context.Context, client *http.Client, baseURL, apiKey string) ([]xcloudTokenLogRow, error) {
@@ -140,11 +159,11 @@ func isXcloudZeroChargeLogRow(r xcloudTokenLogRow) bool {
 
 func extractXcloudQuantities(parent model.ZTAPIRequestSettlement, r xcloudTokenLogRow) ([]model.ZTAPIAttemptBillingQuantity, string, bool) {
 	var other struct {
-		CacheTokens             int64 `json:"cache_tokens"`
-		CacheCreationTokens     int64 `json:"cache_creation_tokens"`
-		CacheCreation5mTokens   int64 `json:"claude_cache_creation_5_m_tokens"`
-		CacheCreation1hTokens   int64 `json:"claude_cache_creation_1_h_tokens"`
-		BillingUsage            *struct {
+		CacheTokens           int64 `json:"cache_tokens"`
+		CacheCreationTokens   int64 `json:"cache_creation_tokens"`
+		CacheCreation5mTokens int64 `json:"claude_cache_creation_5_m_tokens"`
+		CacheCreation1hTokens int64 `json:"claude_cache_creation_1_h_tokens"`
+		BillingUsage          *struct {
 			Semantic    string `json:"semantic"`
 			ClaudeUsage *struct {
 				InputTokens              int64 `json:"input_tokens"`
@@ -372,20 +391,7 @@ func ReconcileZTAPIXcloudPendingOnce(ctx context.Context, db *gorm.DB, client *h
 					allXcloud = false
 					break
 				}
-				// len(matches) == 0: only treat as absent zero-charge after 15m AND
-				// when the visible statement window covers timestamps older than this request.
-				reqUnix := row.CreatedAt.Unix()
-				windowCoversRequest := stmt.oldestUnix > 0 && stmt.oldestUnix <= reqUnix && stmt.newestUnix >= reqUnix
-				if now.Sub(row.CreatedAt) >= ztapiXcloudAutoReconcileAbsentAge && windowCoversRequest {
-					noChargeAttempts = append(noChargeAttempts, model.ZTAPINoChargeAttempt{
-						Attempt:               a.Attempt,
-						ChannelID:             a.ChannelID,
-						CredentialVersion:     a.CredentialVersion,
-						UpstreamRequestID:     a.UpstreamRequestID,
-						VerificationReference: fmt.Sprintf("xcloud:/api/log/token:absent_15m:window=%d..%d", stmt.oldestUnix, stmt.newestUnix),
-					})
-					continue
-				}
+				// A missing log row is neither a zero debit nor proof of zero delivery.
 				allXcloud = false
 				break
 			}
@@ -396,19 +402,8 @@ func ReconcileZTAPIXcloudPendingOnce(ctx context.Context, db *gorm.DB, client *h
 			xcloudEvaluated++
 
 			if allNoCharge && len(noChargeAttempts) == len(attempts) {
-				proof := model.ZTAPINoChargeProof{
-					Source:                "xcloud-auto-reconciler",
-					ProofID:               "xcloud-auto-nocharge:" + row.OperationID,
-					VerificationReference: "automated Xcloud /api/log/token zero-charge verification",
-					Attempts:              noChargeAttempts,
-				}
-				if _, err := model.ResolveZTAPIPendingNoChargeSystem(row.ID, proof); err != nil {
-					if !errors.Is(err, model.ErrZTAPISettlementPending) && !errors.Is(err, model.ErrZTAPISettlementConflict) {
-						errs = append(errs, err)
-					}
-				} else {
-					resolved++
-				}
+				// The legacy statement scan does not establish delivery or
+				// atomically check sampled cost. Only tiered reconciliation can release.
 				continue
 			}
 

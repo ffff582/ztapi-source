@@ -1,0 +1,127 @@
+package model
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/stretchr/testify/require"
+)
+
+func TestZTAPIPendingTriageNeverReleasesUnobservedOrPartialStreams(t *testing.T) {
+	cases := []struct {
+		name, metadata, wire string
+		status               int
+		want                 string
+	}{
+		{"zero bytes and error", `{"downstream_bytes_written":0,"upstream_terminal":"response.failed","downstream_write_state":"not_completed"}`, "wire", 502, "A"},
+		{"zero bytes before any upstream response", `{"downstream_bytes_written":0}`, "", 0, "A"},
+		{"old timeout", `{}`, "", 0, "C"},
+		{"partial text then upstream failure", `{"downstream_bytes_written":11,"upstream_terminal":"error","downstream_write_state":"not_completed"}`, "wire", 200, "C"},
+		{"client disconnect", `{"downstream_bytes_written":0,"downstream_write_state":"disconnected"}`, "", 0, "C"},
+		{"HTTP 200 without usage", `{"downstream_bytes_written":0}`, "wire", 200, "C"},
+		{"complete with raw usage", `{"downstream_write_state":"complete","unverified_usage_observation":{"raw_numeric_usage":{"input_tokens":3}}}`, "wire", 200, "B"},
+		{"unpriced upstream work", `{"downstream_bytes_written":0,"unverified_usage_observation":{"raw_numeric_usage":{"input_tokens":3}}}`, "wire", 503, "C"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			db, input := setupZTAPISettlement(t)
+			require.NoError(t, db.AutoMigrate(&ZTAPIRequestAttempt{}, &ZTAPIPendingResolution{}))
+			row, err := BeginZTAPIRequestSettlement(input)
+			require.NoError(t, err)
+			_, err = BeginZTAPIRequestAttempt(row.OperationID, 2, "test-credential-version", "/v1/responses")
+			require.NoError(t, err)
+			require.NoError(t, RecordZTAPIRequestAttemptResponse(row.OperationID, 1, 2, tc.status, tc.wire))
+			var metadata map[string]any
+			require.NoError(t, common.UnmarshalJsonStr(tc.metadata, &metadata))
+			metadata["version"] = 1
+			encoded, err := common.Marshal(map[string]any{"ztapi_metering_evidence": metadata})
+			require.NoError(t, err)
+			row, err = PendZTAPIRequestSettlement(row.OperationID, string(encoded), ZTAPIMissingUpstreamBillingUnconfirmed)
+			require.NoError(t, err)
+			now := time.Now().Add(16 * time.Minute)
+			result, err := InspectZTAPIPendingTriage(db, *row, now)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, result.Tier)
+			_, err = ReleaseZTAPITriagedPending(row.ID, 0, time.Now())
+			require.Error(t, err, "observation window cannot be bypassed")
+			_, err = ReleaseZTAPITriagedPending(row.ID, 0, now)
+			if tc.want != "A" {
+				require.ErrorIs(t, err, ErrZTAPISettlementConflict)
+				assertZTAPISettlementBalances(t, db, *row, 800, 800)
+				return
+			}
+			require.NoError(t, err)
+			assertZTAPISettlementBalances(t, db, *row, 1000, 1000)
+			var release ZTAPIPendingResolution
+			require.NoError(t, db.Where("settlement_id = ?", row.ID).Take(&release).Error)
+			require.Contains(t, release.ProofJSON, ZTAPIAutoUpstreamErrorSource)
+			_, err = ReleaseZTAPITriagedPending(row.ID, 0, now)
+			require.Error(t, err)
+			assertZTAPISettlementBalances(t, db, *row, 1000, 1000)
+		})
+	}
+}
+
+func TestZTAPIPendingXcloudZeroReceiptRequiresMatureAndFreshCollector(t *testing.T) {
+	db, input := setupZTAPISettlement(t)
+	require.NoError(t, db.AutoMigrate(&ZTAPIRequestAttempt{}, &ZTAPIPendingResolution{}))
+	require.NoError(t, MigrateZTAPIXcloudSampleMargin(db))
+	const source = "claude-sonnet-5-5"
+	cred := strings.Repeat("a", 64)
+	input.PublicModel = "zt-claude-sonnet-5.5"
+	input.PriceSnapshotJSON = `{"SourceModel":"claude-sonnet-5-5","AllowedChannelIDs":[4]}`
+	state := xcloudSampleRoute{SourceModel: source, ChannelID: 4, CredentialSHA256: cred, ObservedAt: time.Now().Unix()}
+	require.NoError(t, db.Create(&state).Error)
+	row, err := BeginZTAPIRequestSettlement(input)
+	require.NoError(t, err)
+	_, err = BeginZTAPIRequestAttempt(row.OperationID, 4, cred, "/v1/messages")
+	require.NoError(t, err)
+	require.NoError(t, RecordXcloudSampleWireID(db, row.ID, 4, cred, "exact-zero-row"))
+	require.NoError(t, RecordZTAPIRequestAttemptResponse(row.OperationID, 1, 4, 500, "exact-zero-row"))
+	row, err = PendZTAPIRequestSettlement(row.OperationID, `{"ztapi_metering_evidence":{"version":1,"downstream_bytes_written":0}}`, ZTAPIMissingUpstreamBillingUnconfirmed)
+	require.NoError(t, err)
+	proof := ZTAPIXcloudZeroReceipt{LogID: 71, WireID: "exact-zero-row", Source: source, Group: "claude-max", CreatedAt: row.CreatedAt.Unix()}
+	now := time.Now().Add(26 * time.Minute)
+	_, err = ReleaseZTAPITriagedXcloudPending(row.ID, time.Now(), proof)
+	require.ErrorIs(t, err, ErrZTAPISettlementConflict)
+	_, err = ReleaseZTAPITriagedXcloudPending(row.ID, now, proof)
+	require.ErrorIs(t, err, ErrZTAPISettlementConflict, "stale collector")
+	require.NoError(t, db.Model(&state).Update("observed_at", now.Unix()).Error)
+	wrong := proof
+	wrong.Group = "wrong"
+	_, err = ReleaseZTAPITriagedXcloudPending(row.ID, now, wrong)
+	require.ErrorIs(t, err, ErrZTAPISettlementConflict)
+	assertZTAPISettlementBalances(t, db, *row, 800, 800)
+	_, err = ReleaseZTAPITriagedXcloudPending(row.ID, now, proof)
+	require.NoError(t, err)
+	assertZTAPISettlementBalances(t, db, *row, 1000, 1000)
+	var sample xcloudSampleRequest
+	require.NoError(t, db.Take(&sample, row.ID).Error)
+	require.Equal(t, "no_charge", sample.Status)
+}
+
+func TestZTAPIPendingTriageBlocksPositiveXcloudDebitEvenThroughOriginalAPI(t *testing.T) {
+	db, input := setupZTAPISettlement(t)
+	require.NoError(t, db.AutoMigrate(&ZTAPIRequestAttempt{}, &ZTAPIPendingResolution{}))
+	require.NoError(t, MigrateZTAPIXcloudSampleMargin(db))
+	row, err := BeginZTAPIRequestSettlement(input)
+	require.NoError(t, err)
+	_, err = BeginZTAPIRequestAttempt(row.OperationID, 4, "test-credential-version", "/v1/messages")
+	require.NoError(t, err)
+	require.NoError(t, RecordZTAPIRequestAttemptResponse(row.OperationID, 1, 4, 502, "sample-wire"))
+	row, err = PendZTAPIRequestSettlement(row.OperationID, `{"ztapi_metering_evidence":{"version":1,"downstream_bytes_written":0}}`, ZTAPIMissingUpstreamBillingUnconfirmed)
+	require.NoError(t, err)
+	require.NoError(t, db.Create(&xcloudSampleBill{SettlementID: row.ID, XcloudSampleDebit: XcloudSampleDebit{BillID: "paid-xc", CredentialSHA256: "test-credential-version", UpstreamRequestID: "sample-wire", CashMicroU: 14966}}).Error)
+	admin := User{Username: "sample-operator", Role: common.RoleRootUser, Status: common.UserStatusEnabled, AffCode: "sample-operator"}
+	require.NoError(t, db.Create(&admin).Error)
+	tier, err := InspectZTAPIPendingTriage(db, *row, time.Now().Add(time.Hour))
+	require.NoError(t, err)
+	require.Equal(t, "C", tier.Tier)
+	require.EqualValues(t, 14966, tier.CashMicroU)
+	proof := ZTAPINoChargeProof{Source: "manual", ProofID: "claimed-zero", VerificationReference: "statement", Attempts: []ZTAPINoChargeAttempt{{Attempt: 1, ChannelID: 4, CredentialVersion: "test-credential-version", UpstreamRequestID: "sample-wire", VerificationReference: "statement"}}}
+	_, err = ResolveZTAPIPendingNoCharge(row.ID, admin.Id, proof)
+	require.ErrorIs(t, err, ErrZTAPISettlementConflict)
+	assertZTAPISettlementBalances(t, db, *row, 800, 800)
+}

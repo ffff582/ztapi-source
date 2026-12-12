@@ -50,6 +50,10 @@ func ResolveZTAPIPendingNoChargeSystem(id uint, proof ZTAPINoChargeProof) (*ZTAP
 }
 
 func resolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargeProof, requireCurrentAuthority bool) (*ZTAPIRequestSettlement, error) {
+	return resolveZTAPIPendingNoChargeAt(id, operatorID, proof, requireCurrentAuthority, time.Now(), nil)
+}
+
+func resolveZTAPIPendingNoChargeAt(id uint, operatorID int, proof ZTAPINoChargeProof, requireCurrentAuthority bool, now time.Time, receipt *ZTAPIXcloudZeroReceipt) (*ZTAPIRequestSettlement, error) {
 	if id == 0 || (requireCurrentAuthority && operatorID <= 0) || (!requireCurrentAuthority && operatorID < 0) || strings.TrimSpace(proof.Source) == "" || len(proof.Source) > 128 || strings.TrimSpace(proof.ProofID) == "" || len(proof.ProofID) > 256 || strings.TrimSpace(proof.VerificationReference) == "" || len(proof.VerificationReference) > 512 || len(proof.Attempts) < 1 || len(proof.Attempts) > 2 {
 		return nil, ErrZTAPISettlementInvalid
 	}
@@ -109,6 +113,29 @@ func resolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargePro
 				return ErrZTAPISettlementConflict
 			}
 		}
+		var sample *xcloudSampleRequest
+		if proof.Source == ZTAPIAutoUpstreamErrorSource {
+			triage, err := inspectZTAPIPendingTriage(tx, row, now, true)
+			if err != nil {
+				return err
+			}
+			if receipt != nil && operatorID == 0 && !requireCurrentAuthority {
+				sample, err = validateZTAPIXcloudZeroReceipt(tx, row, triage, *receipt, now)
+				if err != nil {
+					return err
+				}
+			} else if !triage.CanRelease {
+				return ErrZTAPISettlementConflict
+			}
+		} else {
+			var exposure ZTAPIPendingTriage
+			if err := xcloudPendingExposure(tx, row, attempts, true, &exposure); err != nil {
+				return err
+			}
+			if exposure.BillCount != 0 || exposure.CashMicroU != 0 {
+				return ErrZTAPISettlementConflict
+			}
+		}
 		user, token, err := ztapiSettlementOwners(tx, &row)
 		if err != nil {
 			return err
@@ -133,6 +160,14 @@ func resolveZTAPIPendingNoCharge(id uint, operatorID int, proof ZTAPINoChargePro
 		row.CacheSyncPending = true
 		if err = tx.Save(&row).Error; err != nil {
 			return err
+		}
+		if sample != nil {
+			if err = validateXcloudNoChargeLedger(tx, row); err != nil {
+				return err
+			}
+			if err = tx.Model(sample).Update("status", "no_charge").Error; err != nil {
+				return err
+			}
 		}
 		return SyncZTAPIAttemptBillingReviewsTx(tx, &row)
 	})

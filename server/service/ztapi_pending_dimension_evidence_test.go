@@ -111,6 +111,9 @@ func TestZTAPIPendingDimensionEvidenceUsesSelectedFrozenTier(t *testing.T) {
 		Metering *relaycommon.ZTAPIMeteringEvidence `json:"ztapi_metering_evidence"`
 	}
 	require.NoError(t, common.UnmarshalJsonStr(row.UsageJSON, &saved))
+	require.NotNil(t, saved.Metering.DownstreamBytesWritten)
+	require.Zero(t, *saved.Metering.DownstreamBytesWritten)
+	originalMetering.DownstreamBytesWritten = saved.Metering.DownstreamBytesWritten
 	require.Equal(t, originalMetering, saved.Metering, "raw numeric usage, hash and integrity reasons must remain intact")
 	require.NotContains(t, row.UsageJSON, "PRIVATE_")
 }
