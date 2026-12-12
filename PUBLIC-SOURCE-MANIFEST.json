@@ -1,8 +1,8 @@
 {
   "schema_version": 1,
-  "release_commit": "a215fdecefe931603f1fe5cab705e171a45d476a",
+  "release_commit": "3c6a69e13a3bc13bcee529002083895676e6764a",
   "source_repository": "https://github.com/ffff582/ztapi-source",
-  "source_tag": "production-a215fdecefe931603f1fe5cab705e171a45d476a",
+  "source_tag": "production-3c6a69e13a3bc13bcee529002083895676e6764a",
   "files": [
     {
       "path": ".dockerignore",
@@ -51,7 +51,7 @@
     },
     {
       "path": "MODIFICATIONS.md",
-      "sha256": "5580402623fa6a072ed1d3bf719e8f457a4cb1c6dbde8e322575bf3162fb3f1a",
+      "sha256": "92fe2c816884ba55193101ef06e8f9228cf5f50c93be5a2d5a5686463c243ad5",
       "size": 695
     },
     {
@@ -66,7 +66,7 @@
     },
     {
       "path": "SOURCE-OFFER.md",
-      "sha256": "ec0a41a5471136fe7e66a4a59bb82d2e2d6cf70d6b3162c73466be0c2d2195ca",
+      "sha256": "fff0685a11de53fd4c17bdbec7692e282fcf6c46a88e5e99404b960a4e33cf50",
       "size": 942
     },
     {
@@ -6776,8 +6776,8 @@
     },
     {
       "path": "server/router/ztapi_workbench_native_relay_test.go",
-      "sha256": "27eda3af55a7c538ab783cda0ff706f3528f367dade38a5836797800158932bf",
-      "size": 112865
+      "sha256": "41ee6811d406b87d14cd322bca05cccc366ae326d5683cf8cd24c422c8a3375d",
+      "size": 112986
     },
     {
       "path": "server/router/ztapi_workbench_nginx_fixture_test.go",
