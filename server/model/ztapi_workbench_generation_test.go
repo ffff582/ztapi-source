@@ -24,7 +24,10 @@ func TestZTAPIWorkbenchGenerationEffortsRequireExactEvidence(t *testing.T) {
 		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", 2, true},
 		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", 0, false},
 		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol", "responses", "responses", 2, false},
-		{"zt-gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol-hc", "responses", "responses", 2, false},
+		{"zt-gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol-hc", "responses", "responses", 2, true},
+		{"zt-gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol", "responses", "responses", 7, false},
+		{"zt-gpt-6.2-astra", "gpt-6.2-astra", "gpt-6.2-astra-hc", "responses", "responses", 2, true},
+		{"zt-gpt-6.2-astra", "gpt-6.2-astra", "gpt-6.2-astra", "responses", "responses", 7, false},
 		{"zt-gpt-5.6-luna", "gpt-5.6-luna", "gpt-5.6-luna-hc", "responses", "responses", 2, true},
 		{"zt-gpt-6-luna", "gpt-6-luna", "gpt-6-luna-hc", "responses", "responses", 2, true},
 		{"zt-gpt-6.1-terra", "gpt-6.1-terra", "gpt-6.1-terra-hc", "responses", "responses", 2, true},
@@ -62,4 +65,7 @@ func TestZTAPIWorkbenchGenerationV2EffortsAreProtocolAndReceiptBound(t *testing.
 	require.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ZTAPIWorkbenchGenerationEffortsV2("zt-gpt-5.6-luna", e))
 	e.PinnedChannelID = 4
 	require.Empty(t, ZTAPIWorkbenchGenerationEffortsV2("zt-gpt-5.6-luna", e))
+	sol := ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+		SourceModel: "gpt-6.2-sol", UpstreamModel: "gpt-6.2-sol-hc", PinnedChannelID: 2}
+	require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, ZTAPIWorkbenchGenerationEffortsV2("zt-gpt-6.2-sol", sol))
 }

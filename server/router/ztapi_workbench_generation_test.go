@@ -60,6 +60,23 @@ func TestWorkbenchGenerationV2ExtrasAreNotV1Fields(t *testing.T) {
 	require.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, workbenchV2GenerationControls(pins)["responses"].(map[string][]string)[luna])
 }
 
+func TestWorkbenchManifestGPT62IsLimitedToVerifiedRoutesAndLevels(t *testing.T) {
+	for _, source := range []string{"gpt-6.2-sol", "gpt-6.2-astra"} {
+		name := "zt-" + source
+		p := WorkbenchAcceptanceModel{Model: name, ChannelID: 2, UpstreamOrigin: model.ZTAPIWorkbenchOpusBetaOrigin,
+			Execution: &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+				SourceModel: source, UpstreamModel: source + "-hc"}}
+		pins := map[string]WorkbenchAcceptanceModel{name: p}
+		require.Equal(t, []string{"reasoning"}, workbenchV1GenerationControls(pins)["responses"].(map[string][]string)[name])
+		require.Equal(t, []string{"low", "medium", "high", "xhigh", "max"}, workbenchV2GenerationControls(pins)["responses"].(map[string][]string)[name])
+		require.Empty(t, workbenchV1GenerationControls(pins)["messages"])
+		p.ChannelID, p.UpstreamOrigin, p.Execution.UpstreamModel = 7, model.ZTAPIWorkbenchXcloudOrigin, source
+		pins[name] = p
+		require.Empty(t, workbenchV1GenerationControls(pins)["responses"])
+		require.Empty(t, workbenchV2GenerationControls(pins)["responses"])
+	}
+}
+
 func TestWorkbenchV1ManifestSizeDropsOnlyOptionalControls(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
