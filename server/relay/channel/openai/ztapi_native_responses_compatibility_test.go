@@ -92,6 +92,30 @@ func TestZTAPINativeResponsesYunxinZeroCacheWriteReceipt(t *testing.T) {
 	require.NotContains(t, audit, "attribution")
 }
 
+func TestZTAPINativeResponsesXcloudDeepSeekV41Receipt(t *testing.T) {
+	for _, tc := range []struct {
+		name, receipt string
+		pending       bool
+	}{
+		{"observed zero extras", `{"input_tokens":429,"output_tokens":2,"total_tokens":431,"input_tokens_details":{"cached_tokens":256,"cache_creation_tokens":0},"server_tool_use":{"tool_fetch":0,"tool_search":0}}`, false},
+		{"unpriced write", `{"input_tokens":429,"output_tokens":2,"total_tokens":431,"input_tokens_details":{"cached_tokens":256,"cache_creation_tokens":20},"server_tool_use":{"tool_fetch":0,"tool_search":0}}`, true},
+		{"tool charge", `{"input_tokens":429,"output_tokens":2,"total_tokens":431,"input_tokens_details":{"cached_tokens":256,"cache_creation_tokens":0},"server_tool_use":{"tool_fetch":0,"tool_search":1}}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, recorder, info := nativeResponsesContext(false, true)
+			info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName = 8, "https://www.xcloudtoken.com", "deepseek-v4.1-flash"
+			s := info.ZTAPIPublicationSnapshot
+			s.SourceModel, s.PublicName, s.Modality = info.UpstreamModelName, "zt-deepseek-v4.1-flash", "text"
+			s.AllowedChannelIDs = []int{8}
+			body := nativeResponseBody("completed", tc.receipt)
+			u, apiErr := OaiResponsesHandler(c, info, nativeHTTPResponse(body))
+			require.Nil(t, apiErr)
+			require.Equal(t, body, recorder.Body.String())
+			require.Equal(t, tc.pending, relaycommon.ValidateZTAPIUsageDimensions(c, info, u).Pending)
+		})
+	}
+}
+
 func TestZTAPINativeResponsesHealthWithSplitTerminalDelimiter(t *testing.T) {
 	for _, mode := range []string{"completed", "failed_write", "missing_terminal"} {
 		t.Run(mode, func(t *testing.T) {

@@ -96,7 +96,7 @@ describe('ZTAPI administration shell', () => {
   it('brands the browser title during sign-in', async () => {
     renderAdminApp({ path: '/login' });
     await screen.findByRole('heading', { name: '管理员登录' });
-    expect(document.title).toBe('登录 · ZTAPI 管理后台');
+    await waitFor(() => expect(document.title).toBe('登录 · ZTAPI 管理后台'));
   });
 
   it('gives root exactly seven entries in three navigation groups', () => {

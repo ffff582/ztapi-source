@@ -66,6 +66,37 @@ func ztapiVerifiedGPTReceiptRoute(info *RelayInfo) bool {
 		((info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" && info.UpstreamModelName == snapshot.SourceModel)
 }
 
+func ztapiXcloudDeepSeekV41FlashResponsesReceipt(info *RelayInfo) bool {
+	snapshot := info.ZTAPIPublicationSnapshot
+	return snapshot != nil && info.ChannelMeta != nil && info.ChannelId == 8 &&
+		slices.Contains(snapshot.AllowedChannelIDs, 8) && snapshot.Modality == "text" &&
+		snapshot.PublicName == "zt-deepseek-v4.1-flash" && snapshot.SourceModel == "deepseek-v4.1-flash" &&
+		info.UpstreamModelName == snapshot.SourceModel &&
+		strings.TrimRight(info.ChannelBaseUrl, "/") == "https://www.xcloudtoken.com" &&
+		info.GetFinalRequestRelayFormat() == types.RelayFormatOpenAIResponses
+}
+
+func ztapiXcloudDeepSeekServerToolReason(raw json.RawMessage) string {
+	var fields map[string]json.RawMessage
+	if basecommon.Unmarshal(raw, &fields) != nil || len(fields) != 2 {
+		return "usage_invalid_type"
+	}
+	for _, key := range [...]string{"tool_fetch", "tool_search"} {
+		raw, ok := fields[key]
+		if !ok {
+			return "usage_unsupported_server_tool_charge"
+		}
+		n, err := strconv.ParseInt(strings.TrimSpace(string(raw)), 10, 64)
+		if err != nil || n < 0 {
+			return "usage_invalid_quantity"
+		}
+		if n != 0 {
+			return "usage_unsupported_server_tool_charge"
+		}
+	}
+	return ""
+}
+
 func ztapiTrustedInputDetailsRoute(info *RelayInfo, embeddedClaude bool) bool {
 	snapshot := info.ZTAPIPublicationSnapshot
 	if snapshot == nil || info.ChannelMeta == nil || snapshot.Modality != "text" ||
@@ -461,6 +492,7 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 		}
 	}
 	trustedInputDetails := (!hasEmbeddedBilling || embeddedClaude) && ztapiTrustedInputDetailsRoute(info, embeddedClaude)
+	deepSeekResponses := !hasEmbeddedBilling && ztapiXcloudDeepSeekV41FlashResponsesReceipt(info)
 	numbers := make(map[string]int64)
 	var readNumbers func(map[string]json.RawMessage, string)
 	readNumbers = func(fields map[string]json.RawMessage, prefix string) {
@@ -471,6 +503,11 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 				fail("usage_alias_conflict")
 				continue
 			}
+			if deepSeekResponses && ((name != "server_tool_use" && strings.EqualFold(name, "server_tool_use")) ||
+				(name != "cache_creation_tokens" && strings.EqualFold(name, "cache_creation_tokens"))) {
+				fail("usage_alias_conflict")
+				continue
+			}
 			path := prefix + name
 			if (prefix == "cache_creation." || strings.HasSuffix(prefix, ".cache_creation.")) &&
 				name != "ephemeral_5m_input_tokens" && name != "ephemeral_1h_input_tokens" {
@@ -478,6 +515,14 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 				continue
 			}
 			switch name {
+			case "server_tool_use":
+				if deepSeekResponses {
+					if prefix != "" {
+						fail("usage_unsupported_server_tool_charge")
+					} else if reason := ztapiXcloudDeepSeekServerToolReason(value); reason != "" {
+						fail(reason)
+					}
+				}
 			case "cache_write_tokens_details":
 				if !ztapiYunxinZeroCacheWriteDetails(info, prefix, fields, value) {
 					describeIncomplete("usage_unsupported_cache_field")
@@ -504,12 +549,17 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 				}
 				readNumbers(nested, path+".")
 			case "prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens",
-				"cached_tokens", "cached_creation_tokens", "cache_write_tokens", "cache_creation_input_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
+				"cached_tokens", "cached_creation_tokens", "cache_write_tokens", "cache_creation_input_tokens", "cache_creation_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
 				"reasoning_tokens", "text_tokens", "image_tokens", "audio_tokens", "accepted_prediction_tokens", "rejected_prediction_tokens",
 				"claude_cache_creation_5_m_tokens", "claude_cache_creation_1_h_tokens", "ephemeral_5m_input_tokens", "ephemeral_1h_input_tokens",
 				"cache_write_5m_tokens", "cache_write_1h_tokens":
 				if strings.Contains(name, "cache") || strings.HasPrefix(name, "ephemeral_") {
 					switch path {
+					case "input_tokens_details.cache_creation_tokens":
+						if !deepSeekResponses {
+							describeIncomplete("usage_unsupported_cache_field")
+							continue
+						}
 					case "cached_tokens", "cached_creation_tokens", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens",
 						"prompt_tokens_details.cached_tokens", "input_tokens_details.cached_tokens",
 						"prompt_tokens_details.cached_creation_tokens", "input_tokens_details.cached_creation_tokens",
@@ -586,7 +636,8 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 	// bucket; normalize it to the existing generic write counter, not a new fee.
 	cacheWrite, hasWrite := alias("prompt_tokens_details.cached_creation_tokens", "input_tokens_details.cached_creation_tokens",
 		"prompt_tokens_details.cache_creation_input_tokens", "input_tokens_details.cache_creation_input_tokens",
-		"prompt_tokens_details.cache_write_tokens", "input_tokens_details.cache_write_tokens", "cached_creation_tokens")
+		"prompt_tokens_details.cache_write_tokens", "input_tokens_details.cache_write_tokens", "cached_creation_tokens",
+		"input_tokens_details.cache_creation_tokens")
 	write5m, has5m := alias("claude_cache_creation_5_m_tokens", "cache_creation.ephemeral_5m_input_tokens", "cache_write_5m_tokens",
 		"prompt_tokens_details.cache_creation.ephemeral_5m_input_tokens", "input_tokens_details.cache_creation.ephemeral_5m_input_tokens")
 	write1h, has1h := alias("claude_cache_creation_1_h_tokens", "cache_creation.ephemeral_1h_input_tokens", "cache_write_1h_tokens",
