@@ -41,11 +41,23 @@ func TestWorkbenchV1ManifestGenerationControls(t *testing.T) {
 		}
 		if disabled {
 			require.NotContains(t, raw, "generation_controls")
+			require.NotContains(t, raw, "generation_controls_v2")
 		} else {
 			require.JSONEq(t, `{"version":1,"responses":{"zt-gpt-6.1-sol":["reasoning"]},"messages":{}}`,
 				string(raw["generation_controls"]))
+			require.JSONEq(t, `{"version":2,"responses":{"zt-gpt-6.1-sol":["low","medium","high"]},"messages":{}}`,
+				string(raw["generation_controls_v2"]))
 		}
 	}
+}
+
+func TestWorkbenchGenerationV2ExtrasAreNotV1Fields(t *testing.T) {
+	luna := "zt-gpt-5.6-luna"
+	pins := map[string]WorkbenchAcceptanceModel{luna: {Model: luna, ChannelID: 2, UpstreamOrigin: model.ZTAPIWorkbenchOpusBetaOrigin,
+		Execution: &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+			SourceModel: "gpt-5.6-luna", UpstreamModel: "gpt-5.6-luna-hc"}}}
+	require.Equal(t, []string{"reasoning"}, workbenchV1GenerationControls(pins)["responses"].(map[string][]string)[luna])
+	require.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, workbenchV2GenerationControls(pins)["responses"].(map[string][]string)[luna])
 }
 
 func TestWorkbenchV1ManifestSizeDropsOnlyOptionalControls(t *testing.T) {
@@ -55,4 +67,20 @@ func TestWorkbenchV1ManifestSizeDropsOnlyOptionalControls(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Less(t, rec.Body.Len(), 4096)
 	require.JSONEq(t, `{"budget":"wire-bound-v1"}`, rec.Body.String())
+}
+
+func TestWorkbenchManifestDropsV2BeforeV1(t *testing.T) {
+	for _, size := range []int{8, 4096} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		v1 := workbenchV1GenerationControls(nil)
+		renderWorkbenchV1Manifest(c, gin.H{"budget": "wire-bound-v1", "generation_controls": v1,
+			"generation_controls_v2": strings.Repeat("x", size)})
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Less(t, rec.Body.Len(), 4096)
+		var raw map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+		require.JSONEq(t, `{"version":1,"responses":{},"messages":{}}`, string(raw["generation_controls"]))
+		require.Equal(t, size < 4096, len(raw["generation_controls_v2"]) > 0)
+	}
 }

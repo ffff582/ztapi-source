@@ -20,6 +20,28 @@ func workbenchPinnedEfforts(pin WorkbenchAcceptanceModel) []string {
 	return model.ZTAPIWorkbenchGenerationEfforts(pin.Model, e)
 }
 
+func workbenchPinnedV2Efforts(pin WorkbenchAcceptanceModel) []string {
+	if len(workbenchPinnedEfforts(pin)) == 0 {
+		return nil
+	}
+	e := *pin.Execution
+	e.PinnedChannelID = pin.ChannelID
+	return model.ZTAPIWorkbenchGenerationEffortsV2(pin.Model, e)
+}
+
+func workbenchV2GenerationControls(pins map[string]WorkbenchAcceptanceModel) gin.H {
+	responses := make(map[string][]string)
+	for name, pin := range pins {
+		if name != pin.Model || pin.Execution == nil || pin.Execution.ClientProtocol != workbenchResponsesProtocol {
+			continue
+		}
+		if efforts := workbenchPinnedV2Efforts(pin); len(efforts) > 0 {
+			responses[name] = efforts
+		}
+	}
+	return gin.H{"version": 2, "responses": responses, "messages": map[string][]string{}}
+}
+
 func workbenchV1GenerationControls(pins map[string]WorkbenchAcceptanceModel) gin.H {
 	responses := make(map[string][]string)
 	messages := make(map[string][]string)
@@ -40,6 +62,12 @@ func workbenchV1GenerationControls(pins map[string]WorkbenchAcceptanceModel) gin
 func renderWorkbenchV1Manifest(c *gin.Context, manifest gin.H) {
 	const maxManifestBytes = 4 * 1024
 	wire, err := common.Marshal(manifest)
+	if err == nil && len(wire) >= maxManifestBytes {
+		if _, hasV2 := manifest["generation_controls_v2"]; hasV2 {
+			delete(manifest, "generation_controls_v2")
+			wire, err = common.Marshal(manifest)
+		}
+	}
 	if err == nil && len(wire) >= maxManifestBytes {
 		// The extension grants permissions. Omit it rather than truncating a
 		// field or dropping a legacy protocol field.

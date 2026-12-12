@@ -88,12 +88,13 @@ func workbenchMessagesWire(data []byte, expectedModel string, generation *workbe
 
 func workbenchMessagesOutput(data []byte, expectedModel string, generation *workbenchGenerationWire) (int, bool, error) {
 	var body struct {
-		Model     string          `json:"model"`
-		MaxTokens int             `json:"max_tokens"`
-		Stream    bool            `json:"stream"`
-		Thinking  json.RawMessage `json:"thinking,omitempty"`
-		System    json.RawMessage `json:"system,omitempty"`
-		Messages  []struct {
+		Model        string          `json:"model"`
+		MaxTokens    int             `json:"max_tokens"`
+		Stream       bool            `json:"stream"`
+		Thinking     json.RawMessage `json:"thinking,omitempty"`
+		OutputConfig json.RawMessage `json:"output_config,omitempty"`
+		System       json.RawMessage `json:"system,omitempty"`
+		Messages     []struct {
 			Role    string          `json:"role"`
 			Content json.RawMessage `json:"content"`
 		} `json:"messages"`
@@ -106,7 +107,7 @@ func workbenchMessagesOutput(data []byte, expectedModel string, generation *work
 	invalid := model.ErrZTAPISettlementInvalid
 	if !decodeWorkbenchWire(data, &body) ||
 		body.Model == "" || body.Model != expectedModel || !body.Stream || body.MaxTokens < 1 || body.MaxTokens > model.ZTAPIWorkbenchMaxOutput ||
-		!generation.thinking(body.Thinking, body.MaxTokens) ||
+		!generation.thinking(body.Thinking, body.OutputConfig, body.MaxTokens) ||
 		len(body.Messages) == 0 || len(body.Messages) > 1024 || len(body.Tools) > 192 || len(body.System) > 0 && !workbenchMessagesText(body.System) {
 		return 0, false, invalid
 	}
@@ -183,6 +184,7 @@ func workbenchMessagesReplayDigest(data []byte, thinking bool) ([sha256.Size]byt
 	delete(transcript, "model")
 	delete(transcript, "max_tokens")
 	delete(transcript, "stream")
+	delete(transcript, "output_config")
 	delete(transcript, "thinking")
 	encoded, err := common.Marshal(transcript)
 	if err != nil {

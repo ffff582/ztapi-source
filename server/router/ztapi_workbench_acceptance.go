@@ -514,7 +514,9 @@ func (p workbenchAcceptancePolicy) accountCatalog(empty, projectTools, marketHea
 				workbench["role"] = execution.Role
 				workbench["reasoning"] = model.ZTAPIWorkbenchSupportsReasoning(execution.SourceModel)
 				if p.generationControls && projectTools {
-					if efforts := workbenchPinnedEfforts(pin); len(efforts) != 0 {
+					// With extra V2 levels, omit the optional legacy catalog filter.
+					// RC53/54 then use the V1 trio and RC55 uses the exact V2 list.
+					if efforts := workbenchPinnedEfforts(pin); len(efforts) != 0 && len(workbenchPinnedV2Efforts(pin)) == len(efforts) {
 						workbench["reasoning_efforts"] = efforts
 					}
 				}

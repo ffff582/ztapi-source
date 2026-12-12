@@ -268,7 +268,7 @@ func (total *workbenchImageTotals) project(data []byte, messages bool, deepSeekR
 	messageFields := []string{"type", "role", "content", "id", "status", "call_id", "name", "arguments", "output", "tool_call_id", "tool_calls"}
 	if messages {
 		inputKey, textType = "messages", "text"
-		fields = []string{"model", "max_tokens", "stream", "system", "messages", "tools", "thinking"}
+		fields = []string{"model", "max_tokens", "stream", "system", "messages", "tools", "thinking", "output_config"}
 		toolFields = []string{"name", "description", "input_schema"}
 		messageFields = []string{"role", "content"}
 	}

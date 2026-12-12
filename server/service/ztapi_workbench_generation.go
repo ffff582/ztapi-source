@@ -14,12 +14,14 @@ import (
 type workbenchGenerationControl struct {
 	effort string
 	budget int
+	mode   string
 }
 
 // A nil policy admits only legacy requests with no top-level control.
 type workbenchGenerationWire struct {
-	efforts []string
-	control workbenchGenerationControl
+	efforts         []string
+	adaptiveEfforts []string
+	control         workbenchGenerationControl
 }
 
 func (w *workbenchGenerationWire) reasoning(raw json.RawMessage) bool {
@@ -39,14 +41,43 @@ func (w *workbenchGenerationWire) setEffort(raw json.RawMessage) bool {
 	return true
 }
 
-func (w *workbenchGenerationWire) thinking(raw json.RawMessage, maxTokens int) bool {
+func (w *workbenchGenerationWire) thinking(raw, outputConfig json.RawMessage, maxTokens int) bool {
 	if raw == nil {
-		return true
+		return outputConfig == nil
 	}
 	obj := workbenchImageObject(raw, "type", "budget_tokens")
+	if w == nil || obj == nil {
+		return false
+	}
+	switch workbenchImageString(obj["type"]) {
+	case "disabled":
+		if len(obj) != 1 || outputConfig != nil || !slices.Contains(w.adaptiveEfforts, "none") {
+			return false
+		}
+		w.control = workbenchGenerationControl{mode: "disabled", effort: "none"}
+		return true
+	case "adaptive":
+		config := workbenchImageObject(outputConfig, "effort")
+		effort := workbenchImageString(config["effort"])
+		switch effort {
+		case "low", "medium", "high", "max":
+		default:
+			return false
+		}
+		if len(obj) != 1 || !slices.Contains(w.adaptiveEfforts, effort) {
+			return false
+		}
+		w.control = workbenchGenerationControl{mode: "adaptive", effort: effort}
+		return true
+	case "enabled":
+		if outputConfig != nil {
+			return false
+		}
+	default:
+		return false
+	}
 	var budget int
-	if w == nil || obj == nil || workbenchImageString(obj["type"]) != "enabled" ||
-		common.Unmarshal(obj["budget_tokens"], &budget) != nil || budget >= maxTokens {
+	if common.Unmarshal(obj["budget_tokens"], &budget) != nil || budget >= maxTokens {
 		return false
 	}
 	if !w.allowsBudget(budget) {
@@ -75,6 +106,9 @@ func workbenchThinkingBudgetEffort(budget int) string {
 }
 
 func (control workbenchGenerationControl) outboundWire() workbenchGenerationWire {
+	if control.mode != "" {
+		return workbenchGenerationWire{adaptiveEfforts: []string{control.effort}}
+	}
 	effort := control.effort
 	if control.budget != 0 {
 		effort = workbenchThinkingBudgetEffort(control.budget)
@@ -103,7 +137,7 @@ func workbenchGenerationEfforts(snapshot *relaycommon.ZTAPIPublicationSnapshot, 
 	default:
 		return nil
 	}
-	return model.ZTAPIWorkbenchGenerationEfforts(snapshot.PublicName, e)
+	return model.ZTAPIWorkbenchGenerationEffortsV2(snapshot.PublicName, e)
 }
 
 func workbenchGenerationForContext(c *gin.Context, snapshot *relaycommon.ZTAPIPublicationSnapshot, protocol types.RelayFormat) workbenchGenerationWire {

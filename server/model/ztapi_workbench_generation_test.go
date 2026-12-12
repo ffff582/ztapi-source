@@ -25,6 +25,12 @@ func TestZTAPIWorkbenchGenerationEffortsRequireExactEvidence(t *testing.T) {
 		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", 0, false},
 		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol", "responses", "responses", 2, false},
 		{"zt-gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol-hc", "responses", "responses", 2, false},
+		{"zt-gpt-5.6-luna", "gpt-5.6-luna", "gpt-5.6-luna-hc", "responses", "responses", 2, true},
+		{"zt-gpt-6-luna", "gpt-6-luna", "gpt-6-luna-hc", "responses", "responses", 2, true},
+		{"zt-gpt-6.1-terra", "gpt-6.1-terra", "gpt-6.1-terra-hc", "responses", "responses", 2, true},
+		{"zt-deepseek-v4-pro", "deepseek-v4-pro", "deepseek-v4-pro-prime", "responses", "chat-completions", 2, true},
+		{"zt-deepseek-v4-pro", "deepseek-v4-pro", "deepseek-v4-pro", "responses", "responses", 2, false},
+		{"zt-kimi-k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed-prime", "responses", "chat-completions", 2, true},
 		{"zt-glm-5", "glm-5", "glm-5", "responses", "chat-completions", 2, true},
 		{"zt-glm-5.1", "glm-5.1", "glm-5.1", "responses", "chat-completions", 2, true},
 		{"zt-glm-5.2", "glm-5.2", "glm-5.2", "responses", "chat-completions", 2, false},
@@ -47,4 +53,13 @@ func TestZTAPIWorkbenchGenerationEffortsRequireExactEvidence(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestZTAPIWorkbenchGenerationV2EffortsAreProtocolAndReceiptBound(t *testing.T) {
+	e := ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+		SourceModel: "gpt-5.6-luna", UpstreamModel: "gpt-5.6-luna-hc", PinnedChannelID: 2}
+	require.Equal(t, []string{"low", "medium", "high"}, ZTAPIWorkbenchGenerationEfforts("zt-gpt-5.6-luna", e))
+	require.Equal(t, []string{"none", "low", "medium", "high", "xhigh", "max"}, ZTAPIWorkbenchGenerationEffortsV2("zt-gpt-5.6-luna", e))
+	e.PinnedChannelID = 4
+	require.Empty(t, ZTAPIWorkbenchGenerationEffortsV2("zt-gpt-5.6-luna", e))
 }

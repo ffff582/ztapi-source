@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -22,6 +23,60 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestZTAPIWorkbenchGenerationV2MessagesWithAndWithoutImages(t *testing.T) {
+	const public = "zt-test-claude"
+	const control = `,"thinking":{"type":"adaptive"},"output_config":{"effort":"high"}`
+	for _, images := range []bool{false, true} {
+		part := `{"type":"text","text":"test"}`
+		if images {
+			png := base64.StdEncoding.EncodeToString(workbenchVisionPNG(t, 1, 1))
+			part = workbenchVisionBlock(types.RelayFormatClaude, "image/png", png)
+		}
+		wire := func(fields string) []byte {
+			return []byte(fmt.Sprintf(`{"model":%q,"stream":true,"max_tokens":512,"messages":[{"role":"user","content":[%s]}]%s}`, public, part, fields))
+		}
+		validate := func(data []byte, policy *workbenchGenerationWire) (int, error) {
+			if images {
+				_, output, err := inspectWorkbenchImageWire(data, public, types.RelayFormatClaude, policy)
+				return output, err
+			}
+			output, _, err := workbenchMessagesWire(data, public, policy)
+			return output, err
+		}
+		body := wire(control)
+		hash := sha256.Sum256(body)
+		policy := &workbenchGenerationWire{adaptiveEfforts: []string{"high", "none"}}
+		output, err := validate(body, policy)
+		require.NoError(t, err)
+		require.Equal(t, 512, output)
+		require.Equal(t, hash, sha256.Sum256(body), "validation must not modify original wire")
+		outbound := policy.control.outboundWire()
+		_, err = validate(body, &outbound)
+		require.NoError(t, err)
+		require.Equal(t, policy.control, outbound.control)
+		_, err = validate(body, nil)
+		require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+		_, err = validate(wire(""), nil)
+		require.NoError(t, err, "legacy request has no controls")
+		_, err = validate(wire(`,"thinking":{"type":"disabled"}`), policy)
+		require.NoError(t, err)
+		require.Equal(t, workbenchGenerationControl{mode: "disabled", effort: "none"}, policy.control)
+		for _, fields := range []string{
+			`,"thinking":{"type":"adaptive"}`,
+			`,"output_config":{"effort":"high"}`,
+			`,"thinking":{"type":"disabled"},"output_config":{"effort":"high"}`,
+			`,"thinking":{"type":"adaptive","budget_tokens":1024},"output_config":{"effort":"high"}`,
+			`,"thinking":{"type":"adaptive"},"output_config":{"effort":"high","effort":"max"}`,
+			`,"thinking":{"type":"adaptive"},"output_config":{"effort":"high","format":{}}`,
+			strings.ReplaceAll(control, `"high"`, `"max"`),
+			control + `,"temperature":0`,
+		} {
+			_, err = validate(wire(fields), policy)
+			require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid, fields)
+		}
+	}
+}
 
 func generationFixture(t *testing.T, public, source, upstream, protocol string, channel int, images bool) (*relaycommon.ZTAPIPublicationSnapshot, model.ZTAPIWorkbenchExecution) {
 	t.Helper()
@@ -93,19 +148,24 @@ func TestZTAPIWorkbenchGenerationResponsesAdoptionAndOutbound(t *testing.T) {
 	const task, hold = "9f1039cf-53b8-442d-af65-550f68a156fe", "8194d472-e6be-4453-87b3-abfc60db22b1"
 	const format, maxOutput = types.RelayFormatOpenAIResponses, 2048
 	for _, tc := range []struct {
-		name, public, source, upstream, protocol string
-		images                                   bool
+		name, public, source, upstream, protocol, level string
+		images                                          bool
 	}{
-		{"native-text", "zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", false},
-		{"native-image", "zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", true},
-		{"chat-text", "zt-glm-5", "glm-5", "glm-5", "chat-completions", false},
-		{"chat-image", "zt-kimi-k2.5", "kimi-k2.5", "kimi-k2.5", "chat-completions", true},
+		{"native-text", "zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "medium", false},
+		{"native-image", "zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "medium", true},
+		{"chat-text", "zt-glm-5", "glm-5", "glm-5", "chat-completions", "medium", false},
+		{"chat-image", "zt-kimi-k2.5", "kimi-k2.5", "kimi-k2.5", "chat-completions", "medium", true},
+		{"v2-native-text", "zt-gpt-5.6-luna", "gpt-5.6-luna", "gpt-5.6-luna-hc", "responses", "xhigh", false},
+		{"v2-native-image", "zt-gpt-5.6-luna", "gpt-5.6-luna", "gpt-5.6-luna-hc", "responses", "none", true},
+		{"deepseek-prime-bridge", "zt-deepseek-v4-pro", "deepseek-v4-pro", "deepseek-v4-pro-prime", "chat-completions", "high", false},
+		{"kimi-prime-bridge", "zt-kimi-k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed", "kimi-k3.1-pro-highspeed-prime", "chat-completions", "high", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// The approved sol pin requires an independently attested image
 			// capability, even when the particular request contains only text.
 			price, e := generationFixture(t, tc.public, tc.source, tc.upstream, tc.protocol, 2, tc.images || tc.protocol == "responses")
-			const control = `,"reasoning":{"effort":"medium"}`
+			value := fmt.Sprintf(`{"effort":%q}`, tc.level)
+			control := `,"reasoning":` + value
 			raw := fmt.Sprintf(`{"model":%q,"input":"fixture","stream":true,"store":false,"max_output_tokens":2048%s}`, tc.public, control)
 			current := func() *gin.Context {
 				c, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -125,8 +185,8 @@ func TestZTAPIWorkbenchGenerationResponsesAdoptionAndOutbound(t *testing.T) {
 				reject.execution = model.ZTAPIWorkbenchExecution{}
 				_, err := ZTAPIWorkbenchAuthorizeImageWire([]byte(raw), price, format, reject)
 				require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
-				for _, bad := range []string{`{"effort":"max"}`, `null`, `{"effort":"low","effort":"medium"}`} {
-					_, err := ZTAPIWorkbenchAuthorizeImageWire([]byte(strings.Replace(raw, `{"effort":"medium"}`, bad, 1)), price, format, cap)
+				for _, bad := range []string{`{"effort":"unverified"}`, `null`, `{"effort":"low","effort":"medium"}`} {
+					_, err := ZTAPIWorkbenchAuthorizeImageWire([]byte(strings.Replace(raw, value, bad, 1)), price, format, cap)
 					require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
 				}
 				auth, err := ZTAPIWorkbenchAuthorizeImageWire([]byte(raw), price, format, cap)
@@ -165,7 +225,7 @@ func TestZTAPIWorkbenchGenerationResponsesAdoptionAndOutbound(t *testing.T) {
 			}
 			c := contextFor(raw, price, e)
 			require.Nil(t, PreflightZTAPIWorkbenchRelay(c, format))
-			require.NotNil(t, PreflightZTAPIWorkbenchRelay(contextFor(strings.Replace(raw, "medium", "high", 1), price, e), format))
+			require.NotNil(t, PreflightZTAPIWorkbenchRelay(contextFor(strings.Replace(raw, value, `{"effort":"low"}`, 1), price, e), format))
 			changed := price.Clone()
 			changed.Version++
 			require.NotNil(t, PreflightZTAPIWorkbenchRelay(contextFor(raw, changed, e), format))
@@ -188,7 +248,7 @@ func TestZTAPIWorkbenchGenerationResponsesAdoptionAndOutbound(t *testing.T) {
 
 			path, outbound, field := "/v1/responses", strings.Replace(raw, tc.public, tc.upstream, 1), control
 			if tc.protocol == "chat-completions" {
-				path, field = model.ZTAPIWorkbenchChatPath, `,"reasoning_effort":"medium"`
+				path, field = model.ZTAPIWorkbenchChatPath, fmt.Sprintf(`,"reasoning_effort":%q`, tc.level)
 				var request dto.OpenAIResponsesRequest
 				require.NoError(t, common.Unmarshal([]byte(outbound), &request))
 				converted, err := openaicompat.ResponsesRequestToChatCompletionsRequest(&request)
@@ -212,7 +272,7 @@ func TestZTAPIWorkbenchGenerationResponsesAdoptionAndOutbound(t *testing.T) {
 			require.Contains(t, outbound, field)
 			require.NoError(t, check(outbound))
 			require.Error(t, check(strings.Replace(outbound, field, "", 1)))
-			require.Error(t, check(strings.Replace(outbound, field, strings.Replace(field, "medium", "high", 1), 1)))
+			require.Error(t, check(strings.Replace(outbound, field, strings.Replace(field, `"`+tc.level+`"`, `"low"`, 1), 1)))
 			require.Error(t, check(strings.Replace(outbound, field, field+field, 1)))
 			require.Error(t, check(strings.Replace(outbound, field, field+`,"temperature":0`, 1)))
 			info.ChannelBaseUrl = "https://different.invalid/hub"

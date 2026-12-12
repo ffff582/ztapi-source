@@ -502,6 +502,7 @@ func mountWorkbenchFirstPartyPilot(r gin.IRouter, config workbenchPilotConfig, p
 		}
 		if p.generationControls && manifest["dispatch"] == "enabled" {
 			manifest["generation_controls"] = workbenchV1GenerationControls(p.models)
+			manifest["generation_controls_v2"] = workbenchV2GenerationControls(p.models)
 		}
 		renderWorkbenchV1Manifest(c, manifest)
 	})
