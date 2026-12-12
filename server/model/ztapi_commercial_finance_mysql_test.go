@@ -1110,10 +1110,13 @@ func TestZTAPICommercialMySQLIntegration(t *testing.T) {
 	if err := MigrateZTAPISupplierReconciliation(db); err != nil {
 		t.Fatal(err)
 	}
+	if err := MigrateZTAPIXcloudSampleMargin(db); err != nil {
+		t.Fatal(err)
+	}
 	if err := registerZTAPIMediaTaskMutationGuard(db); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"users", "tokens", "channels", "balance_ledgers", "ztapi_request_settlements", "ztapi_media_tasks", "ztapi_request_attempts", "ztapi_supplier_refund_charges", "ztapi_supplier_refunds", "ztapi_supplier_refund_approvals", "ztapi_settlement_log_outboxes", "ztapi_settlement_finalization_intents", "ztapi_pending_resolutions", "ztapi_attempt_billing_reviews", "ztapi_attempt_billing_proofs", "ztapi_attempt_billing_approvals", "ztapi_finance_alert_outboxes", "ztapi_supplier_reconciliation_batches", "ztapi_supplier_reconciliation_entries", "ztapi_supplier_reconciliation_charge_claims", "ztapi_supplier_reconciliation_actions", "ztapi_supplier_reconciliation_batch_entries", "logs", "ztapi_settlement_log_receipts"} {
+	for _, table := range []string{"users", "tokens", "channels", "balance_ledgers", "ztapi_request_settlements", "ztapi_media_tasks", "ztapi_request_attempts", "ztapi_supplier_refund_charges", "ztapi_supplier_refunds", "ztapi_supplier_refund_approvals", "ztapi_settlement_log_outboxes", "ztapi_settlement_finalization_intents", "ztapi_pending_resolutions", "ztapi_attempt_billing_reviews", "ztapi_attempt_billing_proofs", "ztapi_attempt_billing_approvals", "ztapi_finance_alert_outboxes", "ztapi_supplier_reconciliation_batches", "ztapi_supplier_reconciliation_entries", "ztapi_supplier_reconciliation_charge_claims", "ztapi_supplier_reconciliation_actions", "ztapi_supplier_reconciliation_batch_entries", "logs", "ztapi_settlement_log_receipts", "ztapi_xcloud_sample_requests", "ztapi_xcloud_sample_bills", "ztapi_xcloud_sample_routes"} {
 		var engine string
 		if err := db.Raw("SELECT ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", table).Scan(&engine).Error; err != nil {
 			t.Fatal(err)

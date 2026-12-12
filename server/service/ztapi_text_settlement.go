@@ -19,6 +19,7 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 	if !managed {
 		return false
 	}
+	captureZTAPIPendingDelivery(c, info)
 	session.mu.Lock()
 	frozenJSON := session.row.PriceSnapshotJSON
 	channel := 0

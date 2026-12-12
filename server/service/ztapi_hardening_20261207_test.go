@@ -93,7 +93,7 @@ func TestZTAPIFinanceAlertsMergeUsageZeroUnconfirmedIntoSingleCard(t *testing.T)
 	require.Contains(t, delivered[0], "客户请求结算、上游尝试计费")
 }
 
-func TestZTAPIXcloudAutoReconcilerResolvesNoChargeAndLeavesYunxinUntouched(t *testing.T) {
+func TestZTAPIXcloudAutoReconcilerDoesNotReleaseHTTP200WithoutDeliveryEvidence(t *testing.T) {
 	db, row, attempt := setupDurableBillingAttemptFixture(t)
 	now := time.Now().UTC()
 
@@ -134,9 +134,9 @@ func TestZTAPIXcloudAutoReconcilerResolvesNoChargeAndLeavesYunxinUntouched(t *te
 
 	resolved, err := ReconcileZTAPIXcloudPendingOnce(context.Background(), db, client, now)
 	require.NoError(t, err)
-	require.Equal(t, 1, resolved)
+	require.Zero(t, resolved)
 
 	var updated model.ZTAPIRequestSettlement
 	require.NoError(t, db.First(&updated, row.ID).Error)
-	require.Equal(t, model.ZTAPISettlementReleased, updated.Status)
+	require.Equal(t, model.ZTAPISettlementPending, updated.Status)
 }

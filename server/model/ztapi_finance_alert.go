@@ -180,6 +180,11 @@ func ClaimZTAPIFinanceAlerts(ctx context.Context, db *gorm.DB, now time.Time, li
 					"status": "cancelled", "last_reason": reason, "lease_token": "", "lease_until": 0,
 				}).Error
 			}
+			if deferred, err := deferZTAPITieredFinanceAlert(tx, job, now); err != nil {
+				return err
+			} else if deferred {
+				return tx.Model(&job).Updates(map[string]any{"status": "pending", "lease_token": "", "lease_until": 0, "next_attempt_at": now.Add(time.Minute).Unix()}).Error
+			}
 			handled, err := ztapiFinanceMergeBillingAlert(tx, &job, now)
 			if err != nil {
 				retryReason = "alert_pair_lookup_failed"
@@ -216,6 +221,30 @@ func ClaimZTAPIFinanceAlerts(ctx context.Context, db *gorm.DB, now time.Time, li
 		}
 	}
 	return claimed, errors.Join(failures...)
+}
+
+func deferZTAPITieredFinanceAlert(tx *gorm.DB, job ZTAPIFinanceAlertOutbox, now time.Time) (bool, error) {
+	id := job.SourceSettlementID
+	if job.SourceKind == "settlement" {
+		id = job.SourceRecordID
+	} else if job.SourceKind != "attempt_review" {
+		return false, nil
+	}
+	if id == 0 {
+		return false, nil
+	}
+	var row ZTAPIRequestSettlement
+	if err := tx.Take(&row, id).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	e := ztapiPendingMetering(row.UsageJSON)
+	if row.Status != ZTAPISettlementPending || e == nil || e.DownstreamBytesWritten == nil || *e.DownstreamBytesWritten != 0 {
+		return false, nil
+	}
+	tier, err := InspectZTAPIPendingTriage(tx, row, now)
+	return err == nil && tier.Tier == "A" && now.Before(tier.NotBefore.Add(2*time.Minute)), err
 }
 
 const (

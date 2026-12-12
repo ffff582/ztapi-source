@@ -176,8 +176,10 @@ func TestXcloudAutoReconcilerPaginatesPast105NonXcloudPendingRows(t *testing.T) 
 	require.NoError(t, err)
 	require.NoError(t, db.Model(&model.ZTAPIRequestSettlement{}).Where("id = ?", xcloudRow.ID).Update("created_at", createdAt).Error)
 
+	statementReads := 0
 	client := &http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+			statementReads++
 			body := fmt.Sprintf(`{"success":true,"data":[{"id":7701,"type":5,"quota":0,"request_id":"xc-req-106","created_at":%d}]}`, createdAt.Unix())
 			return &http.Response{
 				StatusCode: http.StatusOK,
@@ -189,11 +191,12 @@ func TestXcloudAutoReconcilerPaginatesPast105NonXcloudPendingRows(t *testing.T) 
 
 	resolved, err := ReconcileZTAPIXcloudPendingOnce(context.Background(), db, client, now)
 	require.NoError(t, err)
-	require.Equal(t, 1, resolved, "Xcloud pending row #106 must be reached and resolved despite 105 Yunxin rows ahead")
+	require.Equal(t, 1, statementReads, "Xcloud pending row #106 must be reached despite 105 Yunxin rows ahead")
+	require.Zero(t, resolved, "a zero-charge statement alone does not establish zero delivery")
 
 	var updated model.ZTAPIRequestSettlement
 	require.NoError(t, db.First(&updated, xcloudRow.ID).Error)
-	require.Equal(t, model.ZTAPISettlementReleased, updated.Status)
+	require.Equal(t, model.ZTAPISettlementPending, updated.Status)
 }
 
 func TestImmediateSafetyOutcomePersistenceSurvivesCrashBeforeRefund(t *testing.T) {

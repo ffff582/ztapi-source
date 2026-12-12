@@ -16,10 +16,10 @@ import (
 )
 
 const (
-	billingRefundRetryInterval       = time.Minute
-	billingRefundRetryBatch          = 100
-	billingRefundAlertCount          = 10
-	rejectedHoldNotFoundLogCooldown  = 24 * time.Hour
+	billingRefundRetryInterval      = time.Minute
+	billingRefundRetryBatch         = 100
+	billingRefundAlertCount         = 10
+	rejectedHoldNotFoundLogCooldown = 24 * time.Hour
 )
 
 var (
@@ -134,7 +134,9 @@ func runZTAPICommercialMaintenance(ctx context.Context) {
 	if staleErr != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI stale undispatched hold release failed: %v", staleErr))
 	}
-	runZTAPIXcloudAutoReconcileIfDue(ctx)
+	if _, err := reconcileZTAPIPendingReleases(time.Now()); err != nil {
+		logger.LogWarn(ctx, "ZTAPI pending reconciliation deferred by a storage error")
+	}
 	runZTAPISupplierBalanceMonitorIfDue(ctx)
 	if err := model.RetryZTAPISettlementCaches(billingRefundRetryBatch); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("ZTAPI balance cache retry failed: %v", err))
