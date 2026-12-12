@@ -337,24 +337,36 @@ func XcloudSampleMatch(db *gorm.DB, src string, ch int, cred, id string) (bool, 
 }
 
 func XcloudSampleIsReviewedNoCharge(db *gorm.DB, src string, ch int, cred, id string) (bool, error) {
+	state, err := XcloudSampleZeroErrorState(db, src, ch, cred, id)
+	return state == XcloudZeroErrorReviewed, err
+}
+
+type XcloudZeroErrorState uint8
+
+const (
+	XcloudZeroErrorUnverified XcloudZeroErrorState = iota
+	XcloudZeroErrorPending
+	XcloudZeroErrorReviewed
+)
+
+// XcloudSampleZeroErrorState is only for explicitly zero-charge supplier error rows.
+// A pending dispatch keeps its hold and sample status until the settlement is resolved.
+func XcloudSampleZeroErrorState(db *gorm.DB, src string, ch int, cred, id string) (XcloudZeroErrorState, error) {
 	w, err := findXcloudSample(db, src, ch, cred, id)
 	if err != nil || w == nil {
-		return false, err
+		return XcloudZeroErrorUnverified, err
 	}
 	if w.BillCount != 0 || w.CashMicroU != 0 || w.NetQuota != 0 || w.BookedNetQuota != 0 {
-		return false, nil
+		return XcloudZeroErrorUnverified, nil
 	}
-	if w.Status == "no_charge" {
-		return true, nil
-	}
-	if w.Status != "pending" {
-		return false, nil
+	if w.Status != "pending" && w.Status != "no_charge" {
+		return XcloudZeroErrorUnverified, nil
 	}
 	// When Xcloud's authenticated statement explicitly records a zero-charge
 	// error row (type=5, quota=0) and ZTAPI already released the customer hold
 	// with zero charge (e.g., upstream HTTP 400/429/5xx), transition to no_charge
 	// atomically; any late positive bill still trips below_floor via RecordXcloudSampleDebit.
-	resolved := false
+	state := XcloudZeroErrorUnverified
 	err = db.Transaction(func(tx *gorm.DB) error {
 		r, lockErr := lockSampleRoute(tx, src, ch)
 		if lockErr != nil {
@@ -371,27 +383,32 @@ func XcloudSampleIsReviewedNoCharge(db *gorm.DB, src string, ch int, cred, id st
 			current.BillCount != 0 || current.CashMicroU != 0 || current.NetQuota != 0 || current.BookedNetQuota != 0 {
 			return nil
 		}
-		if current.Status == "no_charge" {
-			resolved = true
-			return nil
-		}
-		if current.Status != "pending" {
+		if current.Status != "pending" && current.Status != "no_charge" {
 			return nil
 		}
 		var s ZTAPIRequestSettlement
-		if lockErr = tx.Select("id", "public_model", "charged_quota", "refunded_quota", "dispatched", "status").Take(&s, current.SettlementID).Error; lockErr != nil {
+		if lockErr = tx.Select("id", "public_model", "charged_quota", "token_charged_quota", "refunded_quota", "dispatched", "status").Take(&s, current.SettlementID).Error; lockErr != nil {
 			return lockErr
 		}
-		if sampleSourceForPublicModel(s.PublicModel) != src || s.Status != ZTAPISettlementReleased || !s.Dispatched || s.ChargedQuota != 0 || s.RefundedQuota != 0 {
+		if sampleSourceForPublicModel(s.PublicModel) != src || !s.Dispatched || s.ChargedQuota != 0 || s.TokenChargedQuota != 0 || s.RefundedQuota != 0 {
 			return nil
 		}
-		if lockErr = tx.Model(&current).Update("status", "no_charge").Error; lockErr != nil {
-			return lockErr
+		switch s.Status {
+		case ZTAPISettlementPending:
+			if current.Status == "pending" {
+				state = XcloudZeroErrorPending
+			}
+		case ZTAPISettlementReleased:
+			if current.Status != "no_charge" {
+				if lockErr = tx.Model(&current).Update("status", "no_charge").Error; lockErr != nil {
+					return lockErr
+				}
+			}
+			state = XcloudZeroErrorReviewed
 		}
-		resolved = true
 		return nil
 	})
-	return resolved, err
+	return state, err
 }
 
 // Re-evaluate only monitoring tables, never a customer's ledger or the shared channel.

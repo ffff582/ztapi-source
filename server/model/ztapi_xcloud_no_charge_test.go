@@ -290,6 +290,37 @@ func TestXcloudSampleReviewedNoChargeLegacy10260(t *testing.T) {
 	}
 }
 
+func TestXcloudSamplePendingZeroErrorDoesNotChangeSampleOrWallet(t *testing.T) {
+	db, input, _ := setupXcloudNoCharge(t)
+	id := pendXcloudNoCharge(t, input)
+	require.NoError(t, RecordXcloudSampleWireID(db, id, noChargeSampleChannel, sampleTestCredential, noChargeSampleWire))
+	before := readXcloudNoChargeWatch(t, db, id)
+	var row ZTAPIRequestSettlement
+	require.NoError(t, db.Take(&row, id).Error)
+	userRemaining, tokenRemaining := 1000-int(row.ReservedQuota), 1000-int(row.TokenReservedQuota)
+	assertZTAPISettlementBalances(t, db, row, userRemaining, tokenRemaining)
+
+	readState := func() XcloudZeroErrorState {
+		state, err := XcloudSampleZeroErrorState(db, noChargeSampleSource, noChargeSampleChannel, sampleTestCredential, noChargeSampleWire)
+		require.NoError(t, err)
+		return state
+	}
+	require.Equal(t, XcloudZeroErrorPending, readState())
+	reviewed, err := XcloudSampleIsReviewedNoCharge(db, noChargeSampleSource, noChargeSampleChannel, sampleTestCredential, noChargeSampleWire)
+	require.NoError(t, err)
+	require.False(t, reviewed)
+	require.Equal(t, before, readXcloudNoChargeWatch(t, db, id))
+	var after ZTAPIRequestSettlement
+	require.NoError(t, db.Take(&after, id).Error)
+	require.Equal(t, row, after)
+	assertZTAPISettlementBalances(t, db, after, userRemaining, tokenRemaining)
+
+	require.NoError(t, db.Model(&row).Update("dispatched", false).Error)
+	require.Equal(t, XcloudZeroErrorUnverified, readState())
+	require.NoError(t, db.Model(&row).Updates(map[string]any{"dispatched": true, "token_charged_quota": 1}).Error)
+	require.Equal(t, XcloudZeroErrorUnverified, readState())
+}
+
 func TestXcloudSampleReleasedZeroChargeSupplierErrorAutoResolvesAndTripsLateDebit(t *testing.T) {
 	db, input, _ := setupXcloudNoCharge(t)
 	row, err := BeginZTAPIRequestSettlement(input)

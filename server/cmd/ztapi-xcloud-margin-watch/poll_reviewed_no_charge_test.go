@@ -10,16 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
 
+const zeroError = `{"id":8,"type":5,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":19,"quota":0}`
+
 func TestPollReviewedZeroChargeErrorReceipt(t *testing.T) {
-	const zeroError = `{"id":7,"type":5,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0}`
 	const zeroFailedStream = `{"id":7,"type":2,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0,"other":"{\"stream_status\":{\"end_reason\":\"eof\",\"response_status\":\"failed\",\"status\":\"error\"}}"}`
 	const zeroNormalConsume = `{"id":7,"type":2,"request_id":"wire-1","model_name":"gpt-6.1-terra","group":"gpt-plus","created_at":20,"quota":0}`
 	retry := strings.NewReplacer(`"id":7`, `"id":8`, `"created_at":20`, `"created_at":21`).Replace(zeroFailedStream)
 	for _, tt := range []struct {
 		name, rows             string
+		pending                bool
 		reviewed, lookupError  bool
 		healthy, resultIsDebit bool
 	}{
@@ -28,6 +31,8 @@ func TestPollReviewedZeroChargeErrorReceipt(t *testing.T) {
 		{name: "unreviewed zero failed stream type 2", rows: zeroFailedStream},
 		{name: "zero consume without error status fails closed", rows: zeroNormalConsume, reviewed: true},
 		{name: "unreviewed zero error", rows: zeroError},
+		{name: "pending explicit zero error", rows: zeroError, pending: true, healthy: true},
+		{name: "pending zero error retries", rows: zeroError + "," + retry, pending: true, healthy: true},
 		{name: "review lookup fails closed", rows: zeroError, lookupError: true},
 		{name: "missing amount", rows: strings.Replace(zeroError, `,"quota":0`, ``, 1), reviewed: true},
 		{name: "unrecognized kind", rows: strings.Replace(zeroError, `"type":5`, `"type":6`, 1), reviewed: true},
@@ -41,8 +46,11 @@ func TestPollReviewedZeroChargeErrorReceipt(t *testing.T) {
 		{name: "retry wrong model", rows: zeroError + "," + strings.Replace(retry, `"gpt-6.1-terra"`, `"gpt-6.2-astra"`, 1), reviewed: true},
 		{name: "retry ambiguous request ID", rows: zeroError + "," + strings.Replace(retry, `\"stream_status\"`, `\"request_id\":\"wire-other\",\"stream_status\"`, 1), reviewed: true},
 		{name: "retry normal zero consume", rows: zeroError + "," + zeroNormalConsume, reviewed: true},
-		{name: "conflicting receipt", rows: zeroError + "," + charge, reviewed: true},
-		{name: "conflicting receipt debit first", rows: charge + "," + zeroError, reviewed: true},
+		{name: "late paid receipt just once", rows: zeroError + "," + charge, pending: true, healthy: true, resultIsDebit: true},
+		{name: "late paid receipt before error row", rows: charge + "," + zeroError, reviewed: true, healthy: true, resultIsDebit: true},
+		{name: "debit with unrelated zero consume", rows: charge + "," + zeroNormalConsume, pending: true},
+		{name: "debit with wrong group error", rows: charge + "," + strings.Replace(zeroError, `"gpt-plus"`, `"claude-max"`, 1), pending: true},
+		{name: "multiple paid receipts", rows: zeroError + "," + charge + "," + strings.Replace(charge, `"quota":41`, `"quota":42`, 1), pending: true},
 		{name: "positive debit after review", rows: charge, reviewed: true, healthy: true, resultIsDebit: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -59,18 +67,25 @@ func TestPollReviewedZeroChargeErrorReceipt(t *testing.T) {
 				match: func(s string, ch int, cred, id string) (bool, error) {
 					return s == terra && ch == 7 && cred == sum(testKey) && id == "wire-1", nil
 				},
-				reviewedNoCharge: func(s string, ch int, cred, id string) (bool, error) {
+				zeroErrorState: func(s string, ch int, cred, id string) (model.XcloudZeroErrorState, error) {
 					require.Equal(t, terra, s)
 					require.Equal(t, 7, ch)
 					require.Equal(t, sum(testKey), cred)
 					require.Equal(t, "wire-1", id)
 					if tt.lookupError {
-						return false, errors.New("review read failed")
+						return model.XcloudZeroErrorPending, errors.New("review read failed")
 					}
-					return tt.reviewed, nil
+					switch {
+					case tt.reviewed:
+						return model.XcloudZeroErrorReviewed, nil
+					case tt.pending:
+						return model.XcloudZeroErrorPending, nil
+					default:
+						return model.XcloudZeroErrorUnverified, nil
+					}
 				},
 				record: func(f debit) error {
-					require.Positive(t, f.cash)
+					require.Equal(t, makeDebit(basis(), "wire-1", terra, 20, 41), f)
 					debits++
 					return nil
 				},

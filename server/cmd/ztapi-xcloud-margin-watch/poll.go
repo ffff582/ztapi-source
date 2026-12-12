@@ -11,14 +11,15 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 )
 
 type pollOps struct {
-	anyRegistered    func(credential string, ids []string) (bool, error)
-	match            func(string, int, string, string) (bool, error)
-	reviewedNoCharge func(string, int, string, string) (bool, error)
-	record           func(debit) error
-	observe          func(string, int, string, time.Time) error
+	anyRegistered  func(credential string, ids []string) (bool, error)
+	match          func(string, int, string, string) (bool, error)
+	zeroErrorState func(string, int, string, string) (model.XcloudZeroErrorState, error)
+	record         func(debit) error
+	observe        func(string, int, string, time.Time) error
 }
 
 type wireRow struct {
@@ -187,38 +188,44 @@ func pollVisible(ctx context.Context, c *http.Client, key string, b cashBasis, d
 			}
 			continue // Unregistered receipts never close a local pending dispatch.
 		}
-		var kind int
-		var q, ts int64
-		valid, allZeroErrors := true, true
+		var positive debit
+		valid := true
 		for _, match := range matches {
 			row := match.row
 			name, _ := field[string](row, "model_name")
 			group, _ := field[string](row, "group")
-			var kindOK, quotaOK, tsOK bool
-			kind, kindOK = field[int](row, "type")
-			q, quotaOK = field[int64](row, "quota")
-			ts, tsOK = field[int64](row, "created_at")
+			kind, kindOK := field[int](row, "type")
+			q, quotaOK := field[int64](row, "quota")
+			ts, tsOK := field[int64](row, "created_at")
 			if match.ambiguous || name != owner || group != b.Group || !kindOK || !quotaOK || !tsOK || ts < b.From || ts >= b.Until {
 				valid = false
 				break
 			}
-			allZeroErrors = allZeroErrors && isSupplierZeroQuotaErrorRow(row, kind, q)
+			if isSupplierZeroQuotaErrorRow(row, kind, q) {
+				continue
+			}
+			if kind != supplierLogTypeConsume || q <= 0 || positive.cash > 0 {
+				valid = false
+				break
+			}
+			positive = makeDebit(b, id, owner, ts, q)
 		}
 		if !valid {
 			badRoute[owner] = true
 			continue
 		}
-		if allZeroErrors && ops.reviewedNoCharge != nil {
-			reviewed, err := ops.reviewedNoCharge(owner, channel, b.KeySHA256, id)
-			if err == nil && reviewed {
-				continue // Reviewed retries are not supplier debits.
-			}
-		}
-		if len(matches) != 1 || kind != supplierLogTypeConsume || q <= 0 {
-			badRoute[owner] = true
+		if positive.cash > 0 {
+			// One actual debit can arrive alongside earlier zero-charge error rows.
+			perRoute[owner] = append(perRoute[owner], positive)
 			continue
 		}
-		perRoute[owner] = append(perRoute[owner], makeDebit(b, id, owner, ts, q))
+		if ops.zeroErrorState != nil {
+			state, err := ops.zeroErrorState(owner, channel, b.KeySHA256, id)
+			if err == nil && (state == model.XcloudZeroErrorPending || state == model.XcloudZeroErrorReviewed) {
+				continue
+			}
+		}
+		badRoute[owner] = true
 	}
 	for _, source := range routes {
 		marker := filepath.Join(dir, b.KeySHA256+"-"+source+".blocked")
