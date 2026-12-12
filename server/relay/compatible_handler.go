@@ -46,6 +46,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	if err = helper.ValidateAndNormalizeZTAPIReasoningEffort(info, request); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
+	nativeXcloud := selectXcloudNativeClaudeMessages(info)
 
 	includeUsage := true
 	// 判断用户是否需要返回使用情况
@@ -76,7 +77,7 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 	passThroughGlobal := model_setting.GetGlobalSettings().PassThroughRequestEnabled
 	passThrough := info.ZTAPIPublicationSnapshot == nil && (passThroughGlobal || info.ChannelSetting.PassThroughBodyEnabled)
 	if info.RelayMode == relayconstant.RelayModeChatCompletions &&
-		!passThrough &&
+		!passThrough && !nativeXcloud &&
 		(service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) ||
 			helper.ZTAPIManagedToolsRequireResponses(info, len(request.Tools) > 0)) {
 		applySystemPromptIfNeeded(c, info, request)
@@ -113,6 +114,9 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		}
 		requestBody = common.ReaderOnly(storage)
 	} else {
+		if nativeXcloud {
+			applySystemPromptIfNeeded(c, info, request)
+		}
 		convertedRequest, err := adaptor.ConvertOpenAIRequest(c, info, request)
 		if err != nil {
 			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
@@ -186,6 +190,15 @@ func TextHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types
 		relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, info.GetFinalRequestRelayFormat())
 		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
 			return apiErr
+		}
+		if nativeXcloud {
+			wire, ok := convertedRequest.(*dto.ClaudeRequest)
+			if !ok {
+				return types.NewError(fmt.Errorf("expected converted Xcloud Messages request"), types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
+			}
+			if apiErr := helper.ReserveConvertedClaudeGuardDispatch(info, wire, jsonData, service.CountTextToken); apiErr != nil {
+				return apiErr
+			}
 		}
 
 		logger.LogDebug(c, "text request body bytes: %d", len(jsonData))

@@ -4,18 +4,20 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 )
 
 type ZTAPIRequestAttempt struct {
-	ID                uint   `gorm:"primaryKey" json:"id"`
-	SettlementID      uint   `gorm:"not null;uniqueIndex:ztapi_request_attempt_seq;uniqueIndex:ztapi_request_attempt_channel" json:"settlement_id"`
-	Attempt           int    `gorm:"not null;uniqueIndex:ztapi_request_attempt_seq" json:"attempt"`
-	ChannelID         int    `gorm:"not null;uniqueIndex:ztapi_request_attempt_channel" json:"channel_id"`
-	CredentialVersion string `gorm:"type:varchar(64);not null" json:"credential_version"`
-	Protocol          string `gorm:"type:varchar(64);not null" json:"protocol"`
-	UpstreamRequestID string `gorm:"type:varchar(200);not null" json:"upstream_request_id"`
-	HTTPStatus        int    `json:"http_status"`
+	ID                     uint                         `gorm:"primaryKey" json:"id"`
+	SettlementID           uint                         `gorm:"not null;uniqueIndex:ztapi_request_attempt_seq;uniqueIndex:ztapi_request_attempt_channel" json:"settlement_id"`
+	Attempt                int                          `gorm:"not null;uniqueIndex:ztapi_request_attempt_seq" json:"attempt"`
+	ChannelID              int                          `gorm:"not null;uniqueIndex:ztapi_request_attempt_channel" json:"channel_id"`
+	CredentialVersion      string                       `gorm:"type:varchar(64);not null" json:"credential_version"`
+	Protocol               string                       `gorm:"type:varchar(64);not null" json:"protocol"`
+	UpstreamRequestID      string                       `gorm:"type:varchar(200);not null" json:"upstream_request_id"`
+	HTTPStatus             int                          `json:"http_status"`
+	WorkbenchUpstreamError *ZTAPIWorkbenchUpstreamError `gorm:"serializer:json;type:varchar(384)" json:"workbench_upstream_error,omitempty"`
 	// SafetyOutcome marks a content-safety block or refusal. The supplier may
 	// have run the model before blocking it, so the hold is never auto-released.
 	SafetyOutcome bool      `gorm:"not null;default:false" json:"safety_outcome"`
@@ -41,10 +43,19 @@ func BeginZTAPIRequestAttempt(op string, channelID int, credentialVersion, proto
 		if len(prior) >= 2 {
 			return ErrZTAPISettlementConflict
 		}
+		if guardBlocksAdditionalAttempt(row.PriceSnapshotJSON) {
+			var s struct{ AllowedChannelIDs []int }
+			if common.UnmarshalJsonStr(row.PriceSnapshotJSON, &s) != nil || len(s.AllowedChannelIDs) != 1 || s.AllowedChannelIDs[0] != channelID || len(prior) != 0 {
+				return ErrZTAPISettlementConflict
+			}
+		}
 		for _, a := range prior {
 			if a.ChannelID == channelID {
 				return ErrZTAPISettlementConflict
 			}
+		}
+		if err := trackSampleDispatch(tx, row, channelID, len(prior), credentialVersion); err != nil {
+			return err
 		}
 		attempt = ZTAPIRequestAttempt{SettlementID: row.ID, Attempt: len(prior) + 1, ChannelID: channelID, CredentialVersion: credentialVersion, Protocol: protocol}
 		if err := tx.Create(&attempt).Error; err != nil {

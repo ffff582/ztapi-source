@@ -27,6 +27,16 @@ function tieredCatalog(overrides: Record<string, unknown> = {}) {
 }
 
 describe('text token tier contracts', () => {
+  it('preserves an explicitly published order-rounding rule in both catalogs, never inferring it from a model name', () => {
+    const rule = 'token_quota_guard_v1';
+    const name = 'zt-claude-haiku-5.5';
+    const payload = tieredCatalog({ model_name: name, order_rounding: rule });
+    expect(parseUserModelCatalog(payload).catalog[0]).toHaveProperty('order_rounding', rule);
+    const row = { ...managedPublicPricing.data[0], ...payload.catalog[0] };
+    expect(parsePricingEnvelope({ ...managedPublicPricing, data: [row] }).models[0]).toHaveProperty('order_rounding', rule);
+    expect(parseUserModelCatalog(tieredCatalog({ model_name: name })).catalog[0]).not.toHaveProperty('order_rounding');
+  });
+
   it('preserves the complete tier prices and conditions in the account catalog', () => {
     expect(parseUserModelCatalog(tieredCatalog()).catalog[0].token_price_rules).toEqual(tieredRules);
   });
@@ -49,6 +59,26 @@ describe('text token tier contracts', () => {
     const rules = [{ conditions: [], sale_usd: tieredRules[0].sale_usd }];
     expect(parseUserModelCatalog(tieredCatalog({ token_price_rules: rules })).catalog[0].token_price_rules)
       .toEqual(rules);
+  });
+
+  it('keeps the catalog available when GLM-5.2 has explicitly free five-minute cache writes', () => {
+    const dimensions = ['input_tokens', 'output_tokens', 'cache_read', 'cache_write_5m', 'cache_write_1h'];
+    const rules = [{ conditions: [], sale_usd: {
+      input_tokens: '3.0545454546', output_tokens: '10.6909090910', cache_read: '0.7636363637',
+      cache_write_5m: '0.0000000000', cache_write_1h: '0.7636363637',
+    } }];
+    const payload = tieredCatalog({ model_name: 'zt-glm-5.2', provider_family: 'glm', provider_name: 'Zhipu',
+      billing_dimensions: dimensions, token_price_rules: rules });
+    const glm = payload.catalog[0];
+    expect(parseUserModelCatalog(payload).catalog[0].token_price_rules).toEqual(rules);
+    const existing = managedPublicPricing.data[0];
+    const pricing = parsePricingEnvelope({ ...managedPublicPricing, data: [existing, { ...existing, ...glm }] });
+    expect(pricing.models).toHaveLength(2);
+    expect(pricing.models[1].token_price_rules).toEqual(rules);
+    expect(() => parseUserModelCatalog(tieredCatalog({ ...glm, model_name: 'zt-kimi-k3' }))).toThrow();
+    expect(() => parseUserModelCatalog(tieredCatalog({ ...glm, token_price_rules: [{
+      ...rules[0], sale_usd: { ...rules[0].sale_usd, cache_write_1h: '0' },
+    }] }))).toThrow();
   });
 
   it.each([

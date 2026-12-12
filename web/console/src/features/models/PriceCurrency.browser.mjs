@@ -59,8 +59,11 @@ try {
     };
 
     await page.goto(`${origin}/models`);
-    await expect(page.getByRole('article')).toHaveCount(16);
+    const vendorTabs = page.getByRole('tablist', { name: /厂商分类|Vendors/ });
+    await expect(vendorTabs.getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('button', { name: '人民币', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('searchbox', { name: /搜索模型|Search models/ }).fill('zt-');
+    await expect(page.getByRole('article')).toHaveCount(16);
     const opus = page.getByRole('article', { name: 'zt-claude-opus-5', exact: true });
     await expect(opus.getByText('18.2829 元 / 1M tokens', { exact: true }).first()).toBeVisible();
     await expect(page.getByText(/1U = 7.3 元/)).toBeVisible();
@@ -87,7 +90,7 @@ try {
     await page.getByRole('button', { name: 'Switch to Chinese' }).click();
     rate = 0;
     await page.reload();
-    await expect(page.getByRole('article')).toHaveCount(16);
+    await expect(page.getByRole('tablist', { name: '厂商分类' }).getByRole('tab').first()).toHaveAttribute('aria-selected', 'true');
     await expect(page.getByRole('button', { name: '人民币', exact: true })).toBeDisabled();
     await expect(page.getByText('人民币参考汇率暂不可用，显示 U 原价。')).toBeVisible();
     await capture('catalog-unavailable-fx');

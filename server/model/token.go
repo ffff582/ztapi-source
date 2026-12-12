@@ -320,8 +320,12 @@ func (token *Token) SelectUpdate() (err error) {
 			})
 		}
 	}()
-	// This can update zero values
-	return DB.Model(token).Select("accessed_time", "status").Updates(token).Error
+	query := DB.Model(token)
+	if token.WorkbenchOnly {
+		// An auth read made before a revoke must not overwrite the disabled state.
+		query = query.Where("status <> ?", common.TokenStatusDisabled)
+	}
+	return query.Select("accessed_time", "status").Updates(token).Error
 }
 
 func (token *Token) Delete() (err error) {
@@ -380,6 +384,37 @@ func DeleteTokenById(id int, userId int) (err error) {
 		return err
 	}
 	return token.Delete()
+}
+
+// RevokeWorkbenchTaskKey shares the token lock used to reserve and dispatch.
+// Keep the row live: frozen attempts can settle, and later refunds reject
+// deleted tokens. A scoped lookup can also acknowledge a legacy soft delete.
+func RevokeWorkbenchTaskKey(id, userID int) error {
+	if id < 1 || userID < 1 {
+		return gorm.ErrRecordNotFound
+	}
+	var token Token
+	err := ztapiSettlementTransaction(func(tx *gorm.DB) error {
+		if err := tx.Unscoped().Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND user_id = ? AND workbench_only = ?", id, userID, true).Take(&token).Error; err != nil {
+			return err
+		}
+		if token.DeletedAt.Valid || token.Status == common.TokenStatusDisabled {
+			return nil
+		}
+		return tx.Model(&token).UpdateColumn("status", common.TokenStatusDisabled).Error
+	})
+	if shouldUpdateRedis(true, err) {
+		gopool.Go(func() {
+			if err := cacheDeleteToken(token.KeyHash); err != nil {
+				common.SysLog("failed to delete revoked workbench token cache: " + err.Error())
+			}
+		})
+	}
+	if err != nil {
+		return err
+	}
+	return releaseZTAPIRevokedWorkbenchHolds(id, userID)
 }
 
 func IncreaseTokenQuota(tokenId int, keyHash string, quota int) (err error) {
@@ -479,6 +514,14 @@ func ExhaustTokenQuota(id int, keyHash string) error {
 func CountUserTokens(userId int) (int64, error) {
 	var total int64
 	err := DB.Model(&Token{}).Where("user_id = ?", userId).Count(&total).Error
+	return total, err
+}
+
+// Retained, revoked Workbench rows still serve billing but no longer use a key slot.
+func CountUserTokenSlots(userID int) (int64, error) {
+	var total int64
+	err := DB.Model(&Token{}).Where("user_id = ? AND NOT (workbench_only = ? AND status = ?)",
+		userID, true, common.TokenStatusDisabled).Count(&total).Error
 	return total, err
 }
 

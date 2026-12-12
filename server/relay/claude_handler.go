@@ -21,6 +21,33 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func claudeModelRejectsCustomSampling(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{
+		"claude-opus-4-7",
+		"claude-opus-4-8",
+		"claude-haiku-5",
+		"claude-sonnet-5",
+		"claude-opus-5",
+		"claude-fable-5",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func selectXcloudNativeClaudeMessages(info *relaycommon.RelayInfo) bool {
+	if info == nil || info.ChannelMeta == nil || info.ApiType != constant.APITypeOpenAI ||
+		!helper.IsXcloudNativeClaudeRoute(info, info.ChannelType, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName) {
+		return false
+	}
+	info.ApiType = constant.APITypeAnthropic
+	info.ChannelBaseUrl = strings.TrimRight(info.ChannelBaseUrl, "/")
+	return true
+}
+
 func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *types.NewAPIError) {
 
 	info.InitChannelMeta(c)
@@ -40,6 +67,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
+	nativeXcloud := selectXcloudNativeClaudeMessages(info)
 	if err = helper.ValidateAndNormalizeZTAPIReasoningEffort(info, request); err != nil {
 		return types.NewErrorWithStatusCode(err, types.ErrorCode(helper.ZTAPIInvalidReasoningEffortCode), http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 	}
@@ -112,6 +140,18 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		info.UpstreamModelName = request.Model
 	}
 
+	if claudeModelRejectsCustomSampling(request.Model) || claudeModelRejectsCustomSampling(info.UpstreamModelName) {
+		request.Temperature = nil
+		request.TopP = nil
+		request.TopK = nil
+	} else if request.Thinking != nil {
+		request.TopP = nil
+		request.TopK = nil
+		if request.Temperature != nil && *request.Temperature != 1.0 {
+			request.Temperature = common.GetPointer[float64](1.0)
+		}
+	}
+
 	if info.ChannelSetting.SystemPrompt != "" {
 		if request.System == nil {
 			request.SetStringSystem(info.ChannelSetting.SystemPrompt)
@@ -138,7 +178,7 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 	}
 
 	passThrough := info.ZTAPIPublicationSnapshot == nil && (model_setting.GetGlobalSettings().PassThroughRequestEnabled || info.ChannelSetting.PassThroughBodyEnabled)
-	if !passThrough &&
+	if !nativeXcloud && !passThrough &&
 		(service.ShouldChatCompletionsUseResponsesGlobal(info.ChannelId, info.ChannelType, info.OriginModelName) ||
 			helper.ZTAPIManagedToolsRequireResponses(info, len(request.GetTools()) > 0)) {
 		openAIRequest, convErr := service.ClaudeToOpenAIRequest(*request, info)
@@ -200,6 +240,11 @@ func ClaudeHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *typ
 		relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, info.GetFinalRequestRelayFormat())
 		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
 			return apiErr
+		}
+		if nativeXcloud {
+			if apiErr := helper.ReserveNativeClaudeGuardDispatch(info, jsonData, service.CountTextToken); apiErr != nil {
+				return apiErr
+			}
 		}
 
 		logger.LogDebug(c, "request body bytes: %d", len(jsonData))

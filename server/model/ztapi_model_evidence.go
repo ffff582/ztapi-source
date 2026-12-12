@@ -278,7 +278,7 @@ func ValidateZTAPIModelPriceSource(source *ZTAPIModelPriceSource) error {
 	}
 	for _, dimension := range dimensions {
 		value, _ := decimal.NewFromString(strings.TrimSpace(values[dimension]))
-		if !value.IsPositive() {
+		if !value.IsPositive() && !(value.IsZero() && ztapiXcloudKnownZeroCost20261128(source, dimension)) {
 			return fmt.Errorf("missing positive cost for billed dimension %s", dimension)
 		}
 	}
@@ -329,6 +329,11 @@ func ValidateZTAPIModelPriceSource(source *ZTAPIModelPriceSource) error {
 			return err
 		}
 	}
+	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
+		if _, err := ztapiXcloudRules20261128(source); err != nil {
+			return err
+		}
+	}
 	if isZTAPICashMarginPolicy20261030(source.PricePolicy) {
 		if _, _, err := ztapiCashMarginRules20261030(source); err != nil {
 			return err
@@ -336,6 +341,16 @@ func ValidateZTAPIModelPriceSource(source *ZTAPIModelPriceSource) error {
 	}
 	if isZTAPIDatedRetailPolicy20261107(source.PricePolicy) {
 		if _, _, err := ztapiReductionRules20261107(source); err != nil {
+			return err
+		}
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
+		if _, err := ztapiYunxinFullCostGuardRules20261210(source); err != nil {
+			return err
+		}
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		if _, _, err := ztapiYunxinBTierRules20261210(source); err != nil {
 			return err
 		}
 	}
@@ -364,6 +379,9 @@ func BuildZTAPIModelPricePreview(source *ZTAPIModelPriceSource) (*ZTAPIModelPric
 	if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) {
 		frozenRetail, _ = ztapiXcloudRules20261114(source)
 	}
+	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
+		frozenRetail, _ = ztapiXcloudRules20261128(source)
+	}
 	if isZTAPIDatedRetailPolicy20261107(source.PricePolicy) {
 		_, frozenRetail, _ = ztapiReductionRules20261107(source)
 	}
@@ -375,6 +393,12 @@ func BuildZTAPIModelPricePreview(source *ZTAPIModelPriceSource) (*ZTAPIModelPric
 	}
 	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicySupplierAdmission20261019 {
 		_, frozenRetail, _ = ztapiSupplierAdmissionFrozenRules20261019(source)
+	}
+	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinFullCostGuard20261210 {
+		frozenRetail, _ = ztapiYunxinFullCostGuardRules20261210(source)
+	}
+	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinBTier20261210 {
+		_, frozenRetail, _ = ztapiYunxinBTierRules20261210(source)
 	}
 	if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyPoolOfficial78Sep2026 {
 		firstParty78 = map[string]decimal.Decimal{}
@@ -406,8 +430,9 @@ func BuildZTAPIModelPricePreview(source *ZTAPIModelPriceSource) (*ZTAPIModelPric
 		}
 		preview.CostUSD[dimension] = cost.StringFixed(10)
 		var sale decimal.Decimal
-		if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) || isZTAPIDatedRetailPolicy20261107(source.PricePolicy) || isZTAPICashMarginPolicy20261030(source.PricePolicy) || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyQuoteFrozenRetail20261019 ||
-			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicySupplierAdmission20261019 {
+		if IsZTAPIXcloud20261128Policy(source.PricePolicy) || source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) || isZTAPIDatedRetailPolicy20261107(source.PricePolicy) || isZTAPICashMarginPolicy20261030(source.PricePolicy) || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyQuoteFrozenRetail20261019 ||
+			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicySupplierAdmission20261019 || ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinFullCostGuard20261210 ||
+			ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyYunxinBTier20261210 {
 			sale = frozenRetail[dimension]
 		} else if ZTAPIPricePolicy(source.PricePolicy) == ZTAPIPricePolicyPoolOfficial78Sep2026 {
 			var ok bool
@@ -600,7 +625,9 @@ func ImportZTAPIModelPriceSource(input ZTAPIModelPriceSourceImport) (*ZTAPIModel
 	if isZTAPIDatedRetailPolicy20261107(input.Source.PricePolicy) {
 		return nil, nil, nil, errors.New("dated reduction sources require the controlled dated publisher")
 	}
-	if input.Source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) {
+	if input.Source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) || IsZTAPIXcloud20261128Policy(input.Source.PricePolicy) ||
+		input.Source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) ||
+		input.Source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
 		return nil, nil, nil, errors.New("Xcloud price source requires its controlled publisher")
 	}
 	input.Source.SourceModel = strings.TrimSpace(input.Source.SourceModel)
@@ -704,38 +731,39 @@ func ImportZTAPIModelPriceSource(input ZTAPIModelPriceSourceImport) (*ZTAPIModel
 }
 
 type ZTAPIModelVerification struct {
-	Modality                         string `json:"modality" gorm:"size:32;not null;default:text"`
-	ID                               int64  `json:"id" gorm:"primaryKey"`
-	ModelConfigID                    int    `json:"model_config_id" gorm:"not null;index"`
-	ChannelID                        int    `json:"channel_id" gorm:"not null;index"`
-	Protocol                         string `json:"protocol" gorm:"size:32;not null"`
-	NonStreamingPassed               bool   `json:"non_streaming_passed" gorm:"not null;default:false"`
-	StreamingRequired                bool   `json:"streaming_required" gorm:"not null;default:false"`
-	StreamingPassed                  bool   `json:"streaming_passed" gorm:"not null;default:false"`
-	UsageReconciled                  bool   `json:"usage_reconciled" gorm:"not null;default:false"`
-	MediaResultValid                 bool   `json:"media_result_valid" gorm:"not null;default:false"`
-	VideoCreatePassed                bool   `json:"video_create_passed" gorm:"not null;default:false"`
-	VideoFetchPassed                 bool   `json:"video_fetch_passed" gorm:"not null;default:false"`
-	VideoTerminalPassed              bool   `json:"video_terminal_passed" gorm:"not null;default:false"`
-	VideoRestartRecoveryPassed       bool   `json:"video_restart_recovery_passed" gorm:"not null;default:false"`
-	VideoSettlementIdempotencePassed bool   `json:"video_settlement_idempotence_passed" gorm:"not null;default:false"`
-	InvalidKeyClassified             bool   `json:"invalid_key_classified" gorm:"not null;default:false"`
-	InsufficientBalanceClassified    bool   `json:"insufficient_balance_classified" gorm:"not null;default:false"`
-	RateLimitClassified              bool   `json:"rate_limit_classified" gorm:"not null;default:false"`
-	TimeoutClassified                bool   `json:"timeout_classified" gorm:"not null;default:false"`
-	StatusCategory                   string `json:"status_category" gorm:"size:32;not null;default:''"`
-	LatencyMilliseconds              int64  `json:"latency_milliseconds" gorm:"bigint;not null;default:0"`
-	PromptTokens                     int    `json:"prompt_tokens" gorm:"not null;default:0"`
-	CompletionTokens                 int    `json:"completion_tokens" gorm:"not null;default:0"`
-	TotalTokens                      int    `json:"total_tokens" gorm:"not null;default:0"`
-	ImageProtocolContractJSON        string `json:"image_protocol_contract,omitempty" gorm:"column:image_protocol_contract_json;type:mediumtext"`
-	VideoProtocolContractJSON        string `json:"video_protocol_contract,omitempty" gorm:"column:video_protocol_contract_json;type:text"`
-	UpstreamStatusCode               int    `json:"upstream_status_code,omitempty" gorm:"-"`
-	UpstreamRequestID                string `json:"upstream_request_id,omitempty" gorm:"-"`
-	UpstreamErrorMetadata            string `json:"upstream_error_metadata,omitempty" gorm:"-"`
-	OperatorID                       int    `json:"operator_id" gorm:"not null"`
-	VerifiedAt                       int64  `json:"verified_at" gorm:"bigint;not null;index"`
-	FableRouteFingerprint            string `json:"-" gorm:"size:64;not null;default:''"`
+	Modality                         string                           `json:"modality" gorm:"size:32;not null;default:text"`
+	ID                               int64                            `json:"id" gorm:"primaryKey"`
+	ModelConfigID                    int                              `json:"model_config_id" gorm:"not null;index"`
+	ChannelID                        int                              `json:"channel_id" gorm:"not null;index"`
+	Protocol                         string                           `json:"protocol" gorm:"size:32;not null"`
+	NonStreamingPassed               bool                             `json:"non_streaming_passed" gorm:"not null;default:false"`
+	StreamingRequired                bool                             `json:"streaming_required" gorm:"not null;default:false"`
+	StreamingPassed                  bool                             `json:"streaming_passed" gorm:"not null;default:false"`
+	UsageReconciled                  bool                             `json:"usage_reconciled" gorm:"not null;default:false"`
+	MediaResultValid                 bool                             `json:"media_result_valid" gorm:"not null;default:false"`
+	VideoCreatePassed                bool                             `json:"video_create_passed" gorm:"not null;default:false"`
+	VideoFetchPassed                 bool                             `json:"video_fetch_passed" gorm:"not null;default:false"`
+	VideoTerminalPassed              bool                             `json:"video_terminal_passed" gorm:"not null;default:false"`
+	VideoRestartRecoveryPassed       bool                             `json:"video_restart_recovery_passed" gorm:"not null;default:false"`
+	VideoSettlementIdempotencePassed bool                             `json:"video_settlement_idempotence_passed" gorm:"not null;default:false"`
+	InvalidKeyClassified             bool                             `json:"invalid_key_classified" gorm:"not null;default:false"`
+	InsufficientBalanceClassified    bool                             `json:"insufficient_balance_classified" gorm:"not null;default:false"`
+	RateLimitClassified              bool                             `json:"rate_limit_classified" gorm:"not null;default:false"`
+	TimeoutClassified                bool                             `json:"timeout_classified" gorm:"not null;default:false"`
+	StatusCategory                   string                           `json:"status_category" gorm:"size:32;not null;default:''"`
+	LatencyMilliseconds              int64                            `json:"latency_milliseconds" gorm:"bigint;not null;default:0"`
+	PromptTokens                     int                              `json:"prompt_tokens" gorm:"not null;default:0"`
+	CompletionTokens                 int                              `json:"completion_tokens" gorm:"not null;default:0"`
+	TotalTokens                      int                              `json:"total_tokens" gorm:"not null;default:0"`
+	ImageProtocolContractJSON        string                           `json:"image_protocol_contract,omitempty" gorm:"column:image_protocol_contract_json;type:mediumtext"`
+	VideoProtocolContractJSON        string                           `json:"video_protocol_contract,omitempty" gorm:"column:video_protocol_contract_json;type:text"`
+	UpstreamStatusCode               int                              `json:"upstream_status_code,omitempty" gorm:"-"`
+	UpstreamRequestID                string                           `json:"upstream_request_id,omitempty" gorm:"-"`
+	UpstreamErrorMetadata            string                           `json:"upstream_error_metadata,omitempty" gorm:"-"`
+	ProbeReceipts                    []ZTAPIModelProbeReceipt20261128 `json:"probe_receipts,omitempty" gorm:"-"`
+	OperatorID                       int                              `json:"operator_id" gorm:"not null"`
+	VerifiedAt                       int64                            `json:"verified_at" gorm:"bigint;not null;index"`
+	FableRouteFingerprint            string                           `json:"-" gorm:"size:64;not null;default:''"`
 }
 
 func (ZTAPIModelVerification) TableName() string { return "ztapi_model_verifications" }
@@ -956,6 +984,63 @@ func (snapshot *ZTAPIModelPublicationSnapshot) BeforeCreate(tx *gorm.DB) error {
 			return err
 		}
 		if err := ztapiValidateXcloudSnapshot20261114(&source, snapshot); err != nil {
+			return err
+		}
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) {
+		if err := tx.First(&source, snapshot.PriceSourceID).Error; err != nil {
+			return err
+		}
+		if snapshot.ID == 0 {
+			if snapshot.PricePolicy == "" {
+				snapshot.PricePolicy = source.PricePolicy
+			}
+			if snapshot.TokenPriceRulesJSON == "" {
+				snapshot.TokenPriceRulesJSON = source.TokenPriceRulesJSON
+			}
+			if snapshot.SaleMultiplier == "" {
+				snapshot.SaleMultiplier = source.SaleMultiplier
+			}
+		}
+		if err := ztapiValidateYunxinFullCostGuardSnapshot20261210(&source, snapshot); err != nil {
+			return err
+		}
+	}
+	if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+		if err := tx.First(&source, snapshot.PriceSourceID).Error; err != nil {
+			return err
+		}
+		if snapshot.ID == 0 {
+			if snapshot.PricePolicy == "" {
+				snapshot.PricePolicy = source.PricePolicy
+			}
+			if snapshot.TokenPriceRulesJSON == "" {
+				snapshot.TokenPriceRulesJSON = source.TokenPriceRulesJSON
+			}
+			if snapshot.SaleMultiplier == "" {
+				snapshot.SaleMultiplier = source.SaleMultiplier
+			}
+		}
+		if err := ztapiValidateYunxinBTierSnapshot20261210(&source, snapshot); err != nil {
+			return err
+		}
+	}
+	if IsZTAPIXcloud20261128Policy(source.PricePolicy) {
+		if err := tx.First(&source, snapshot.PriceSourceID).Error; err != nil {
+			return err
+		}
+		if snapshot.ID == 0 {
+			if snapshot.PricePolicy == "" {
+				snapshot.PricePolicy = source.PricePolicy
+			}
+			if snapshot.TokenPriceRulesJSON == "" {
+				snapshot.TokenPriceRulesJSON = source.TokenPriceRulesJSON
+			}
+			if snapshot.SaleMultiplier == "" {
+				snapshot.SaleMultiplier = "1"
+			}
+		}
+		if err := ztapiValidateXcloudSnapshot20261128(&source, snapshot); err != nil {
 			return err
 		}
 	}

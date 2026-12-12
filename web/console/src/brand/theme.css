@@ -705,6 +705,28 @@
   box-shadow: var(--shadow-sm);
 }
 
+.model-support-categories button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-support-categories__count {
+  min-width: 20px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: center;
+}
+
+.model-support-categories button.is-active .model-support-categories__count {
+  background: var(--brand-soft);
+  color: var(--brand);
+}
+
 .account-balance {
   position: relative;
   display: grid;

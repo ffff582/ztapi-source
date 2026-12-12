@@ -149,6 +149,28 @@ func estimateFrozenXcloudUsage(s Settlement, channelID int, baseURL string, dime
 		return XcloudUsageEstimate{}, ErrXcloudQuoteMissing
 	}
 	baseURL = strings.TrimRight(baseURL, "/")
+	if model.IsZTAPIXcloud20261128Policy(snapshot.PricePolicy) {
+		source, exists := sources[snapshot.PriceSourceID]
+		if !exists || source.ID <= 0 || source.Version == 0 || source.Version != snapshot.PriceSourceVersion ||
+			source.PricePolicy != snapshot.PricePolicy || source.CreatedAt <= 0 || s.CreatedAt.IsZero() || source.CreatedAt > s.CreatedAt.Unix() ||
+			source.SourceModel != snapshot.SourceModel || source.ModelConfigID != snapshot.PublicationID ||
+			snapshot.PublicName != s.PublicModel || source.TokenPriceRulesJSON != snapshot.TokenPriceRulesJSON {
+			return XcloudUsageEstimate{}, ErrXcloudQuoteMissing
+		}
+		usage := make(map[string]int64, len(dimensions))
+		for _, dimension := range dimensions {
+			if _, duplicate := usage[dimension.Dimension]; duplicate {
+				return XcloudUsageEstimate{}, ErrXcloudQuoteMissing
+			}
+			usage[dimension.Dimension] = dimension.Quantity
+		}
+		cost, err := model.ZTAPIXcloudQuotedCost20261128(&source, snapshot.PublicName, snapshot.AllowedChannelIDs, channelID, baseURL, usage)
+		if err != nil {
+			return XcloudUsageEstimate{}, err
+		}
+		return XcloudUsageEstimate{SourceModel: snapshot.SourceModel, CostUSDT: cost.String(), SourceURL: XcloudPricingURL,
+			IsEstimate: true, DiscountFactor: XcloudSupplierDiscountFactor}, nil
+	}
 	if source, ok := sources[snapshot.PriceSourceID]; ok && snapshot.PricePolicy == string(model.ZTAPIPricePolicyXcloud20261114) {
 		if source.ID <= 0 || source.Version == 0 || source.Version != snapshot.PriceSourceVersion ||
 			source.CreatedAt <= 0 || s.CreatedAt.IsZero() || source.CreatedAt > s.CreatedAt.Unix() ||
@@ -180,7 +202,7 @@ func estimateFrozenXcloudUsage(s Settlement, channelID int, baseURL string, dime
 		}
 	case "xcloud_glm53_20261030":
 		if snapshot.SourceModel == "glm-5.3" && channelID == 8 && snapshot.PriceSourceID == 1844 &&
-			snapshot.PriceSourceVersion == 5 && slices.Equal(snapshot.AllowedChannelIDs, []int{8}) {
+			snapshot.PriceSourceVersion == 5 && (slices.Equal(snapshot.AllowedChannelIDs, []int{8}) || slices.Equal(snapshot.AllowedChannelIDs, []int{2, 8})) {
 			return estimateXcloudQuote(xcloudQuote(snapshot.SourceModel, "国产分组", "固定", "4.8", "16.8", "1.2", "0", "0", "0"), dimensions)
 		}
 	}

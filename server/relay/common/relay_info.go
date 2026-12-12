@@ -177,6 +177,7 @@ type RelayInfo struct {
 	ztapiImageSaleInputSHA256   string
 	ztapiImageDeliveryFailed    bool
 	ZTAPIReasoningOutputBudget  int
+	ZTAPIWorkbenchBoundOutput   bool
 	ztapiValidatedImageResponse *ZTAPIValidatedImageResponse
 	ztapiMediaUsageEvidence     *ZTAPIMediaUsageEvidence
 	ztapiManagedImageDispatch   *ZTAPIManagedImageDispatch

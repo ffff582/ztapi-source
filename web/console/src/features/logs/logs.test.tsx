@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react';
 import { MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -20,20 +21,15 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+function logSession() {
+  return {
+    access_token: 'memory-only-session', expires_in: 900,
+    user: { id: 41, username: 'alice', role: 1, group: 'default' },
+  };
+}
+
 function authResponse() {
-  return jsonResponse({
-    success: true,
-    data: {
-      access_token: 'memory-only-session',
-      expires_in: 900,
-      user: {
-        id: 41,
-        username: 'alice',
-        role: 1,
-        group: 'default',
-      },
-    },
-  });
+  return jsonResponse({ success: true, data: logSession() });
 }
 
 function logItem(requestID: string, timestamp: number, overrides: Record<string, unknown> = {}) {
@@ -75,33 +71,23 @@ afterEach(() => {
 
 describe('ZTAPI user log pagination', () => {
   it('navigates across the first and last log pages', async () => {
-    let resolveAuth!: (response: Response) => void;
-    const pendingAuth = new Promise<Response>((resolve) => {
-      resolveAuth = resolve;
-    });
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const url = typeof input === 'string' ? input : input.toString();
-      if (url.endsWith('/api/auth/refresh')) {
-        return pendingAuth;
-      }
-      if (url.includes('/api/log/self?')) {
-        const page = new URL(url, 'http://ztapi.test').searchParams.get('p');
-        return logPageResponse(page === '2' ? 2 : 1);
+    const session = logSession();
+    setAuthSession(session);
+    const requestedPages: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'http://ztapi.test');
+      const page = url.searchParams.get('p');
+      if (url.pathname === '/api/log/self' && url.searchParams.get('page_size') === '50' &&
+          new Headers(init?.headers).get('Authorization') === `Bearer ${session.access_token}` &&
+          (page === '1' || page === '2')) {
+        requestedPages.push(page);
+        return logPageResponse(Number(page));
       }
       return jsonResponse({ success: false, message: 'unexpected' }, 500);
-    });
-    vi.stubGlobal('fetch', fetchMock);
-    render(
-      <AppProviders>
-        <RouterProvider router={createZTAPIRouter(['/console/logs'])} />
-      </AppProviders>,
-    );
+    }));
+    renderLogs();
 
-    await act(async () => {
-      resolveAuth(authResponse());
-      await pendingAuth;
-    });
-    expect(screen.getByText('ztapi-newest')).toBeVisible();
+    expect(await screen.findByText('ztapi-newest')).toBeVisible();
     expect(screen.getByText('zt-claude-sonnet-5')).toBeVisible();
     expect(screen.getByText('0.004321 U')).toBeVisible();
     expect(screen.getByText('本次实际扣费')).toBeVisible();
@@ -110,17 +96,22 @@ describe('ZTAPI user log pagination', () => {
     expect(screen.getByText('总计 168')).toBeVisible();
     expect(screen.getByText('2 秒')).toBeVisible();
     expect(screen.getByText('第 1 / 2 页')).toBeVisible();
-    expect(screen.getByRole('button', { name: '上一页' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '下一页' })).toBeEnabled();
+    const first = within(screen.getByLabelText('日志分页'));
+    expect(first.getByRole('button', { name: '上一页' })).toBeDisabled();
+    const next = first.getByRole('button', { name: '下一页' });
+    expect(next).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    fireEvent.click(next);
     expect(await screen.findByText('ztapi-oldest')).toBeVisible();
     expect(screen.getByText('第 2 / 2 页')).toBeVisible();
-    expect(screen.getByRole('button', { name: '上一页' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled();
+    const last = within(screen.getByLabelText('日志分页'));
+    const previous = last.getByRole('button', { name: '上一页' });
+    expect(previous).toBeEnabled();
+    expect(last.getByRole('button', { name: '下一页' })).toBeDisabled();
 
-    fireEvent.click(screen.getByRole('button', { name: '上一页' }));
+    fireEvent.click(previous);
     expect(await screen.findByText('ztapi-newest')).toBeVisible();
+    expect(requestedPages).toEqual(['1', '2', '1']);
   });
 
   it('filters by model, result, and request ID while explaining safe error codes', async () => {

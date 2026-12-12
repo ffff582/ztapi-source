@@ -11,11 +11,12 @@ import (
 // ChargedQuota includes the explicit original settlement rounding allocation.
 // Units and UnitQuota are finite base-10 strings, never supplier dollar amounts.
 type ZTAPISupplierRefundDimension struct {
-	Dimension         string `json:"dimension"`
-	Units             string `json:"units"`
-	UnitQuota         string `json:"unit_quota"`
-	ChargedQuota      int64  `json:"charged_quota"`
-	TokenChargedQuota int64  `json:"token_charged_quota"`
+	OrderRoundingQuota int64  `json:"order_rounding_quota,omitempty"`
+	Dimension          string `json:"dimension"`
+	Units              string `json:"units"`
+	UnitQuota          string `json:"unit_quota"`
+	ChargedQuota       int64  `json:"charged_quota"`
+	TokenChargedQuota  int64  `json:"token_charged_quota"`
 }
 
 type ZTAPISupplierRefundUnits struct {
@@ -76,6 +77,7 @@ func planZTAPISupplierRefund(charge, tokenCharge int64, dimensions []ZTAPISuppli
 	dims := make(map[string]ZTAPISupplierRefundDimension)
 	progress := make(map[string]ZTAPISupplierRefundProgress)
 	var total, tokenTotal int64
+	roundingUsed := false
 	for _, d := range dimensions {
 		units, ok := ztapiSupplierRefundNumber(d.Units)
 		rate, rateOK := ztapiSupplierRefundNumber(d.UnitQuota)
@@ -88,9 +90,11 @@ func planZTAPISupplierRefund(charge, tokenCharge int64, dimensions []ZTAPISuppli
 		}
 		product := new(big.Rat).Mul(units, rate)
 		floor := new(big.Int).Quo(product.Num(), product.Denom())
-		if !floor.IsInt64() || floor.Int64() > d.ChargedQuota || d.ChargedQuota-floor.Int64() > 1 {
+		base := d.ChargedQuota - d.OrderRoundingQuota
+		if d.OrderRoundingQuota < 0 || d.OrderRoundingQuota > 1 || (d.OrderRoundingQuota != 0 && (rate.Sign() <= 0 || roundingUsed)) || !floor.IsInt64() || floor.Int64() > base || base-floor.Int64() > 1 {
 			return bad()
 		}
+		roundingUsed = roundingUsed || d.OrderRoundingQuota != 0
 		dims[d.Dimension] = d
 		total += d.ChargedQuota
 		tokenTotal += d.TokenChargedQuota

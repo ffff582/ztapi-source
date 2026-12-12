@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import {
-  appendFileSync,
   copyFileSync,
   mkdirSync,
   mkdtempSync,
@@ -168,15 +167,6 @@ try {
   // The manifest authenticates exact bytes. Prevent a publishing checkout from
   // rewriting mixed or CRLF line endings before those bytes reach Git.
   writeFileSync(path.join(output, '.gitattributes'), '* -text\n', 'utf8');
-  // Nested attributes take precedence over the root, even in an exported tree.
-  const preserveBytes = Buffer.from('\n* -text !eol\n');
-  for (const relativePath of listFiles(output)) {
-    if (!relativePath.endsWith('/.gitattributes')) continue;
-    const attributes = path.join(output, relativePath);
-    if (!readFileSync(attributes).subarray(-preserveBytes.length).equals(preserveBytes)) {
-      appendFileSync(attributes, preserveBytes);
-    }
-  }
 
   const manifest = createManifest(output, args.commit, sourceTag);
   writeFileSync(

@@ -17,6 +17,17 @@ var ErrZTAPIWorkbenchTaskLimit = fmt.Errorf("fixed task limit reached: %w", ErrZ
 var workbenchTaskPattern = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var workbenchHashPattern = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+const (
+	ZTAPIWorkbenchMaxWire              = 1 << 20
+	ZTAPIWorkbenchMaxOutput            = 16384
+	ZTAPIWorkbenchMaxImageCount        = 3
+	ZTAPIWorkbenchMaxImageDecodedBytes = 4 << 20
+	ZTAPIWorkbenchMaxImageBase64       = 4 * ((ZTAPIWorkbenchMaxImageDecodedBytes+2)/3 + ZTAPIWorkbenchMaxImageCount - 1)
+	ZTAPIWorkbenchMaxImageWire         = ZTAPIWorkbenchMaxWire + ZTAPIWorkbenchMaxImageBase64
+	ztapiWorkbenchPilotTextWire        = 196608
+	ztapiWorkbenchPilotOutput          = 4096
+)
+
 type ZTAPIWorkbenchTask struct {
 	ID           string `gorm:"type:varchar(36);primaryKey"`
 	UserID       int    `gorm:"not null"`
@@ -32,15 +43,38 @@ type ZTAPIWorkbenchLeg struct {
 }
 
 type ZTAPIWorkbenchNativeBounds struct {
-	BodySHA256    string
-	OutboundBytes int
-	MaxOutput     int
+	Messages         bool
+	BodySHA256       string
+	OutboundBytes    int
+	MaxOutput        int
+	ImageInputTokens int // Server-validated preflight bound, recomputed from the pinned body at dispatch.
+}
+
+func (bounds ZTAPIWorkbenchNativeBounds) valid(stage string, pilot bool) bool {
+	maxWire, maxOutput := ZTAPIWorkbenchMaxWire, ZTAPIWorkbenchMaxOutput
+	if pilot {
+		maxWire, maxOutput = ztapiWorkbenchPilotTextWire, ztapiWorkbenchPilotOutput
+	}
+	hasHash := workbenchHashPattern.MatchString(bounds.BodySHA256)
+	if bounds.ImageInputTokens != 0 {
+		if pilot || (stage != "main" && stage != "child") || !hasHash ||
+			bounds.ImageInputTokens < 1 || bounds.ImageInputTokens > 3*ZTAPIWorkbenchMaxInputTokensPerImage {
+			return false
+		}
+		maxWire = ZTAPIWorkbenchMaxImageWire
+	}
+	return (hasHash || stage == "continuation" && bounds.BodySHA256 == "") &&
+		bounds.OutboundBytes >= 1 && bounds.OutboundBytes <= maxWire && bounds.MaxOutput >= 1 && bounds.MaxOutput <= maxOutput
 }
 
 // BeginZTAPIWorkbenchBatch takes authenticated, server-priced inputs. It is
 // not a request decoder and does not grant permission to dispatch or retry.
 func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchLeg, pilot ...ZTAPIWorkbenchPilotPolicy) ([]ZTAPIRequestSettlement, error) {
-	if len(pilot) > 1 || !workbenchTaskPattern.MatchString(taskID) || limit < 1 || limit > maxBalanceLedgerQuota || !validWorkbenchStages(legs) {
+	return BeginZTAPIWorkbenchBatchWithParent(ZTAPIWorkbenchParentScope{}, taskID, limit, legs, pilot...)
+}
+
+func BeginZTAPIWorkbenchBatchWithParent(parent ZTAPIWorkbenchParentScope, taskID string, limit int64, legs []ZTAPIWorkbenchLeg, pilot ...ZTAPIWorkbenchPilotPolicy) ([]ZTAPIRequestSettlement, error) {
+	if len(pilot) > 1 || !parent.Valid() || !workbenchTaskPattern.MatchString(taskID) || limit < 1 || limit > maxBalanceLedgerQuota || !validWorkbenchStages(legs) {
 		return nil, ErrZTAPISettlementInvalid
 	}
 	first := legs[0].Settlement
@@ -55,16 +89,34 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 		}
 		row.WorkbenchTaskID, row.WorkbenchBatchID, row.WorkbenchStage = taskID, first.OperationID, leg.Stage
 		if bounds := leg.Native; bounds != nil {
-			if (!workbenchHashPattern.MatchString(bounds.BodySHA256) && !(leg.Stage == "continuation" && bounds.BodySHA256 == "")) || bounds.OutboundBytes < 1 || bounds.OutboundBytes > 196608 || bounds.MaxOutput < 1 || bounds.MaxOutput > 4096 {
+			if !bounds.valid(leg.Stage, len(pilot) != 0 && !pilot[0].Native) {
 				return nil, ErrZTAPISettlementInvalid
 			}
+			if len(pilot) == 1 && pilot[0].ProbeBodySHA256 != "" {
+				p := pilot[0]
+				wantImage := !p.MeteringSample || p.MeteringImage
+				wireLimit := ZTAPIWorkbenchRC39VisionMaxWire
+				if p.IsRC39VisionHD() {
+					wireLimit = ZTAPIWorkbenchRC39VisionHDMaxWire
+				}
+				if len(legs) != 1 || leg.Stage != "main" || (bounds.ImageInputTokens != 0) != wantImage ||
+					bounds.BodySHA256 != p.ProbeBodySHA256 || !p.permitsProbeOutput(bounds.MaxOutput) || bounds.OutboundBytes > wireLimit {
+					return nil, ErrZTAPISettlementInvalid
+				}
+			}
 			row.WorkbenchBodySHA256, row.WorkbenchOutboundMax, row.WorkbenchOutputMax = bounds.BodySHA256, bounds.OutboundBytes, bounds.MaxOutput
+			row.WorkbenchMessages = bounds.Messages
 		}
 		inputs[i], ids[i] = row, row.OperationID
 	}
 	result := make([]ZTAPIRequestSettlement, 0, len(legs))
 	err := ztapiSettlementTransaction(func(tx *gorm.DB) error {
+		activeParentLimit, parentErr := lockZTAPIWorkbenchParentTx(tx, parent, first.UserID)
+		if parentErr != nil {
+			return parentErr
+		}
 		want := ZTAPIWorkbenchTask{ID: taskID, UserID: first.UserID, Model: first.PublicModel, LimitQuota: limit}
+		var pilotBatch *ZTAPIWorkbenchPilotSpend
 		if len(pilot) == 1 {
 			p := pilot[0]
 			if p.UserID != first.UserID || !p.allowsModel(first.PublicModel) {
@@ -75,7 +127,9 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 					return ErrZTAPISettlementInvalid
 				}
 			}
-			if _, err := lockZTAPIWorkbenchPilot(tx, p); err != nil {
+			var err error
+			pilotBatch, err = lockZTAPIWorkbenchPilot(tx, p)
+			if err != nil {
 				return err
 			}
 			want.PilotBatchID = p.BatchID
@@ -87,9 +141,15 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", taskID).Take(&scope).Error; err != nil {
 			return err
 		}
-		if scope.UserID != want.UserID || scope.Model != want.Model || scope.LimitQuota != want.LimitQuota || scope.PilotBatchID != want.PilotBatchID {
+		if scope.UserID != want.UserID || scope.Model != want.Model || scope.PilotBatchID != want.PilotBatchID ||
+			(scope.PilotBatchID != "" && scope.LimitQuota != want.LimitQuota) {
 			return ErrZTAPISettlementConflict
 		}
+		if err := bindZTAPIWorkbenchParentTaskTx(tx, parent, taskID, first.UserID, first.PublicModel); err != nil {
+			return err
+		}
+		// Keep an existing turn within its original limit across an edge policy change.
+		activeLimit := min(limit, scope.LimitQuota)
 		// Read the request rows after acquiring the task lock. Different keys
 		// owned by the same user share the task limit across session renewal.
 		var found []ZTAPIRequestSettlement
@@ -103,11 +163,20 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 			for _, input := range inputs {
 				for _, row := range found {
 					if row.OperationID == input.OperationID {
+						// Pre-RC47 holds still deduplicate, but were not issued with a resume binding.
+						if input.WorkbenchMessages && !row.WorkbenchMessages {
+							input.WorkbenchMessages = false
+						}
 						if input.WorkbenchStage == "continuation" && input.WorkbenchBodySHA256 == "" && input.WorkbenchOutboundMax > 0 {
 							input.WorkbenchBodySHA256 = row.WorkbenchBodySHA256
 						}
 						if err := ztapiSettlementMatches(row, input); err != nil {
 							return err
+						}
+						if pilotBatch != nil && pilot[0].IsRC40VisionSupplement() {
+							if _, _, err := rc40VisionSupplementPendingReservation(pilotBatch, pilot[0], &row); err != nil {
+								return err
+							}
 						}
 						result = append(result, row)
 					}
@@ -117,6 +186,30 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 				return ErrZTAPISettlementConflict
 			}
 			return nil
+		}
+		if pilotBatch != nil && pilot[0].RC40VisionQAUsername() != "" {
+			user, token, err := ztapiSettlementOwners(tx, &first)
+			if err != nil {
+				return err
+			}
+			if !rc40VisionOwnersMatch(pilot[0], user, token) {
+				return ErrZTAPISettlementConflict
+			}
+			if err := pilot[0].CheckRC40VisionIndependentAccount(tx); err != nil {
+				return err
+			}
+		}
+		var supplement []rc40VisionSupplementReservation
+		if pilotBatch != nil && pilot[0].RC39VisionMetering {
+			if pilot[0].IsRC40VisionSupplement() {
+				var err error
+				supplement, err = rc40VisionSupplementReserveRoom(pilotBatch, pilot[0], inputs[0].ReservedQuota)
+				if err != nil {
+					return err
+				}
+			} else if _, err := rc39VisionClaimRoom(pilotBatch, pilot[0], inputs[0].ReservedQuota); err != nil {
+				return err
+			}
 		}
 		var usage struct {
 			SpentQuota   int64
@@ -131,20 +224,23 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 		if usage.OverrunCount != 0 {
 			return ErrZTAPIWorkbenchBudget
 		}
+		if err := checkZTAPIWorkbenchParentRoomTx(tx, parent.ID, activeParentLimit, inputs); err != nil {
+			return err
+		}
 		if len(pilot) == 1 {
 			if err := checkZTAPIWorkbenchPilotWallet(tx, pilot[0], inputs); err != nil {
 				return err
 			}
 		}
 		// Temporary holds from other legs do not make an otherwise valid request permanently oversized.
-		maxBatch := limit
+		maxBatch := activeLimit
 		for _, input := range inputs {
 			if input.ReservedQuota > maxBatch {
 				return ErrZTAPIWorkbenchTaskLimit
 			}
 			maxBatch -= input.ReservedQuota
 		}
-		remaining := limit - usage.SpentQuota
+		remaining := activeLimit - usage.SpentQuota
 		for _, input := range inputs {
 			if input.ReservedQuota > remaining {
 				return ErrZTAPIWorkbenchBudget
@@ -153,6 +249,14 @@ func BeginZTAPIWorkbenchBatch(taskID string, limit int64, legs []ZTAPIWorkbenchL
 			row, err := createZTAPIRequestSettlementTx(tx, input)
 			if err != nil {
 				return err
+			}
+			if supplement != nil {
+				supplement = append(supplement, rc40VisionSupplementReservation{
+					SettlementID: row.ID, ReserveQuota: row.InitialReservedQuota, PublicModel: row.PublicModel,
+				})
+				if err := storeRC40VisionSupplementReservations(tx, pilotBatch, supplement); err != nil {
+					return err
+				}
 			}
 			result = append(result, *row)
 		}
@@ -209,15 +313,16 @@ func ClaimZTAPIWorkbenchDispatch(taskID string, userID, tokenID int, operationID
 }
 
 func ClaimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path string, pilot ...ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
-	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, false, pilot)
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, "", pilot)
 }
 
 const (
-	ZTAPIWorkbenchOpusBetaModel   = "zt-claude-opus-5.5"
-	ZTAPIWorkbenchOpusBetaChannel = 2
-	ZTAPIWorkbenchOpusBetaSource  = "claude-opus-5-5"
-	ZTAPIWorkbenchOpusBetaMapping = "claude-opus-5-5-hc"
-	ZTAPIWorkbenchOpusBetaOrigin  = "https://ai.yunxinapi.com/hub"
+	ZTAPIWorkbenchOpusBetaModel    = "zt-claude-opus-5.5"
+	ZTAPIWorkbenchOpusBetaChannel  = 2
+	ZTAPIWorkbenchOpusBetaSource   = "claude-opus-5-5"
+	ZTAPIWorkbenchOpusBetaMapping  = "claude-opus-5-5-hc"
+	ZTAPIWorkbenchOpusBetaOrigin   = "https://ai.yunxinapi.com/hub"
+	ZTAPIWorkbenchHubResponsesPath = "/hub/v1/responses"
 )
 
 // ClaimZTAPIWorkbenchOpusBetaAttempt is only for the dedicated beta admission route.
@@ -226,35 +331,63 @@ func ClaimZTAPIWorkbenchOpusBetaAttempt(taskID string, userID, tokenID int, oper
 	if channelID != ZTAPIWorkbenchOpusBetaChannel || path != ZTAPIWorkbenchHubChatPath {
 		return nil, ErrZTAPISettlementConflict
 	}
-	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, true, nil)
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, ZTAPIWorkbenchOpusBetaModel, nil)
 }
 
-func claimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path string, opusBeta bool, pilot []ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
-	const yunxinSolPath = "/hub/v1/responses"
+func ClaimZTAPIWorkbenchNativeSonnetAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path string) (*ZTAPIRequestAttempt, error) {
+	if channelID != ZTAPIWorkbenchNativeSonnetChannel || path != ZTAPIWorkbenchMessagesPath {
+		return nil, ErrZTAPISettlementConflict
+	}
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, ZTAPIWorkbenchNativeSonnetModel, nil)
+}
+
+// ClaimZTAPIWorkbenchDeepSeekAttempt is for the pinned first-party Responses route.
+func ClaimZTAPIWorkbenchDeepSeekAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path string, pilot ...ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
+	if channelID != ZTAPIWorkbenchDeepSeekChannel || path != ZTAPIWorkbenchHubResponsesPath ||
+		len(pilot) > 1 || len(pilot) == 1 && (!pilot[0].Native || pilot[0].MeteringSample ||
+		pilot[0].PublicModel != ZTAPIWorkbenchDeepSeekModel || pilot[0].UpstreamModel != ZTAPIWorkbenchDeepSeekSource) {
+		return nil, ErrZTAPISettlementConflict
+	}
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, ZTAPIWorkbenchDeepSeekModel, pilot)
+}
+
+func ClaimZTAPIWorkbenchPinnedAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path, publicModel string) (*ZTAPIRequestAttempt, error) {
+	if publicModel == "" {
+		return nil, ErrZTAPISettlementConflict
+	}
+	return claimZTAPIWorkbenchNativeAttempt(taskID, userID, tokenID, operationID, channelID, credential, path, publicModel, nil)
+}
+
+func claimZTAPIWorkbenchNativeAttempt(taskID string, userID, tokenID int, operationID string, channelID int, credential, path, dedicatedModel string, pilot []ZTAPIWorkbenchPilotPolicy) (*ZTAPIRequestAttempt, error) {
 	const messagesPath = ZTAPIWorkbenchMessagesPath
 	if len(pilot) > 1 || channelID <= 0 || !workbenchHashPattern.MatchString(credential) ||
-		(path != "/v1/responses" && path != ZTAPIWorkbenchChatPath && path != yunxinSolPath &&
+		(path != "/v1/responses" && path != ZTAPIWorkbenchChatPath && path != ZTAPIWorkbenchHubResponsesPath &&
 			path != messagesPath && path != ZTAPIWorkbenchHubChatPath) {
 		return nil, ErrZTAPISettlementInvalid
 	}
-	if len(pilot) == 0 && !opusBeta && (path == messagesPath || path == ZTAPIWorkbenchHubChatPath) {
+	if len(pilot) == 0 && dedicatedModel == "" && (path == messagesPath || path == ZTAPIWorkbenchHubChatPath) {
 		return nil, ErrZTAPISettlementConflict
 	}
 	if len(pilot) == 1 {
 		p := pilot[0]
-		if p.UserID != userID || p.ChannelID != channelID || path != p.ExpectedWirePath() {
+		if p.UserID != userID || p.ChannelID != channelID || path != p.ExpectedWirePath() ||
+			p.RC39VisionMetering && p.CredentialSHA256 != credential {
 			return nil, ErrZTAPISettlementConflict
 		}
 	}
 	var attempt ZTAPIRequestAttempt
 	err := claimZTAPIWorkbenchDispatch(taskID, userID, tokenID, operationID, pilot, func(tx *gorm.DB, row *ZTAPIRequestSettlement, user *User, token *Token) error {
-		if path == yunxinSolPath && row.PublicModel != "zt-gpt-6.1-sol" {
+		if path == ZTAPIWorkbenchHubResponsesPath && row.PublicModel != "zt-gpt-6.1-sol" &&
+			dedicatedModel == "" && (len(pilot) != 1 || !pilot[0].MeteringSample) {
 			return ErrZTAPISettlementInvalid
 		}
-		if opusBeta && (row.PublicModel != ZTAPIWorkbenchOpusBetaModel || user.Role != common.RoleCommonUser ||
+		if dedicatedModel != "" && (row.PublicModel != dedicatedModel || user.Role != common.RoleCommonUser ||
 			!token.WorkbenchOnly || token.Group != "" || token.CrossGroupRetry ||
 			row.WorkbenchStage != "main" && row.WorkbenchStage != "child") {
 			return ErrZTAPISettlementConflict
+		}
+		if err := trackSampleDispatch(tx, row, channelID, 0, credential); err != nil {
+			return err
 		}
 		attempt = ZTAPIRequestAttempt{SettlementID: row.ID, Attempt: 1, ChannelID: channelID, CredentialVersion: credential, Protocol: path}
 		return tx.Create(&attempt).Error
@@ -319,7 +452,7 @@ func claimZTAPIWorkbenchDispatch(taskID string, userID, tokenID int, operationID
 			token.UnlimitedQuota || (token.ExpiredTime != -1 && token.ExpiredTime <= time.Now().Unix()) {
 			return ErrZTAPISettlementConflict
 		}
-		if recordAttempt != nil && (!token.ModelLimitsEnabled || token.ModelLimits != row.PublicModel || token.ExpiredTime < 1 || token.ExpiredTime > time.Now().Add(30*time.Minute).Unix()) {
+		if recordAttempt != nil && (!token.ModelLimitsEnabled || token.ModelLimits != row.PublicModel || token.ExpiredTime < 1 || token.ExpiredTime > time.Now().Add(190*time.Minute).Unix()) {
 			return ErrZTAPISettlementConflict
 		}
 		var overruns int64
@@ -332,6 +465,18 @@ func claimZTAPIWorkbenchDispatch(taskID string, userID, tokenID int, operationID
 		if batch != nil {
 			if !pilot[0].allowsModel(row.PublicModel) {
 				return ErrZTAPISettlementConflict
+			}
+			if pilot[0].RC39VisionMetering && (recordAttempt == nil || user.Role != common.RoleCommonUser || user.Group != pilot[0].QAGroup ||
+				!token.WorkbenchOnly || token.Group != "" || token.CrossGroupRetry) {
+				return ErrZTAPISettlementConflict
+			}
+			if pilot[0].RC40VisionQAUsername() != "" {
+				if !rc40VisionOwnersMatch(pilot[0], user, token) {
+					return ErrZTAPISettlementConflict
+				}
+				if err := pilot[0].CheckRC40VisionIndependentAccount(tx); err != nil {
+					return err
+				}
 			}
 			if err := checkZTAPIWorkbenchPilotWallet(tx, pilot[0], nil); err != nil {
 				return err

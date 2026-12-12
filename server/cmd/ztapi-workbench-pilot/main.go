@@ -22,11 +22,12 @@ import (
 )
 
 type pilotSettings struct {
-	listen   netip.AddrPort
-	policy   string
-	userID   int
-	proxyIPs string
-	opusBeta bool
+	listen     netip.AddrPort
+	policy     string
+	userID     int
+	proxyIPs   string
+	opusBeta   bool
+	rc39Vision bool
 }
 
 func settingsFromEnv() (pilotSettings, error) {
@@ -54,6 +55,12 @@ func settingsFromEnv() (pilotSettings, error) {
 			return config, errors.New("workbench beta cannot inherit pilot account or model settings")
 		}
 		config.opusBeta = true
+	case "rc39-vision-metering":
+		config.userID, err = strconv.Atoi(os.Getenv("ZTAPI_WORKBENCH_PILOT_USER_ID"))
+		if err != nil || config.userID < 1 || !listen.Addr().IsLoopback() || os.Getenv("ZTAPI_WORKBENCH_PILOT_MODEL") != "" {
+			return config, errors.New("RC39 vision requires a loopback listener and one explicit test account")
+		}
+		config.rc39Vision = true
 	default:
 		return config, errors.New("unrecognized workbench service mode")
 	}
@@ -111,7 +118,9 @@ func run() error {
 	}
 	engine.Use(gin.Recovery(), middleware.RequestId(), middleware.I18n())
 	middleware.SetUpLogger(engine)
-	if config.opusBeta {
+	if config.rc39Vision {
+		err = router.MountZTAPIWorkbenchRC39VisionMetering(engine, config.policy, config.userID)
+	} else if config.opusBeta {
 		err = router.MountZTAPIWorkbenchOpusBeta(engine, config.policy)
 	} else {
 		err = router.MountZTAPIWorkbenchDedicatedPilot(engine, config.policy, config.userID,

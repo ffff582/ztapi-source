@@ -1,6 +1,7 @@
 package types
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -49,6 +50,7 @@ func SanitizeZTAPIUsageIntegrityReasons(reasons []string) []string {
 	var safe []string
 	for _, allowed := range []string{
 		"usage_invalid_json", "usage_invalid_type", "usage_invalid_quantity", "usage_incomplete",
+		"usage_unsupported_cache_field", "usage_missing_cache_split", "usage_missing_token_counts",
 		"usage_alias_conflict", "usage_total_mismatch", "usage_semantic_conflict", "usage_snapshot_conflict",
 	} {
 		for _, reason := range reasons {
@@ -130,10 +132,10 @@ func safeZTAPIMeteringProtocol(value string) string {
 }
 
 func FilterZTAPINumericUsage(raw json.RawMessage) map[string]json.RawMessage {
-	return filterZTAPINumericUsage(raw, 0)
+	return filterZTAPINumericUsage(raw, 0, "")
 }
 
-func filterZTAPINumericUsage(raw json.RawMessage, depth int) map[string]json.RawMessage {
+func filterZTAPINumericUsage(raw json.RawMessage, depth int, parent string) map[string]json.RawMessage {
 	var values map[string]json.RawMessage
 	if len(raw) > 65536 || common.Unmarshal(raw, &values) != nil {
 		return nil
@@ -149,11 +151,15 @@ func filterZTAPINumericUsage(raw json.RawMessage, depth int) map[string]json.Raw
 			if len(value) <= 64 && gjson.ParseBytes(value).Type == gjson.Number {
 				safe[name] = value
 			}
+		case "cache_write_tokens_details":
+			if depth == 1 && parent == "input_tokens_details" && safeZTAPICacheWriteTTLDetails(value) {
+				safe[name] = value
+			}
 		case "prompt_tokens_details", "completion_tokens_details", "input_tokens_details", "output_tokens_details", "cache_creation":
 			if depth != 0 && !(name == "cache_creation" && depth == 1) {
 				continue
 			}
-			if nested := filterZTAPINumericUsage(value, depth+1); len(nested) > 0 {
+			if nested := filterZTAPINumericUsage(value, depth+1, name); len(nested) > 0 {
 				if encoded, err := common.Marshal(nested); err == nil {
 					safe[name] = encoded
 				}
@@ -161,4 +167,25 @@ func filterZTAPINumericUsage(raw json.RawMessage, depth int) map[string]json.Raw
 		}
 	}
 	return safe
+}
+
+func safeZTAPICacheWriteTTLDetails(raw json.RawMessage) bool {
+	if len(raw) > 160 {
+		return false
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 {
+		return false
+	}
+	duplicates, err := common.FindDuplicateJsonObjectMembers(bytes.NewReader(raw))
+	if err != nil || len(duplicates) != 0 {
+		return false
+	}
+	for _, key := range []string{"ttl_30m_tokens", "ttl_12h_tokens"} {
+		var n *int64
+		if json.Unmarshal(fields[key], &n) != nil || n == nil || *n < 0 || *n > math.MaxInt64/8 {
+			return false
+		}
+	}
+	return true
 }

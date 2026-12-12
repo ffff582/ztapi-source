@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ type ZTAPIPublicCatalogItem struct {
 	OfficialUSD            map[string]string             `json:"official_usd,omitempty"`
 	OfficialReference      *ZTAPIPublicOfficialReference `json:"official_reference,omitempty"`
 	TokenPriceRules        []ZTAPIPublicTokenPriceRule   `json:"token_price_rules,omitempty"`
+	OrderRounding          string                        `json:"order_rounding,omitempty"`
 	BillingRule            string                        `json:"billing_rule"`
 	PricingVersion         string                        `json:"pricing_version"`
 	SupportedOptions       *ZTAPIPublicSupportedOptions  `json:"supported_options,omitempty"`
@@ -314,6 +316,10 @@ func ztapiPublicOfficialUSD(rawCost, currency string, fraction decimal.Decimal, 
 }
 
 func ztapiPublicTokenPriceRules(raw string, dimensions []string) ([]ZTAPIPublicTokenPriceRule, error) {
+	return ztapiPublicTokenPriceRulesWithFreeGLMCache(raw, dimensions, false)
+}
+
+func ztapiPublicTokenPriceRulesWithFreeGLMCache(raw string, dimensions []string, freeGLMCache bool) ([]ZTAPIPublicTokenPriceRule, error) {
 	var frozen []struct {
 		Conditions []string          `json:"conditions"`
 		Sale       map[string]string `json:"sale"`
@@ -325,7 +331,8 @@ func ztapiPublicTokenPriceRules(raw string, dimensions []string) ([]ZTAPIPublicT
 	for _, rule := range frozen {
 		for _, dimension := range dimensions {
 			price, err := decimal.NewFromString(rule.Sale[dimension])
-			if err != nil || !price.IsPositive() {
+			free := freeGLMCache && len(frozen) == 1 && dimension == ZTAPIBillingDimensionCacheWrite5m && price.IsZero()
+			if err != nil || (!price.IsPositive() && !free) {
 				return nil, fmt.Errorf("frozen token pricing rule lacks %s", dimension)
 			}
 		}
@@ -620,8 +627,16 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 	if db == nil {
 		return nil, errors.New("ZTAPI database is not initialized")
 	}
+	return loadZTAPIActivePublicationsMatching(db, "")
+}
+
+func loadZTAPIActivePublicationsMatching(db *gorm.DB, publicName string) ([]ZTAPIRuntimePublication, error) {
 	var configs []ZTAPIModelConfig
-	if err := db.Where("published = ? AND publication_snapshot_id > 0", true).Order("id ASC").Find(&configs).Error; err != nil {
+	query := db.Where("published = ? AND publication_snapshot_id > 0", true)
+	if publicName != "" {
+		query = query.Where("public_name = ?", publicName)
+	}
+	if err := query.Order("id ASC").Find(&configs).Error; err != nil {
 		return nil, err
 	}
 	result := make([]ZTAPIRuntimePublication, 0, len(configs))
@@ -666,6 +681,15 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 			continue
 		}
 		if source.PricePolicy == string(ZTAPIPricePolicyXcloud20261114) && ztapiValidateXcloudSnapshot20261114(&source, &snapshot) != nil {
+			continue
+		}
+		if IsZTAPIXcloud20261128Policy(source.PricePolicy) && ztapiValidateXcloudSnapshot20261128(&source, &snapshot) != nil {
+			continue
+		}
+		if source.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) && ztapiValidateYunxinFullCostGuardSnapshot20261210(&source, &snapshot) != nil {
+			continue
+		}
+		if source.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) && ztapiValidateYunxinBTierSnapshot20261210(&source, &snapshot) != nil {
 			continue
 		}
 		sourceMultiplier, multiplierErr := ztapiNormalizedSaleMultiplier(source.SaleMultiplier)
@@ -764,11 +788,48 @@ func loadZTAPIActivePublications(db *gorm.DB) ([]ZTAPIRuntimePublication, error)
 }
 
 func ListZTAPIPublicCatalog() ([]ZTAPIPublicCatalogItem, error) {
+	items, _, err := ListZTAPIPublicCatalogAndRuntime()
+	return items, err
+}
+
+func ListZTAPIPublicCatalogAndRuntime() ([]ZTAPIPublicCatalogItem, map[string]ZTAPIRuntimePublication, error) {
 	publications, err := listCachedZTAPIRuntimePublications()
+	return ztapiCatalogWithRuntime(publications, err)
+}
+
+// Workbench uses the authoritative publications when pricing is changed by
+// another process. Do not invalidate the shared alias cache on every request.
+func ListZTAPIWorkbenchCurrentCatalog(ctx context.Context) ([]ZTAPIPublicCatalogItem, map[string]ZTAPIRuntimePublication, error) {
+	if DB == nil {
+		return nil, nil, ErrZTAPIModelNotPublic
+	}
+	publications, err := loadZTAPIActivePublicationsMatching(DB.WithContext(ctx), "")
+	return ztapiCatalogWithRuntime(publications, err)
+}
+
+func GetZTAPIWorkbenchCurrentPublication(ctx context.Context, publicName string) (*ZTAPIRuntimePublication, error) {
+	if DB == nil || publicName == "" {
+		return nil, ErrZTAPIModelNotPublic
+	}
+	publications, err := loadZTAPIActivePublicationsMatching(DB.WithContext(ctx), publicName)
 	if err != nil {
 		return nil, err
 	}
-	return buildZTAPIPublicCatalog(publications), nil
+	if len(publications) != 1 || publications[0].PublicName != publicName {
+		return nil, ErrZTAPIModelNotPublic
+	}
+	return &publications[0], nil
+}
+
+func ztapiCatalogWithRuntime(publications []ZTAPIRuntimePublication, err error) ([]ZTAPIPublicCatalogItem, map[string]ZTAPIRuntimePublication, error) {
+	if err != nil {
+		return nil, nil, err
+	}
+	byName := make(map[string]ZTAPIRuntimePublication, len(publications))
+	for _, pub := range publications {
+		byName[pub.PublicName] = pub
+	}
+	return buildZTAPIPublicCatalog(publications), byName, nil
 }
 
 func runtimePublicationFromCache(publication ztapiPublishedModel) ZTAPIRuntimePublication {
@@ -863,8 +924,13 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			BillingRule:            ztapiBillingRule(publication.BillingDimensions),
 			PricingVersion:         fmt.Sprintf("ztapi-snapshot-%d", publication.SnapshotID),
 		}
+		if ztapiPublicTokenQuotaGuardEligible(publication) {
+			item.OrderRounding = types.ZTAPIOrderRoundingTokenQuotaGuardV1
+		}
 		if publication.TokenPriceRulesJSON != "" {
-			rules, err := ztapiPublicTokenPriceRules(publication.TokenPriceRulesJSON, publication.BillingDimensions)
+			freeGLMCache := publication.PricePolicy == string(ZTAPIPricePolicyXcloud20261128) && publication.SourceModel == "glm-5.2" &&
+				publication.Protocol == ZTAPIProtocolOpenAICompatible && len(publication.AllowedChannelIDs) == 1 && publication.AllowedChannelIDs[0] == 8
+			rules, err := ztapiPublicTokenPriceRulesWithFreeGLMCache(publication.TokenPriceRulesJSON, publication.BillingDimensions, freeGLMCache)
 			if err != nil {
 				continue
 			}
@@ -873,8 +939,10 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 				for index := range item.TokenPriceRules {
 					item.TokenPriceRules[index].OfficialUSD = copyZTAPIStringMap(publication.TokenOfficialRules[index].OfficialUSD)
 				}
-			} else if verified := ztapiPublicVerifiedOfficialTokenPrices(publication.SourceModel, item.TokenPriceRules); len(verified) > 0 {
-				item.TokenPriceRules = verified
+			} else if publication.PricePolicy != string(ZTAPIPricePolicyYunxinBTier20261210) {
+				if verified := ztapiPublicVerifiedOfficialTokenPrices(publication.SourceModel, item.TokenPriceRules); len(verified) > 0 {
+					item.TokenPriceRules = verified
+				}
 			}
 			item.InputPricePerMillion = ""
 			item.OutputPricePerMillion = ""
@@ -899,6 +967,7 @@ func buildZTAPIPublicCatalog(publications []ZTAPIRuntimePublication) []ZTAPIPubl
 			}
 		} else {
 			applyZTAPIOfficialComparison20261107(publication.SourceModel, &item)
+			applyZTAPIVerifiedOfficialReferenceFallback(publication.SourceModel, &item)
 		}
 		items = append(items, item)
 	}

@@ -31,6 +31,11 @@ func validateConvertedToolMessageSequence(messages []dto.Message) error {
 }
 
 func ClaudeToOpenAIRequest(claudeRequest dto.ClaudeRequest, info *relaycommon.RelayInfo) (*dto.GeneralOpenAIRequest, error) {
+	if info != nil {
+		if billing, ok := info.Billing.(*ztapiDurableBilling); ok && billing.workbenchMessagesReplay != ([32]byte{}) {
+			return nil, conversionInvalidRequest("workbench thinking replay requires native Messages")
+		}
+	}
 	openAIRequest := dto.GeneralOpenAIRequest{
 		Model:       claudeRequest.Model,
 		Temperature: claudeRequest.Temperature,

@@ -214,6 +214,7 @@ func reconcileZTAPIPublishedRoutesTx(tx *gorm.DB) (bool, error) {
 func invalidateZTAPICatalogCaches() {
 	InvalidatePricingCache()
 	InvalidateZTAPIAliasCache()
+	ResetZTAPIConnectivityCache()
 }
 
 func saveChannelStatusAndReconcile(channel *Channel, updateAbilities bool) error {

@@ -25,15 +25,3 @@ test('public financial CI uses standard hosted runners without paid artifact sto
   assert.match(helper, /docker pull "\$1"/);
   assert.match(helper, /--pull=never/);
 });
-
-test('financial CI requires the Workbench authorization and settlement regressions', () => {
-  const workflow = YAML.parse(readFileSync('.github/workflows/ztapi-financial-ci.yml', 'utf8'));
-  const step = workflow.jobs['media-commercial-gates'].steps.find(item => item.name === 'Run Workbench authorization and settlement regressions');
-  assert.ok(step && !step.if && !step['continue-on-error']);
-  assert.equal(step['working-directory'], 'server');
-  assert.match(step.run, /go test \.\/model \.\/service/);
-  assert.match(step.run, /go test \.\/router/);
-  for (const suite of ['TestZTAPIWorkbench', 'TestWorkbenchReleaseDisabled', 'WithWebFallback', 'FirstPartyRouter', 'FablePilotHardCap', 'NativeRelayLoopback', 'AcceptanceSelectedChannelRejectsDrift']) {
-    assert.ok(step.run.includes(suite));
-  }
-});

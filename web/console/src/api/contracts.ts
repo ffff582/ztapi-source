@@ -48,7 +48,11 @@ export interface PageEnvelope<T> {
   items: T[];
 }
 
+export type ModelConnectivityStatus = 'green' | 'standby' | 'yellow' | 'red' | 'gray';
+
 export interface PricingModel {
+  connectivity_status?: ModelConnectivityStatus;
+  connectivity_updated_at?: number;
   modality?: UserModelModality;
   provider_family?: string;
   vendor_name?: string;
@@ -63,6 +67,7 @@ export interface PricingModel {
   supported_options?: UserModelSupportedOptions;
   pricing_rules?: UserModelPricingRule[];
   token_price_rules?: UserModelTokenPriceRule[];
+  order_rounding?: 'token_quota_guard_v1';
   billing_unit?: string;
   image_sale?: ImageSale;
   model_name: string;
@@ -205,6 +210,8 @@ export interface ImageSale {
 }
 
 export interface UserModelCatalogItem {
+  connectivity_status?: ModelConnectivityStatus;
+  connectivity_updated_at?: number;
   modality: UserModelModality;
   model_name: string;
   provider_family: string;
@@ -223,6 +230,7 @@ export interface UserModelCatalogItem {
   supported_options?: UserModelSupportedOptions;
   pricing_rules?: UserModelPricingRule[];
   token_price_rules?: UserModelTokenPriceRule[];
+  order_rounding?: 'token_quota_guard_v1';
   billing_unit?: string;
   image_sale?: ImageSale;
 }
@@ -384,14 +392,15 @@ function parseRequiredStringRecord(value: unknown): Record<string, string> {
   return result;
 }
 
-function parseDecimalStringRecord(value: unknown): Record<string, string> {
+function parseDecimalStringRecord(value: unknown, explicitlyFreeDimension?: string): Record<string, string> {
   if (!isRecord(value)) {
     throw new DataContractError();
   }
 
   const result: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value)) {
-    if (!requiredString(key) || !positiveDecimalString(entry)) {
+    const explicitZero = key === explicitlyFreeDimension && typeof entry === 'string' && /^0(?:\.0+)?$/.test(entry);
+    if (!requiredString(key) || (!positiveDecimalString(entry) && !explicitZero)) {
       throw new DataContractError();
     }
     result[key] = entry;
@@ -469,6 +478,19 @@ function parseImageSale(value: unknown): ImageSale | undefined {
     included_reference_units: value.included_reference_units,
     reference_unit_pixels: value.reference_unit_pixels,
     reference_unit_price: value.reference_unit_price,
+  };
+}
+
+function parseModelConnectivity(value: Record<string, unknown>) {
+  const status = value.connectivity_status === undefined ? 'gray' : value.connectivity_status;
+  const updatedAt = value.connectivity_updated_at;
+  if (!['green', 'standby', 'yellow', 'red', 'gray'].includes(status as string) ||
+    (updatedAt !== undefined && (typeof updatedAt !== 'number' || !Number.isSafeInteger(updatedAt) || updatedAt < 0))) {
+    throw new DataContractError();
+  }
+  return {
+    connectivity_status: status as ModelConnectivityStatus,
+    ...(updatedAt !== undefined ? { connectivity_updated_at: updatedAt as number } : {}),
   };
 }
 
@@ -672,6 +694,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
       }
     }
     return {
+      ...parseModelConnectivity(value),
       modality: modality as UserModelModality,
       model_name: value.model_name,
       provider_family: value.provider_family,
@@ -701,7 +724,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
     throw new DataContractError();
   }
   const tokenPriceRules: UserModelTokenPriceRule[] | undefined = hasTokenTiers
-    ? (value.token_price_rules as unknown[]).map((rule) => {
+    ? (value.token_price_rules as unknown[]).map((rule, _index, tiers) => {
       if (!isRecord(rule) || ![2, 3].includes(Object.keys(rule).length) ||
         Object.keys(rule).some((key) => !['conditions', 'sale_usd', 'official_usd'].includes(key)) ||
         !Object.prototype.hasOwnProperty.call(rule, 'conditions') ||
@@ -709,7 +732,9 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
         throw new DataContractError();
       }
       const conditions = parseStringArray(rule.conditions);
-      const ruleSaleUSD = parseDecimalStringRecord(rule.sale_usd);
+      const freeDimension = value.model_name === 'zt-glm-5.2' && value.provider_family === 'glm' &&
+        protocol === 'openai_compatible' && tiers.length === 1 && conditions.length === 0 ? 'cache_write_5m' : undefined;
+      const ruleSaleUSD = parseDecimalStringRecord(rule.sale_usd, freeDimension);
       const ruleOfficialUSD = rule.official_usd === undefined ? {} : parseDecimalStringRecord(rule.official_usd);
       if (
         new Set(conditions).size !== conditions.length ||
@@ -749,6 +774,7 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
   }
 
   return {
+    ...parseModelConnectivity(value),
     modality: modality as UserModelModality,
     model_name: value.model_name,
     provider_family: value.provider_family,
@@ -765,6 +791,8 @@ function parseUserModelCatalogItem(value: unknown): UserModelCatalogItem {
     billing_rule: billingRule as UserModelCatalogItem['billing_rule'],
     pricing_version: value.pricing_version,
     token_price_rules: tokenPriceRules,
+    ...(modality === 'text' && value.order_rounding === 'token_quota_guard_v1'
+      ? { order_rounding: value.order_rounding } as const : {}),
   };
 }
 
@@ -982,6 +1010,7 @@ export function parsePricingModels(value: unknown): PricingModel[] {
         supported_options: catalog.supported_options,
         pricing_rules: catalog.pricing_rules,
         token_price_rules: catalog.token_price_rules,
+        ...(catalog.order_rounding ? { order_rounding: catalog.order_rounding } : {}),
         billing_unit: catalog.billing_unit,
         ...(catalog.image_sale ? { image_sale: catalog.image_sale } : {}),
       };
@@ -998,6 +1027,7 @@ export function parsePricingModels(value: unknown): PricingModel[] {
     };
 
     return {
+      ...parseModelConnectivity(item),
       model_name: item.model_name,
       description: item.description ?? '',
       quota_type: item.quota_type,

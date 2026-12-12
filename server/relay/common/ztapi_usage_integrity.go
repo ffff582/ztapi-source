@@ -40,6 +40,36 @@ func ObserveZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte) *dto.U
 	return observeZTAPIOpenAIUsage(c, info, raw, nil)
 }
 
+// The verified Yunxin GPT Responses receipt includes two redundant zero
+// counters. Nonzero writes need a separate, verified pricing interpretation.
+func ztapiYunxinZeroCacheWriteDetails(info *RelayInfo, prefix string, fields map[string]json.RawMessage, raw json.RawMessage) bool {
+	snapshot := info.ZTAPIPublicationSnapshot
+	if snapshot == nil || info.ChannelMeta == nil ||
+		info.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses ||
+		prefix != "input_tokens_details." || strings.TrimSpace(string(fields["cache_write_tokens"])) != "0" {
+		return false
+	}
+	baseURL := strings.TrimRight(info.ChannelBaseUrl, "/")
+	yunxinVerified := snapshot.PublicName == "zt-gpt-6.1-sol" && snapshot.SourceModel == "gpt-6.1-sol" &&
+		info.ChannelId == 2 && info.UpstreamModelName == "gpt-6.1-sol-hc" && baseURL == "https://ai.yunxinapi.com/hub"
+	if snapshot.WorkbenchSnapshotID > 0 && len(snapshot.AllowedChannelIDs) == 1 && snapshot.AllowedChannelIDs[0] == 2 &&
+		info.ChannelId == 2 && baseURL == "https://ai.yunxinapi.com/hub" &&
+		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel+"-hc" &&
+		strings.HasPrefix(snapshot.SourceModel, "gpt-") {
+		yunxinVerified = true
+	}
+	xcloudVerified := (info.ChannelId == 6 || info.ChannelId == 7 || info.ChannelId == 8) && baseURL == "https://www.xcloudtoken.com" &&
+		snapshot.PublicName == "zt-"+snapshot.SourceModel && info.UpstreamModelName == snapshot.SourceModel &&
+		strings.HasPrefix(snapshot.SourceModel, "gpt-")
+	if !yunxinVerified && !xcloudVerified {
+		return false
+	}
+	var details map[string]json.RawMessage
+	return basecommon.RejectDuplicateJsonObjectMembers(bytes.NewReader(raw)) == nil && basecommon.Unmarshal(raw, &details) == nil && len(details) == 2 &&
+		strings.TrimSpace(string(details["ttl_30m_tokens"])) == "0" &&
+		strings.TrimSpace(string(details["ttl_12h_tokens"])) == "0"
+}
+
 // normalizeZTAPIEmbeddedClaudeBillingUsage validates all Xcloud receipt
 // evidence before converting native exclusive input to inclusive input.
 func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.RawMessage) (json.RawMessage, bool, string) {
@@ -145,9 +175,10 @@ func normalizeZTAPIEmbeddedClaudeBillingUsage(info *RelayInfo, usageRaw json.Raw
 	hasTopInput := false
 	zeroOutputAlias := false
 	verifiedZeroAlias := channel.ChannelId == 4 && map[string]bool{
-		"claude-fable-5": true, "claude-haiku-4-5-20251001": true,
-		"claude-opus-4-6": true, "claude-opus-4-7": true, "claude-opus-4-8": true,
-		"claude-sonnet-4-6": true, "claude-sonnet-5": true,
+		"claude-fable-5": true, "claude-fable-5-1": true, "claude-fable-5-2": true,
+		"claude-haiku-4-5-20251001": true, "claude-haiku-5-5": true,
+		"claude-opus-4-6": true, "claude-opus-4-7": true, "claude-opus-4-8": true, "claude-opus-5-5": true,
+		"claude-sonnet-4-6": true, "claude-sonnet-5": true, "claude-sonnet-5-5": true,
 	}[channel.UpstreamModelName]
 	checkTier := func(name string, value int64) bool {
 		if old, exists := cacheCreation[name]; exists && old != value {
@@ -319,6 +350,12 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 			info.ZTAPIMetering.UnverifiedUsage = copy.Sanitized()
 		}
 	}
+	describeIncomplete := func(reason string) {
+		if info.GetFinalRequestRelayFormat() != types.RelayFormatOpenAIResponses {
+			reason = "usage_incomplete"
+		}
+		fail(reason)
+	}
 	var envelope map[string]json.RawMessage
 	if basecommon.Unmarshal(raw, &envelope) != nil {
 		fail("usage_invalid_json")
@@ -384,13 +421,21 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 			path := prefix + name
 			if (prefix == "cache_creation." || strings.HasSuffix(prefix, ".cache_creation.")) &&
 				name != "ephemeral_5m_input_tokens" && name != "ephemeral_1h_input_tokens" {
-				fail("usage_incomplete")
+				describeIncomplete("usage_unsupported_cache_field")
 				continue
 			}
 			switch name {
+			case "cache_write_tokens_details":
+				if !ztapiYunxinZeroCacheWriteDetails(info, prefix, fields, value) {
+					describeIncomplete("usage_unsupported_cache_field")
+				}
 			case "prompt_tokens_details", "input_tokens_details", "completion_tokens_details", "output_tokens_details", "cache_creation":
 				if prefix != "" && !(name == "cache_creation" && (prefix == "prompt_tokens_details." || prefix == "input_tokens_details.")) {
-					fail("usage_incomplete")
+					if name == "cache_creation" {
+						describeIncomplete("usage_unsupported_cache_field")
+					} else {
+						fail("usage_incomplete")
+					}
 					continue
 				}
 				if string(value) == "null" {
@@ -426,7 +471,7 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 						if path == "cache_creation_input_tokens" {
 							fail("usage_semantic_conflict")
 						} else {
-							fail("usage_incomplete")
+							describeIncomplete("usage_unsupported_cache_field")
 						}
 					}
 				}
@@ -450,7 +495,7 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 				fail("usage_semantic_conflict")
 			default:
 				if strings.Contains(name, "cache") || prefix == "cache_creation." || strings.HasSuffix(prefix, ".cache_creation.") {
-					fail("usage_incomplete")
+					describeIncomplete("usage_unsupported_cache_field")
 				}
 			}
 		}
@@ -516,7 +561,7 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 		}
 	}
 	if (pool5m || pool1h) && has5m != has1h {
-		fail("usage_incomplete")
+		describeIncomplete("usage_missing_cache_split")
 	}
 	// Frozen prices do not establish a presence contract for legacy suppliers.
 	// Only the documented K3 version currently requires complete cache counters.
@@ -538,7 +583,7 @@ func observeZTAPIOpenAIUsage(c *gin.Context, info *RelayInfo, raw []byte, chatHe
 		alias("completion_tokens_details."+name, "output_tokens_details."+name)
 	}
 	if !hasInput || !hasOutput {
-		fail("usage_incomplete")
+		describeIncomplete("usage_missing_token_counts")
 	}
 	if has5m || has1h {
 		if hasWrite && cacheWrite < write5m+write1h {

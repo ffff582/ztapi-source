@@ -1,15 +1,19 @@
 package service
 
 import (
+	"bufio"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"mime"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -19,15 +23,24 @@ import (
 )
 
 type ztapiDurableBilling struct {
-	mu             sync.Mutex
-	row            *model.ZTAPIRequestSettlement
-	info           *relaycommon.RelayInfo
-	usageJSON      string
-	dimensionsJSON string
-	attempt        *model.ZTAPIRequestAttempt
-	safetyOutcome  bool
-	pilot          model.ZTAPIWorkbenchPilotPolicy
-	opusBeta       bool
+	mu                      sync.Mutex
+	row                     *model.ZTAPIRequestSettlement
+	info                    *relaycommon.RelayInfo
+	usageJSON               string
+	dimensionsJSON          string
+	attempt                 *model.ZTAPIRequestAttempt
+	safetyOutcome           bool
+	pilot                   model.ZTAPIWorkbenchPilotPolicy
+	opusBeta                bool
+	workbenchNativeSonnet   bool
+	workbenchBridgedClaude  bool
+	workbenchNativeDeepSeek bool
+	workbenchExecution      model.ZTAPIWorkbenchExecution
+	workbenchDeepSeekInput  json.RawMessage
+	workbenchMessagesReplay [32]byte
+	workbenchGeneration     workbenchGenerationControl
+	workbenchImage          *workbenchImageDispatch
+	workbenchSSEReceipt     *workbenchSSEReceipt
 }
 
 func newZTAPIDurableBilling(info *relaycommon.RelayInfo, amount int) (*ztapiDurableBilling, *types.NewAPIError) {
@@ -170,8 +183,7 @@ func (s *ztapiDurableBilling) Refund(c *gin.Context) error {
 	}
 	if s.row.WorkbenchTaskID != "" {
 		if !s.row.Dispatched {
-			// A competing handler may have claimed this hold. Only an explicit
-			// release operation may return an undispatched workbench hold.
+			// Only the explicit pre-send path can prove an adopted hold was unused.
 			return nil
 		}
 		row, err := model.PendZTAPIRequestSettlement(s.row.OperationID, "{}", model.ZTAPIMissingUpstreamBillingUnconfirmed)
@@ -219,6 +231,43 @@ func (s *ztapiDurableBilling) Refund(c *gin.Context) error {
 	return nil
 }
 
+const workbenchUnusedRouteHoldKey = "ztapi-workbench-unused-route-hold"
+
+// ReleaseZTAPIWorkbenchRouteUnavailable only runs at deterministic failure
+// points before the HTTP send. A stale local snapshot cannot prove non-dispatch.
+func ReleaseZTAPIWorkbenchRouteUnavailable(c *gin.Context, info *relaycommon.RelayInfo) {
+	if info == nil {
+		return
+	}
+	s, ok := info.Billing.(*ztapiDurableBilling)
+	if !ok || !IsZTAPIWorkbenchRelay(c) {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attempt != nil || s.row == nil || s.row.Dispatched || s.row.Status != model.ZTAPISettlementReserved {
+		return
+	}
+	bound, _ := c.Get(workbenchRelayHoldKey)
+	hold, ok := bound.(workbenchRelayHold)
+	if !ok || s.row.OperationID != hold.hold || s.row.WorkbenchTaskID != hold.task || s.row.UserID != info.UserId || s.row.TokenID != info.TokenId {
+		return
+	}
+	row, err := model.ReleaseZTAPIWorkbenchBeforeAttempt(hold.hold, hold.task, info.UserId, info.TokenId, s.row.WorkbenchBodySHA256)
+	if err != nil {
+		if !errors.Is(err, model.ErrZTAPISettlementConflict) {
+			common.SysError("workbench predispatch release was not confirmed")
+		}
+		return
+	}
+	s.row = row
+	c.Set(workbenchUnusedRouteHoldKey, hold.hold)
+}
+
+func ZTAPIWorkbenchRouteReleased(c *gin.Context, hold string) bool {
+	return hold != "" && c.GetString(workbenchUnusedRouteHoldKey) == hold
+}
+
 func MarkZTAPIBillingDispatched(info *relaycommon.RelayInfo) error {
 	if info == nil {
 		return nil
@@ -229,6 +278,9 @@ func MarkZTAPIBillingDispatched(info *relaycommon.RelayInfo) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.workbenchImage != nil {
+		return model.ErrZTAPISettlementConflict
+	}
 	if err := model.MarkZTAPIRequestDispatched(s.row.OperationID); err != nil {
 		return err
 	}
@@ -241,6 +293,18 @@ func BeginZTAPIBillingAttempt(info *relaycommon.RelayInfo, path string) error {
 		return nil
 	}
 	s, ok := info.Billing.(*ztapiDurableBilling)
+	if info.ChannelMeta != nil {
+		src := ""
+		if snap := info.ZTAPIPublicationSnapshot; snap != nil {
+			src = snap.SourceModel
+		}
+		if model.XcloudSampleRouteMatches(src, info.ChannelId) || model.XcloudSampleRouteMatches(info.UpstreamModelName, info.ChannelId) || model.XcloudSampleRouteMatches(info.OriginModelName, info.ChannelId) {
+			public, _, _, identityErr := model.ZTAPIXcloudPublicIdentity20261128(src)
+			if !ok || s == nil || s.row == nil || identityErr != nil || !model.XcloudSampleRouteMatches(src, info.ChannelId) || s.row.PublicModel != public || (info.UpstreamModelName != "" && info.UpstreamModelName != src) {
+				return model.ErrXcloudSampleRouteUnavailable
+			}
+		}
+	}
 	if !ok {
 		return nil
 	}
@@ -250,7 +314,14 @@ func BeginZTAPIBillingAttempt(info *relaycommon.RelayInfo, path string) error {
 	var attempt *model.ZTAPIRequestAttempt
 	var err error
 	if s.row.WorkbenchTaskID != "" {
-		if info.ZTAPIPublicationSnapshot == nil || !slices.Contains(info.ZTAPIPublicationSnapshot.AllowedChannelIDs, info.ChannelId) {
+		if s.workbenchImage != nil {
+			if s.workbenchImage.approvedPath == "" || s.workbenchImage.approvedPath != path {
+				return model.ErrZTAPISettlementConflict
+			}
+			s.workbenchImage.approvedPath = ""
+		}
+		if info.ZTAPIPublicationSnapshot == nil || !slices.Contains(info.ZTAPIPublicationSnapshot.AllowedChannelIDs, info.ChannelId) ||
+			s.workbenchExecution.PinnedChannelID > 0 && s.workbenchExecution.PinnedChannelID != info.ChannelId {
 			return model.ErrZTAPISettlementConflict
 		}
 		if s.opusBeta {
@@ -258,18 +329,46 @@ func BeginZTAPIBillingAttempt(info *relaycommon.RelayInfo, path string) error {
 				return model.ErrZTAPISettlementConflict
 			}
 			attempt, err = model.ClaimZTAPIWorkbenchOpusBetaAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path)
+		} else if s.workbenchBridgedClaude && s.pilot.BatchID == "" {
+			attempt, err = model.ClaimZTAPIWorkbenchPinnedAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, s.row.PublicModel)
+		} else if s.workbenchNativeSonnet && s.pilot.BatchID == "" {
+			if s.row.PublicModel == model.ZTAPIWorkbenchNativeSonnetModel {
+				attempt, err = model.ClaimZTAPIWorkbenchNativeSonnetAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path)
+			} else {
+				attempt, err = model.ClaimZTAPIWorkbenchPinnedAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, s.row.PublicModel)
+			}
 		} else {
 			var policy []model.ZTAPIWorkbenchPilotPolicy
 			if s.pilot.BatchID != "" {
 				policy = []model.ZTAPIWorkbenchPilotPolicy{s.pilot}
 			}
-			attempt, err = model.ClaimZTAPIWorkbenchNativeAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+			if s.workbenchNativeDeepSeek {
+				if info.ChannelMeta == nil || info.ChannelType != constant.ChannelTypeOpenAI ||
+					info.UpstreamModelName != s.workbenchExecution.UpstreamModel {
+					return model.ErrZTAPISettlementConflict
+				}
+				if s.row.PublicModel == model.ZTAPIWorkbenchDeepSeekModel && s.pilot.BatchID != "" {
+					attempt, err = model.ClaimZTAPIWorkbenchDeepSeekAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+				} else if s.pilot.BatchID == "" {
+					attempt, err = model.ClaimZTAPIWorkbenchPinnedAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, s.row.PublicModel)
+				} else {
+					attempt, err = model.ClaimZTAPIWorkbenchDeepSeekAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+				}
+			} else if s.pilot.BatchID == "" && s.workbenchExecution.Role == "project" {
+				attempt, err = model.ClaimZTAPIWorkbenchPinnedAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, s.row.PublicModel)
+			} else {
+				attempt, err = model.ClaimZTAPIWorkbenchNativeAttempt(s.row.WorkbenchTaskID, s.row.UserID, s.row.TokenID, s.row.OperationID, info.ChannelId, credential, path, policy...)
+			}
 		}
 	} else {
 		attempt, err = model.BeginZTAPIRequestAttempt(s.row.OperationID, info.ChannelId, credential, path)
 	}
 	if err != nil {
 		return err
+	}
+	if s.row.WorkbenchTaskID != "" && s.workbenchImage != nil {
+		// The dispatch claim consumed approvedPath; keep the claimed path for settlement.
+		s.workbenchImage.dispatchedPath = path
 	}
 	s.attempt = attempt
 	s.row.Dispatched = true
@@ -289,12 +388,26 @@ func ObserveZTAPIBillingResponse(info *relaycommon.RelayInfo, response *http.Res
 	if s.attempt == nil {
 		return model.ErrZTAPISettlementInvalid
 	}
+	if model.XcloudSampleRouteMatches(s.row.PublicModel, s.attempt.ChannelID) {
+		if ids := response.Header.Values(common.RequestIdKey); len(ids) == 1 && ids[0] != "" {
+			if err := model.RecordXcloudSampleWireID(model.DB, s.row.ID, s.attempt.ChannelID, s.attempt.CredentialVersion, ids[0]); err != nil {
+				common.SysError("Xcloud supplier receipt ID could not be linked to monitored settlement")
+			}
+		}
+	}
 	id := ""
+	headerPresent := false
 	contract := info.ZTAPIPublicationSnapshot
 	bodyFieldOwnsRequestID := contract != nil && contract.ImageProtocolContract != nil &&
 		contract.ImageProtocolContract.RequestIDSource == types.ZTAPIResponseIDSourceBodyField
 	if !bodyFieldOwnsRequestID {
 		for _, name := range []string{"x-request-id", "request-id", "x-goog-request-id", "x-amzn-requestid"} {
+			if values := response.Header.Values(name); len(values) != 0 {
+				headerPresent = true
+				if s.row.WorkbenchTaskID != "" && (len(values) != 1 || !safeUpstreamRequestID(values[0])) {
+					return model.ErrZTAPISettlementInvalid
+				}
+			}
 			if v := response.Header.Get(name); v != "" {
 				id = v
 				break
@@ -302,14 +415,58 @@ func ObserveZTAPIBillingResponse(info *relaycommon.RelayInfo, response *http.Res
 		}
 		if req := response.Request; id == "" && s.row.WorkbenchTaskID != "" && req != nil && req.URL != nil && req.URL.User == nil {
 			u := req.URL
-			alias := ztapiXcloudWorkbenchRequestID(req.Method, u.Scheme, u.Host, u.EscapedPath(),
-				response.Header.Values(common.RequestIdKey))
+			alias := ztapiXcloudWorkbenchRequestID(req.Method, u.Scheme, u.Host, u.EscapedPath(), response.Header.Values(common.RequestIdKey))
 			if safeUpstreamRequestID(alias) {
 				id = alias
 			}
 		}
 	}
-	return model.RecordZTAPIRequestAttemptResponse(s.row.OperationID, s.attempt.Attempt, s.attempt.ChannelID, response.StatusCode, id)
+	if err := model.RecordZTAPIRequestAttemptResponse(s.row.OperationID, s.attempt.Attempt, s.attempt.ChannelID, response.StatusCode, id); err != nil {
+		return err
+	}
+	if s.row.WorkbenchTaskID != "" && s.attempt.Attempt == 1 && !bodyFieldOwnsRequestID && !headerPresent && id == "" &&
+		info.IsStream && response.StatusCode == http.StatusOK {
+		s.workbenchSSEReceipt = &workbenchSSEReceipt{invalid: true}
+		mediaType, _, err := mime.ParseMediaType(response.Header.Get("Content-Type"))
+		switch s.attempt.Protocol {
+		case model.ZTAPIWorkbenchMessagesPath, model.ZTAPIWorkbenchChatPath, model.ZTAPIWorkbenchHubChatPath, "/v1/responses", model.ZTAPIWorkbenchHubResponsesPath:
+			if err == nil && mediaType == "text/event-stream" && response.Body != nil {
+				credential := ""
+				if info.ChannelMeta != nil {
+					credential = info.ApiKey
+				}
+				s.workbenchSSEReceipt = &workbenchSSEReceipt{
+					ReadCloser: response.Body, reader: bufio.NewReader(response.Body), path: s.attempt.Protocol, credential: credential,
+				}
+				response.Body = s.workbenchSSEReceipt
+			}
+		}
+	}
+	return nil
+}
+
+func ReleaseZTAPIBillingBeforeHTTPSend(info *relaycommon.RelayInfo) error {
+	if info == nil {
+		return nil
+	}
+	s, ok := info.Billing.(*ztapiDurableBilling)
+	if !ok {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.attempt == nil {
+		return nil
+	}
+	row, err := model.ReleaseZTAPILocalUnsentFirstAttempt(s.row.OperationID, s.attempt.Attempt, s.attempt.ChannelID)
+	if errors.Is(err, model.ErrZTAPISettlementPending) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	s.row = row
+	return nil
 }
 
 func pendZTAPIBilling(info *relaycommon.RelayInfo, usage any, missing []string, checks ...relaycommon.ZTAPIUsageDimensionResult) error {

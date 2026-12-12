@@ -1,0 +1,58 @@
+package router
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+func TestWorkbenchV1ManifestGenerationControls(t *testing.T) {
+	gpt := "zt-gpt-6.1-sol"
+	claude := "zt-claude-sonnet-5.5"
+	p := workbenchAcceptancePolicy{jointExecution: true, allActiveUsers: true, models: map[string]WorkbenchAcceptanceModel{
+		gpt: {Model: gpt, ChannelID: 2, UpstreamOrigin: model.ZTAPIWorkbenchOpusBetaOrigin,
+			Execution: &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses",
+				UpstreamProtocol: "responses", SourceModel: "gpt-6.1-sol", UpstreamModel: "gpt-6.1-sol-hc",
+				ImageInputs: model.ZTAPIWorkbenchInlineImageInputs, MaxInputTokensPerImage: 4784}},
+		claude: {Model: claude, ChannelID: 4, UpstreamOrigin: model.ZTAPIWorkbenchXcloudOrigin,
+			Execution: &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "messages",
+				UpstreamProtocol: "messages", SourceModel: "claude-sonnet-5-5", UpstreamModel: "claude-sonnet-5-5"}},
+	}}
+	for _, disabled := range []bool{false, true} {
+		engine := gin.New()
+		cfg := workbenchPilotConfig{JointExecution: true, DispatchEnabled: true, DrainOnly: disabled}
+		mountWorkbenchFirstPartyPilot(engine, cfg, p, model.ZTAPIWorkbenchPilotPolicy{})
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/.well-known/ztapi-workbench", nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		require.Less(t, rec.Body.Len(), 4096)
+		var raw map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &raw))
+		for field, value := range map[string]string{"budget": "wire-bound-v1", "responses": "wire-bound-v1",
+			"messages": "wire-bound-v1", "protocol": "ztapi-workbench-first-party-v1"} {
+			require.JSONEq(t, `"`+value+`"`, string(raw[field]))
+		}
+		if disabled {
+			require.NotContains(t, raw, "generation_controls")
+		} else {
+			require.JSONEq(t, `{"version":1,"responses":{"zt-gpt-6.1-sol":["reasoning"]},"messages":{}}`,
+				string(raw["generation_controls"]))
+		}
+	}
+}
+
+func TestWorkbenchV1ManifestSizeDropsOnlyOptionalControls(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	renderWorkbenchV1Manifest(c, gin.H{"budget": "wire-bound-v1", "generation_controls": strings.Repeat("x", 4096)})
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Less(t, rec.Body.Len(), 4096)
+	require.JSONEq(t, `{"budget":"wire-bound-v1"}`, rec.Body.String())
+}

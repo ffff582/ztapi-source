@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"math"
+	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -12,7 +14,8 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-const ZTAPIWorkbenchMaxWire = 196608
+const ZTAPIWorkbenchMaxWire = model.ZTAPIWorkbenchMaxWire
+const workbenchInputQuotePadding = 256
 
 type workbenchResponsesBody struct {
 	Model        string          `json:"model"`
@@ -25,6 +28,24 @@ type workbenchResponsesBody struct {
 	ToolChoice   string          `json:"tool_choice"`
 	Parallel     *bool           `json:"parallel_tool_calls"`
 	CacheKey     string          `json:"prompt_cache_key"`
+	Reasoning    json.RawMessage `json:"reasoning"`
+}
+
+// ZTAPIWorkbenchWireRejection only carries fixed diagnostic labels.
+// Never populate it with decoder messages, arbitrary keys, or input values.
+type ZTAPIWorkbenchWireRejection struct {
+	field string
+	code  string
+}
+
+func (e *ZTAPIWorkbenchWireRejection) Error() string { return model.ErrZTAPISettlementInvalid.Error() }
+func (e *ZTAPIWorkbenchWireRejection) Unwrap() error { return model.ErrZTAPISettlementInvalid }
+func (e *ZTAPIWorkbenchWireRejection) Details() (field, code string) {
+	return e.field, e.code
+}
+
+func rejectWorkbenchWire(field, code string) *ZTAPIWorkbenchWireRejection {
+	return &ZTAPIWorkbenchWireRejection{field: field, code: code}
 }
 
 func decodeWorkbenchWire(data []byte, dst any) bool {
@@ -63,33 +84,118 @@ func workbenchTextWithCache(raw json.RawMessage, parts, cache bool) bool {
 }
 
 func ZTAPIWorkbenchWireOutput(data []byte, expectedModel string) (int, error) {
-	var body workbenchResponsesBody
-	if len(data) > ZTAPIWorkbenchMaxWire || !decodeWorkbenchWire(data, &body) || body.Model != expectedModel ||
-		!body.Stream || body.Store == nil || *body.Store || body.Output < 1 || body.Output > 4096 || len(body.CacheKey) > 128 ||
-		!workbenchToolChoice(body.ToolChoice) || !workbenchToolDeclarations(body.Tools, true) || !workbenchTextInput(body.Input, true) {
-		return 0, model.ErrZTAPISettlementInvalid
+	output, _, err := workbenchResponsesWire(data, expectedModel, false, nil)
+	return output, err
+}
+
+func workbenchResponsesWire(data []byte, expectedModel string, deepSeek bool, generation *workbenchGenerationWire) (int, json.RawMessage, error) {
+	if len(data) > ZTAPIWorkbenchMaxWire {
+		return 0, nil, rejectWorkbenchWire("wire", "too_large")
 	}
-	return body.Output, nil
+	var hasReasoning bool
+	var replay *bool
+	if deepSeek {
+		replay = &hasReasoning
+	}
+	if _, err := (*workbenchImageTotals)(nil).project(data, false, replay); err != nil {
+		return 0, nil, err
+	}
+	if hasReasoning && !utf8.Valid(data) {
+		return 0, nil, rejectWorkbenchWire("wire", "invalid_json")
+	}
+	body, err := workbenchResponsesOutput(data, expectedModel, hasReasoning, generation)
+	if err != nil || !hasReasoning {
+		return body.Output, nil, err
+	}
+	return body.Output, body.Input, nil
+}
+
+func workbenchResponsesOutput(data []byte, expectedModel string, deepSeek bool, generation *workbenchGenerationWire) (workbenchResponsesBody, error) {
+	var body workbenchResponsesBody
+	switch {
+	case !decodeWorkbenchWire(data, &body):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("wire", "invalid_json")
+	case body.Model != expectedModel:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("model", "model_mismatch")
+	case !body.Stream:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("stream", "invalid_value")
+	case body.Store == nil || *body.Store:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("store", "invalid_value")
+	case body.Output < 1 || body.Output > model.ZTAPIWorkbenchMaxOutput:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("max_output_tokens", "out_of_range")
+	case !generation.reasoning(body.Reasoning):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("reasoning", "invalid_control")
+	case len(body.CacheKey) > 128:
+		return workbenchResponsesBody{}, rejectWorkbenchWire("prompt_cache_key", "too_large")
+	case !workbenchToolChoice(body.ToolChoice):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("tool_choice", "invalid_value")
+	case !workbenchToolDeclarations(body.Tools, true):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("tools", "invalid_declaration")
+	case !workbenchToolHistory(body.Input, true, false, deepSeek):
+		return workbenchResponsesBody{}, rejectWorkbenchWire("input", "invalid_history")
+	}
+	return body, nil
 }
 
 // ZTAPIWorkbenchQuote covers the bounded text wire, at the highest applicable
 // input/cache rate and output rate. Unknown billing dimensions fail closed.
 func ZTAPIWorkbenchQuote(snapshot *relaycommon.ZTAPIPublicationSnapshot, outboundBytes, maxOutput int) (int64, error) {
+	return workbenchQuote(snapshot, outboundBytes, maxOutput, 0)
+}
+
+func workbenchQuote(snapshot *relaycommon.ZTAPIPublicationSnapshot, nonImageBytes, maxOutput, imageInputTokens int) (int64, error) {
 	if snapshot == nil || snapshot.Modality != model.ZTAPIModalityText || snapshot.PriceSourceID <= 0 || len(snapshot.AllowedChannelIDs) == 0 ||
-		outboundBytes < 1 || outboundBytes > ZTAPIWorkbenchMaxWire || maxOutput < 1 || maxOutput > 4096 ||
+		nonImageBytes < 1 || nonImageBytes > ZTAPIWorkbenchMaxWire || maxOutput < 1 || maxOutput > model.ZTAPIWorkbenchMaxOutput ||
 		common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) {
 		return 0, model.ErrZTAPISettlementInvalid
+	}
+	if imageInputTokens > 0 && !workbenchImageTokenPricing(snapshot) {
+		return 0, model.ErrZTAPISettlementInvalid
+	}
+	inputCount := int64(max(nonImageBytes+workbenchInputQuotePadding, common.PreConsumedQuota)) + int64(imageInputTokens)
+	if snapshot.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		if len(snapshot.AllowedChannelIDs) != 1 {
+			return 0, model.ErrZTAPISettlementInvalid
+		}
+		units := make(map[string]int64, len(snapshot.BillingDimensions))
+		for _, bucket := range snapshot.BillingDimensions {
+			units[bucket] = 0
+		}
+		units[model.ZTAPIBillingDimensionOutputTokens] = int64(maxOutput)
+		var hold int64
+		// The guard is the maximum of linear nonnegative charges. The largest
+		// allocation for the total input occurs entirely inside one input bucket.
+		for _, bucket := range snapshot.BillingDimensions {
+			if bucket == model.ZTAPIBillingDimensionOutputTokens {
+				continue
+			}
+			units[bucket] = inputCount
+			base, final, err := model.ZTAPIFrozenGuardQuote(snapshot, snapshot.AllowedChannelIDs[0], units)
+			if err != nil {
+				return 0, err
+			}
+			hold = max(hold, base, final)
+			units[bucket] = 0
+		}
+		if hold < 1 {
+			return 0, model.ErrZTAPISettlementInvalid
+		}
+		return hold, nil
 	}
 	priceMaps := []map[string]string{snapshot.SaleUSD}
 	if raw := strings.TrimSpace(snapshot.TokenPriceRulesJSON); raw != "" {
 		var rules []struct {
-			Conditions []string          `json:"conditions"`
-			Sale       map[string]string `json:"sale"`
+			Conditions    []string          `json:"conditions"`
+			Sale          map[string]string `json:"sale"`
+			RetailBasisID int64             `json:"retail_basis_id,omitempty"`
 		}
 		if !decodeWorkbenchWire([]byte(raw), &rules) || len(rules) == 0 || len(rules) > 128 {
 			return 0, model.ErrZTAPISettlementInvalid
 		}
 		for _, rule := range rules {
+			if rule.RetailBasisID < 0 {
+				return 0, model.ErrZTAPISettlementInvalid
+			}
 			priceMaps = append(priceMaps, rule.Sale)
 		}
 	}
@@ -99,15 +205,65 @@ func ZTAPIWorkbenchQuote(snapshot *relaycommon.ZTAPIPublicationSnapshot, outboun
 		if err != nil {
 			return 0, err
 		}
+		if imageInputTokens > 0 {
+			baseInput, err := decimal.NewFromString(prices[model.ZTAPIBillingDimensionInputTokens])
+			if err != nil || !baseInput.IsPositive() {
+				return 0, model.ErrZTAPISettlementInvalid
+			}
+			for dim := range prices {
+				if !slices.Contains(snapshot.BillingDimensions, dim) {
+					return 0, model.ErrZTAPISettlementInvalid
+				}
+			}
+		}
 		input, output = decimal.Max(input, in), decimal.Max(output, out)
 	}
-	inputTokens := max(outboundBytes+256, common.PreConsumedQuota)
-	quota := input.Mul(decimal.NewFromInt(int64(inputTokens))).Add(decimal.Max(input, output).Mul(decimal.NewFromInt(int64(maxOutput)))).
-		Mul(decimal.NewFromFloat(common.QuotaPerUnit)).Div(decimal.NewFromInt(1000000)).Ceil()
+	inputTokens := decimal.NewFromInt(inputCount)
+	scaled := input.Mul(inputTokens).Add(decimal.Max(input, output).Mul(decimal.NewFromInt(int64(maxOutput)))).
+		Mul(decimal.NewFromFloat(common.QuotaPerUnit))
+	quota := scaled.Shift(-6).Ceil()
+	if imageInputTokens == 0 {
+		quota = scaled.Div(decimal.NewFromInt(1000000)).Ceil()
+	}
 	if !quota.IsPositive() || quota.GreaterThan(decimal.NewFromInt(math.MaxInt32)) {
 		return 0, model.ErrZTAPIWorkbenchBudget
 	}
 	return quota.IntPart(), nil
+}
+
+// ZTAPIWorkbenchImagePricingEligible checks the frozen price shape, not model
+// image capability, the upstream meter, or whether a particular quote fits.
+func ZTAPIWorkbenchImagePricingEligible(snapshot *relaycommon.ZTAPIPublicationSnapshot) bool {
+	_, err := workbenchQuote(snapshot, 1, 1, 1)
+	return err == nil
+}
+
+func workbenchImageTokenPricing(snapshot *relaycommon.ZTAPIPublicationSnapshot) bool {
+	// This quote only supports vision usage included in ordinary input/cache
+	// tokens. An input-image capability is not an image-generation contract.
+	if snapshot.PriceSourceVersion == 0 || !slices.Contains(snapshot.BillingDimensions, model.ZTAPIBillingDimensionInputTokens) ||
+		!slices.Contains(snapshot.BillingDimensions, model.ZTAPIBillingDimensionOutputTokens) ||
+		snapshot.MediaPriceContractJSON != "" || snapshot.ImageSaleContractJSON != "" ||
+		snapshot.ImageProtocolContract != nil || snapshot.VideoProtocolContract != nil ||
+		(snapshot.ImageRatio != 0 && snapshot.ImageRatio != 1) {
+		return false
+	}
+	guardV1 := snapshot.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) && len(snapshot.AllowedChannelIDs) == 1
+	for _, dim := range snapshot.BillingDimensions {
+		switch dim {
+		case model.ZTAPIBillingDimensionInputTokens, model.ZTAPIBillingDimensionOutputTokens,
+			model.ZTAPIBillingDimensionCacheRead, model.ZTAPIBillingDimensionCacheWrite,
+			model.ZTAPIBillingDimensionCacheWrite5m, model.ZTAPIBillingDimensionCacheWrite1h:
+			if !guardV1 {
+				if _, ok := snapshot.SaleUSD[dim]; !ok {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func workbenchMaxTokenRates(prices map[string]string) (decimal.Decimal, decimal.Decimal, error) {

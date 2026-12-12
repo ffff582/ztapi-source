@@ -371,7 +371,10 @@ func (s *ZTAPIHealthStore) RecordOutcome(ctx context.Context, ticket *types.ZTAP
 	if err := validateZTAPIHealthOutcomeForTicket(ticket, outcome); err != nil {
 		return err
 	}
-	return s.transaction(ctx, func(tx *gorm.DB) error {
+	var changed, success bool
+	err := s.transaction(ctx, func(tx *gorm.DB) error {
+		// A transaction retry must not retain a rolled-back transition.
+		changed, success = false, false
 		state, err := lockZTAPIHealthState(tx, ticket.ModelID)
 		if err != nil {
 			return err
@@ -386,8 +389,23 @@ func (s *ZTAPIHealthStore) RecordOutcome(ctx context.Context, ticket *types.ZTAP
 		if r.Completed {
 			return nil
 		}
-		return s.completeTx(tx, state, r, outcome)
+		wasOpen, failures := state.Open, state.ConsecutiveFailures
+		if err := s.completeTx(tx, state, r, outcome); err != nil {
+			return err
+		}
+		classified := types.ClassifyZTAPIHealthSignal(r.Source, outcome)
+		current := r.Generation == state.Generation
+		changed = wasOpen != state.Open || failures != state.ConsecutiveFailures
+		success = current && r.Source == "real" && classified.Result == "success" && outcome.ResultValid &&
+			outcome.Dispatched && outcome.TransportComplete && !outcome.ClientCancelled && !state.Open && state.ConsecutiveFailures == 0
+		return nil
 	})
+	// Inspect the cache only after commit: refreshes may read the same DB rows.
+	// Keep ordinary successful traffic on the 15-second cache once it is green.
+	if err == nil && (changed || (success && !ztapiConnectivityCachedGreen(s.DB, ticket.PublicModel))) {
+		ResetZTAPIConnectivityCache()
+	}
+	return err
 }
 
 type ztapiHealthRouteAction struct {

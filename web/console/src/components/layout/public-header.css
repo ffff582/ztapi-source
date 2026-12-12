@@ -66,7 +66,18 @@
   color: var(--text-2);
   font-size: var(--fs-base);
   font-weight: 500;
+  white-space: nowrap;
   transition: color var(--fast) var(--ease), background-color var(--fast) var(--ease);
+}
+
+@media (max-width: 1120px) and (min-width: 981px) {
+  .public-header__inner {
+    gap: 10px;
+  }
+  .public-header__link {
+    padding: 0 8px;
+    font-size: 13px;
+  }
 }
 
 .public-header__link:hover {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -21,6 +22,7 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 	now := time.Now().UTC()
 	type item struct{ name, state string }
 	items := []item{{"expired", ZTAPISettlementReleased}, {"deleted", ZTAPISettlementReleased},
+		{"revoked", ZTAPISettlementReleased}, {"revoked-dispatched", ZTAPISettlementReserved},
 		{"active", ZTAPISettlementReserved}, {"dispatched", ZTAPISettlementReserved},
 		{"attempt", ZTAPISettlementReserved}, {"ordinary", ZTAPISettlementReserved},
 		{"intent", ZTAPISettlementReserved}, {"recent", ZTAPISettlementReserved}}
@@ -41,7 +43,7 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 			Stage: "main", Settlement: hold, Native: &ZTAPIWorkbenchNativeBounds{BodySHA256: fmt.Sprintf("%064d", i), OutboundBytes: 1024, MaxOutput: 64},
 		}})
 		require.NoError(t, err)
-		if item.name != "active" {
+		if item.name != "active" && item.name != "revoked" && item.name != "revoked-dispatched" {
 			expiry := now.Add(-10 * time.Minute)
 			if item.name == "recent" {
 				expiry = now.Add(-20 * time.Second)
@@ -51,6 +53,12 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 		switch item.name {
 		case "deleted":
 			require.NoError(t, db.Delete(&key).Error)
+		case "revoked", "revoked-dispatched":
+			// Rows left behind by the old key-revocation path.
+			require.NoError(t, db.Model(&key).Update("status", common.TokenStatusDisabled).Error)
+			if item.name == "revoked-dispatched" {
+				require.NoError(t, db.Model(&ZTAPIRequestSettlement{}).Where("operation_id = ?", id).Update("dispatched", true).Error)
+			}
 		case "dispatched":
 			require.NoError(t, db.Model(&ZTAPIRequestSettlement{}).Where("operation_id = ?", id).Update("dispatched", true).Error)
 		case "attempt":
@@ -75,7 +83,7 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			count, err := ReleaseZTAPIExpiredWorkbenchHolds(now, 1)
+			count, err := ReleaseZTAPIExpiredWorkbenchHolds(now, 2)
 			results <- result{count, err}
 		}()
 	}
@@ -86,7 +94,7 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 		require.NoError(t, result.err)
 		released += result.count
 	}
-	require.Equal(t, 1, released)
+	require.Equal(t, 2, released)
 	for _, item := range items {
 		id := namespace + "-" + item.name
 		var row ZTAPIRequestSettlement
@@ -102,5 +110,5 @@ func verifyWorkbenchExpiredHolds(t *testing.T, db *gorm.DB, input ZTAPIRequestSe
 	}
 	var user User
 	require.NoError(t, db.First(&user, input.UserID).Error)
-	require.Equal(t, 700, user.Quota)
+	require.Equal(t, 650, user.Quota)
 }

@@ -624,7 +624,7 @@ func tokenAuth(workbench bool) func(c *gin.Context) {
 		token, err := validate(strictCredential)
 		if workbench && errors.Is(err, model.ErrTokenInvalid) && token != nil && token.WorkbenchOnly &&
 			token.Status == common.TokenStatusExhausted && token.RemainQuota == 0 && !token.UnlimitedQuota &&
-			token.ExpiredTime > time.Now().Unix() && token.ExpiredTime <= time.Now().Add(30*time.Minute).Unix() && token.ModelLimitsEnabled {
+			token.ExpiredTime > time.Now().Unix() && token.ExpiredTime <= time.Now().Add(190*time.Minute).Unix() && token.ModelLimitsEnabled {
 			err = nil
 		}
 		if token != nil {

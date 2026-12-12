@@ -11,32 +11,14 @@ import (
 	"github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 )
 
 func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Request) (err error) {
 	defer func() {
-		if err != nil || info.ZTAPIPublicationSnapshot == nil {
-			return
-		}
-		if info.ZTAPIPublicationSnapshot.SourceModel == model.ZTAPIGLM53FlashSource {
-			err = model.ValidateZTAPIEnterpriseGLM53FlashRoute(info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
-			return
-		}
-		switch info.ZTAPIPublicationSnapshot.PricePolicy {
-		case string(model.ZTAPIPricePolicySupplierAdmission20261019):
-			err = model.ValidateZTAPISupplierAdmissionRouteWithXcloud20261029(info.ZTAPIPublicationSnapshot.SourceModel,
-				info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
-		case string(model.ZTAPIPricePolicyXcloudGLM53):
-			err = model.ValidateZTAPIXcloudGLM53Route(info.ZTAPIPublicationSnapshot.SourceModel,
-				info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
-		case string(model.ZTAPIPricePolicyXcloud20261114):
-			err = model.ValidateZTAPIXcloudRoute20261114(info.ZTAPIPublicationSnapshot.SourceModel,
-				info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
-		case string(model.ZTAPIPricePolicyReduction20261107), string(model.ZTAPIPricePolicyReferralFloor20261107):
-			if info.ZTAPIPublicationSnapshot.SourceModel == "claude-fable-5" {
-				err = model.ValidateZTAPIFablePublishedRoute(info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName, info.ZTAPIPublicationSnapshot.AllowedChannelIDs)
-			}
+		if err == nil && info.ZTAPIPublicationSnapshot != nil {
+			err = ValidateZTAPIMappedPriceRoute(info.ZTAPIPublicationSnapshot, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName)
 		}
 	}()
 	if info.ChannelMeta == nil {
@@ -101,6 +83,45 @@ func ModelMappedHelper(c *gin.Context, info *common.RelayInfo, request dto.Reque
 	}
 	if request != nil {
 		request.SetModelName(info.UpstreamModelName)
+	}
+	return nil
+}
+
+// Check the frozen supplier tariff against the physical route. Workbench also
+// uses this before listing or reserving, rather than discovering a tariff/route
+// mismatch after a hold is already on the wallet.
+func ValidateZTAPIMappedPriceRoute(snapshot *common.ZTAPIPublicationSnapshot, channelID int, origin, upstream string) error {
+	if types.IsZTAPIXcloud20261128Policy(snapshot.PricePolicy) {
+		if allowed := snapshot.AllowedChannelIDs; len(allowed) != 1 || allowed[0] != channelID {
+			return errors.New("xcloud_frozen_singleton_route_mismatch")
+		}
+		return model.ValidateZTAPIXcloudRoute20261128(snapshot.SourceModel, channelID, origin, upstream)
+	}
+	if snapshot.PricePolicy == types.ZTAPIYunxinBTierPolicy20261210 {
+		if allowed := snapshot.AllowedChannelIDs; len(allowed) != 1 || allowed[0] != channelID {
+			return errors.New("yunxin_b_tier_singleton_route_mismatch")
+		}
+		return model.ValidateZTAPIYunxinBTierRoute20261210(snapshot.SourceModel, channelID, origin, upstream)
+	}
+	if snapshot.SourceModel == model.ZTAPIGLM53FlashSource {
+		return model.ValidateZTAPIEnterpriseGLM53FlashRoute(channelID, origin, upstream)
+	}
+	switch snapshot.PricePolicy {
+	case string(model.ZTAPIPricePolicySupplierAdmission20261019):
+		return model.ValidateZTAPISupplierAdmissionRouteWithXcloud20261029(snapshot.SourceModel, channelID, origin, upstream)
+	case string(model.ZTAPIPricePolicyXcloudGLM53):
+		return model.ValidateZTAPIXcloudGLM53Route(snapshot.SourceModel, channelID, origin, upstream)
+	case string(model.ZTAPIPricePolicyXcloud20261114):
+		return model.ValidateZTAPIXcloudRoute20261114(snapshot.SourceModel, channelID, origin, upstream)
+	case string(model.ZTAPIPricePolicyYunxinFullCostGuard20261210):
+		if allowed := snapshot.AllowedChannelIDs; len(allowed) != 1 || allowed[0] != channelID {
+			return errors.New("yunxin_guard_singleton_route_mismatch")
+		}
+		return model.ValidateZTAPIYunxinFullCostGuardRoute20261210(snapshot.SourceModel, channelID, origin, upstream)
+	case string(model.ZTAPIPricePolicyReduction20261107), string(model.ZTAPIPricePolicyReferralFloor20261107):
+		if snapshot.SourceModel == "claude-fable-5" {
+			return model.ValidateZTAPIFablePublishedRoute(channelID, origin, upstream, snapshot.AllowedChannelIDs)
+		}
 	}
 	return nil
 }

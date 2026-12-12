@@ -199,7 +199,7 @@ func testRequestsForReport(s Snapshot, latest map[string]Fact, cutoff, now time.
 			continue
 		}
 		c, valid := validReportTestCost(f, now)
-		if !valid {
+		if !valid || c.VerificationID > 0 {
 			continue
 		}
 		if c.Purpose == customerServicePurpose && !validSourceReference(s, Submission{Kind: "test_cost", TestCost: &c}) {
@@ -594,7 +594,7 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 	r.customerServiceRequests = map[string]bool{}
 	for _, fact := range latest {
 		if cost, ok := fact.Payload.(TestCost); fact.Kind == "test_cost" && ok &&
-			cost.Purpose == customerServicePurpose && r.testRequests[cost.RequestID] {
+			cost.VerificationID == 0 && cost.Purpose == customerServicePurpose && r.testRequests[cost.RequestID] {
 			r.customerServiceRequests[cost.RequestID] = true
 		}
 	}
@@ -906,6 +906,9 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 		}
 		issue := func(code string) { r.issue(internalCostIssue(c, code), f.Ref, 0) }
 		appendRow := func(row TestCostRow) {
+			if c.VerificationID > 0 {
+				row.SourceRef = c.RequestID
+			}
 			internalCostRows = append(internalCostRows, row)
 			if c.Purpose == customerServicePurpose {
 				out.CustomerServiceCosts = append(out.CustomerServiceCosts, row)
@@ -915,7 +918,15 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 		}
 		key := fmt.Sprintf("test:%s:%d:%d", c.RequestID, c.Attempt, c.ChannelID)
 		at := attemptTimes[key]
-		if at.IsZero() || attemptCounts[key] != 1 || key != f.Ref {
+		modelName := modelByRequest[c.RequestID]
+		lineageValid := !at.IsZero() && attemptCounts[key] == 1 && key == f.Ref
+		if c.VerificationID > 0 {
+			verification, valid := testCostVerification(s, &c, now)
+			lineageValid = valid && key == f.Ref
+			at = time.Unix(verification.VerifiedAt, 0)
+			modelName = fmt.Sprintf("model_config:%d", verification.ModelConfigID)
+		}
+		if !lineageValid {
 			complete = false
 			issue("test_cost_lineage_missing")
 			continue
@@ -939,7 +950,7 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 			}
 			netCredit = amount.Sub(refund).StringFixed(8)
 			if c.Rate == "" {
-				appendRow(TestCostRow{TestCost: c, FactID: f.ID, AttemptAt: at, Model: modelByRequest[c.RequestID], NetCredit: netCredit})
+				appendRow(TestCostRow{TestCost: c, FactID: f.ID, AttemptAt: at, Model: modelName, NetCredit: netCredit})
 				complete = false
 				issue("test_cost_exchange_missing")
 				continue
@@ -957,7 +968,7 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 			continue
 		}
 		net := amount.Sub(refund)
-		appendRow(TestCostRow{TestCost: c, FactID: f.ID, AttemptAt: at, Model: modelByRequest[c.RequestID], NetUSDT: fixed(net), NetCredit: netCredit})
+		appendRow(TestCostRow{TestCost: c, FactID: f.ID, AttemptAt: at, Model: modelName, NetUSDT: fixed(net), NetCredit: netCredit})
 		if c.Purpose == customerServicePurpose && c.Status == "confirmed" {
 			confirmedService = confirmedService.Add(net)
 		} else if c.Purpose == customerServicePurpose {
@@ -1027,7 +1038,10 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 				overlap = true
 			}
 		}
-		if !directVerificationMatches(s, &c) {
+		// A standalone diagnostic was authorized at append time; its durable
+		// cost receipt is not a managed verification or a customer settlement.
+		lineage := c.Diagnostic != nil || directVerificationMatches(s, &c)
+		if !lineage {
 			overlap = true
 			complete = false
 			r.issue("direct_cost_lineage_missing", f.Ref, 0)
@@ -1042,7 +1056,7 @@ func Calculate(s Snapshot, facts []Fact, month string, now time.Time) (Report, e
 			}
 			net, _ := money(c.Amount, currency, c.Rate)
 			row.NetUSDT = fixed(net)
-			if directVerificationMatches(s, &c) {
+			if lineage {
 				directConfirmed = directConfirmed.Add(net)
 			}
 			matched := false

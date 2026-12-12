@@ -1,0 +1,274 @@
+package service
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"sync"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+)
+
+const workbenchReceiptStreamLimit = 8 * 1024 * 1024
+
+var workbenchSSEIDSuffix = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
+
+// Observe complete supplier frames without changing any response bytes.
+// In particular, a client-facing ID made by a protocol adapter cannot be
+// used as supplier evidence.
+type workbenchSSEReceipt struct {
+	io.ReadCloser
+	reader                            *bufio.Reader
+	output                            []byte
+	readErr                           error
+	mu                                sync.Mutex
+	path, credential                  string
+	id, event                         string
+	line, data                        []byte
+	total                             int
+	invalid, stopped, done, sawFinish bool
+	transportID, eof                  bool
+}
+
+func (s *workbenchSSEReceipt) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if len(s.output) == 0 && s.readErr == nil {
+		s.mu.Lock()
+		invalid := s.invalid
+		s.mu.Unlock()
+		if invalid {
+			return s.reader.Read(p)
+		}
+		// The relay scanner may stop at a terminal data line. Wait for its
+		// frame's blank line, which may arrive in a separate transport read.
+		for {
+			fragment, err := s.reader.ReadSlice('\n')
+			s.output = append(s.output, fragment...)
+			if err != bufio.ErrBufferFull {
+				s.readErr = err
+			}
+			if s.observe(fragment, err) && !s.awaitMessagesEOF() {
+				break
+			}
+		}
+	}
+	if n := copy(p, s.output); n > 0 {
+		s.output = s.output[n:]
+		return n, nil
+	}
+	return 0, s.readErr
+}
+
+func (s *workbenchSSEReceipt) awaitMessagesEOF() bool {
+	if s.path != model.ZTAPIWorkbenchMessagesPath || s.readErr != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// The native relay stops at message_stop. Validate trailing keepalives
+	// and reject a later payload or duplicate stop before exposing that line.
+	return s.stopped && !s.invalid
+}
+
+func (s *workbenchSSEReceipt) observe(fragment []byte, err error) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.eof = err == io.EOF
+	if len(fragment) > workbenchReceiptStreamLimit-s.total || err != nil && err != io.EOF && err != bufio.ErrBufferFull {
+		s.invalid = true
+		return true
+	}
+	s.total += len(fragment)
+	line, complete := bytes.CutSuffix(fragment, []byte("\n"))
+	s.line = append(s.line, line...)
+	if !complete {
+		return err != bufio.ErrBufferFull
+	}
+	line = bytes.TrimSuffix(s.line, []byte("\r"))
+	s.invalid = !s.readLine(line)
+	s.line = s.line[:0]
+	return len(line) == 0 || s.invalid
+}
+
+func (s *workbenchSSEReceipt) readLine(line []byte) bool {
+	if len(line) == 0 {
+		event, data, transportID := s.event, s.data, s.transportID
+		s.event, s.data, s.transportID = "", s.data[:0], false
+		if len(data) == 0 {
+			return event == "" || s.path == model.ZTAPIWorkbenchMessagesPath && event == "ping" && !transportID
+		}
+		return s.frame(event, data, transportID)
+	}
+	if line[0] == ':' {
+		return true
+	}
+	field, value, ok := bytes.Cut(line, []byte(":"))
+	if !ok {
+		return false
+	}
+	value = bytes.TrimPrefix(value, []byte(" "))
+	switch string(field) {
+	case "event":
+		if s.event != "" || len(value) == 0 || len(value) > 100 {
+			return false
+		}
+		s.event = string(value)
+	case "data":
+		if len(value) == 0 {
+			return false
+		}
+		if len(s.data) > 0 {
+			s.data = append(s.data, '\n')
+		}
+		s.data = append(s.data, value...)
+	case "id":
+		s.transportID = true // Not a supplier request identity.
+	case "retry":
+	default:
+		return false
+	}
+	return true
+}
+
+func (s *workbenchSSEReceipt) bindID(id string, prefixes ...string) bool {
+	matched := false
+	for _, prefix := range prefixes {
+		if suffix, ok := strings.CutPrefix(id, prefix); ok && workbenchSSEIDSuffix.MatchString(suffix) {
+			matched = true
+			break
+		}
+	}
+	if !matched || len(id) > 200 ||
+		!safeUpstreamRequestID(id) || s.credential != "" && strings.Contains(id, s.credential) ||
+		s.id != "" && s.id != id {
+		return false
+	}
+	s.id = id
+	return true
+}
+
+func (s *workbenchSSEReceipt) frame(event string, data []byte, transportID bool) bool {
+	chat := s.path == model.ZTAPIWorkbenchChatPath || s.path == model.ZTAPIWorkbenchHubChatPath
+	if event == "" && bytes.Equal(data, []byte("[DONE]")) {
+		if s.path == model.ZTAPIWorkbenchMessagesPath || s.done || !(s.stopped || chat && s.id != "" && s.sawFinish) {
+			return false
+		}
+		s.done, s.stopped = true, true
+		return true
+	}
+	var obj map[string]json.RawMessage
+	if !utf8.Valid(data) || !workbenchImageWireDepthOK(data) ||
+		common.RejectDuplicateJsonObjectMembers(bytes.NewReader(data)) != nil ||
+		common.Unmarshal(data, &obj) != nil || obj == nil ||
+		(obj["error"] != nil && !bytes.Equal(obj["error"], []byte("null"))) {
+		return false
+	}
+	kind := workbenchImageString(obj["type"])
+	if s.path == model.ZTAPIWorkbenchMessagesPath && kind == "ping" {
+		return !transportID && (event == "" || event == "ping") && len(obj) == 1
+	}
+	if s.stopped {
+		return false
+	}
+	if chat {
+		var choices []struct {
+			FinishReason string `json:"finish_reason"`
+		}
+		if event != "" || workbenchImageString(obj["object"]) != "chat.completion.chunk" ||
+			common.Unmarshal(obj["choices"], &choices) != nil || choices == nil ||
+			!s.bindID(workbenchImageString(obj["id"]), "chatcmpl-", "chatcmpl_") {
+			return false
+		}
+		for _, choice := range choices {
+			switch choice.FinishReason {
+			case "":
+			case "stop", "tool_calls", "function_call":
+				s.sawFinish = true
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	if kind == "" || event != "" && event != kind || obj["id"] != nil {
+		return false
+	}
+	if s.path == model.ZTAPIWorkbenchMessagesPath {
+		switch kind {
+		case "message_start":
+			var message map[string]json.RawMessage
+			return s.id == "" && common.Unmarshal(obj["message"], &message) == nil &&
+				workbenchImageString(message["type"]) == "message" &&
+				s.bindID(workbenchImageString(message["id"]), "msg_") &&
+				(obj["message_id"] == nil || workbenchImageString(obj["message_id"]) == s.id)
+		case "message_delta", "message_stop", "content_block_start", "content_block_delta", "content_block_stop":
+			if s.id == "" || obj["message"] != nil || obj["message_id"] != nil && workbenchImageString(obj["message_id"]) != s.id {
+				return false
+			}
+			if kind == "message_delta" {
+				var delta map[string]json.RawMessage
+				if common.Unmarshal(obj["delta"], &delta) != nil || delta == nil {
+					return false
+				}
+				switch workbenchImageString(delta["stop_reason"]) {
+				case "":
+				case "end_turn", "tool_use", "stop_sequence":
+					s.sawFinish = true
+				default:
+					return false
+				}
+			}
+			if kind == "message_stop" {
+				s.stopped = s.sawFinish
+				return s.stopped
+			}
+			return true
+		}
+		return false
+	}
+	switch kind {
+	case "response.created", "response.in_progress", "response.completed":
+		var response map[string]json.RawMessage
+		if (s.id == "") != (kind == "response.created") || common.Unmarshal(obj["response"], &response) != nil ||
+			!s.bindID(workbenchImageString(response["id"]), "resp_") ||
+			obj["response_id"] != nil && workbenchImageString(obj["response_id"]) != s.id ||
+			response["error"] != nil && !bytes.Equal(response["error"], []byte("null")) {
+			return false
+		}
+		if kind == "response.completed" {
+			s.stopped = workbenchImageString(response["status"]) == "completed"
+			return s.stopped
+		}
+		return true
+	case "response.failed", "response.incomplete", "response.error":
+		return false
+	default:
+		return strings.HasPrefix(kind, "response.") && s.id != "" && obj["response"] == nil &&
+			(obj["response_id"] == nil || workbenchImageString(obj["response_id"]) == s.id)
+	}
+}
+
+// Called under the billing lock only after the relay validates reported usage.
+func persistWorkbenchSSEReceipt(s *ztapiDurableBilling, status *relaycommon.StreamStatus) error {
+	r := s.workbenchSSEReceipt
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if status == nil || !status.IsNormalEnd() || status.HasErrors() || status.EndError != nil ||
+		r.invalid || !r.stopped || r.id == "" || r.event != "" || r.transportID ||
+		len(r.data) != 0 || len(bytes.TrimSpace(r.line)) != 0 || r.path == model.ZTAPIWorkbenchMessagesPath && !r.eof {
+		return model.ErrZTAPISettlementInvalid
+	}
+	return model.RecordZTAPIRequestAttemptResponse(s.row.OperationID, s.attempt.Attempt, s.attempt.ChannelID, http.StatusOK, r.id)
+}

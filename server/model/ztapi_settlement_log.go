@@ -55,6 +55,10 @@ func MigrateLogDBZTAPISettlementLogs(db *gorm.DB) error {
 // transaction. The caller supplies sanitized billing metadata, never request
 // prompts, generated output, credentials, or raw provider responses.
 func EnqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log Log) error {
+	return enqueueZTAPISettlementLogTx(tx, row, log, false)
+}
+
+func enqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log Log, privateUpstreamRequestID bool) error {
 	if tx == nil || tx.Statement == nil || row == nil {
 		return ErrZTAPISettlementLogInvalid
 	}
@@ -74,7 +78,9 @@ func EnqueueZTAPISettlementLogTx(tx *gorm.DB, row *ZTAPIRequestSettlement, log L
 			if attempt.ChannelID != log.ChannelId {
 				return ErrZTAPISettlementLogConflict
 			}
-			log.UpstreamRequestId = attempt.UpstreamRequestID
+			if !privateUpstreamRequestID {
+				log.UpstreamRequestId = attempt.UpstreamRequestID
+			}
 		}
 	}
 	if strings.TrimSpace(row.OperationID) == "" || len(row.OperationID) > 64 ||

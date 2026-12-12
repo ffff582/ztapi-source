@@ -12,10 +12,12 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 func buildMaskedTokenResponse(token *model.Token) *model.Token {
@@ -298,7 +300,7 @@ func addToken(c *gin.Context, workbenchOnly bool) {
 	}
 
 	maxTokens := operation_setting.GetMaxUserTokens()
-	count, err := model.CountUserTokens(c.GetInt("id"))
+	count, err := model.CountUserTokenSlots(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -457,6 +459,25 @@ func DeleteToken(c *gin.Context) {
 		"success": true,
 		"message": "",
 	})
+}
+
+func RevokeWorkbenchTaskKey(c *gin.Context) {
+	rawID := c.Param("id")
+	id, err := strconv.Atoi(rawID)
+	if err != nil || id < 1 || strings.Contains(rawID, "+") {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	switch err := model.RevokeWorkbenchTaskKey(id, c.GetInt("id")); {
+	case err == nil:
+		service.CancelZTAPIWorkbenchStreamsByToken(c.GetInt("id"), id)
+		common.ApiSuccess(c, nil)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		c.Status(http.StatusForbidden)
+	default:
+		common.SysError("failed to revoke workbench task key: " + err.Error())
+		c.Status(http.StatusServiceUnavailable)
+	}
 }
 
 func UpdateToken(c *gin.Context) {

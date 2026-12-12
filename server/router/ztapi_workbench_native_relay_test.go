@@ -1,11 +1,13 @@
 package router
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -23,6 +25,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
@@ -69,6 +72,9 @@ func TestZTAPIWorkbenchNativeRelayLoopback(t *testing.T) {
 	t.Run("acceptance-claude", func(t *testing.T) {
 		testZTAPIWorkbenchRelayLoopback(t, "claude-sonnet-5", "/v1/chat/completions", "acceptance")
 	})
+	t.Run("acceptance-xcloud-glm53", func(t *testing.T) {
+		testZTAPIWorkbenchRelayLoopback(t, "glm-5.3", "/v1/responses", "acceptance")
+	})
 	t.Run("first-party-native", func(t *testing.T) {
 		testZTAPIWorkbenchRelayLoopback(t, "gpt-5.5", "/v1/responses", "first-party")
 	})
@@ -92,11 +98,59 @@ func TestZTAPIWorkbenchMessagesPilotLoopback(t *testing.T) {
 	})
 }
 
+func TestZTAPIWorkbenchKimiResponsesWalletLoopback(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	testZTAPIWorkbenchRelayLoopback(t, "kimi-k2.7-code", "/hub/v1/chat/completions", "joint-kimi-text")
+}
+
+func TestZTAPIWorkbenchRouteUnavailableReleasesAdoptedHold(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	for _, mode := range []string{"route-unavailable:acceptance", "provisional:route-unavailable:acceptance"} {
+		t.Run(mode, func(t *testing.T) {
+			testZTAPIWorkbenchRelayLoopback(t, "gpt-6.1-sol", "/hub/v1/responses", mode)
+		})
+	}
+}
+
+func TestZTAPIWorkbenchRC35DeepSeekProjectLoopback(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	for _, mode := range []string{"joint-deepseek-text", "joint-deepseek-wallet"} {
+		t.Run(mode, func(t *testing.T) {
+			testZTAPIWorkbenchRelayLoopback(t, model.ZTAPIWorkbenchDeepSeekSource, model.ZTAPIWorkbenchHubResponsesPath, mode)
+		})
+	}
+}
+
+func TestZTAPIWorkbenchRC35DeepSeekUpstream4xx(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	testZTAPIWorkbenchRelayLoopback(t, model.ZTAPIWorkbenchDeepSeekSource, model.ZTAPIWorkbenchHubResponsesPath, "joint-deepseek-4xx")
+}
+
+func TestZTAPIWorkbenchRC36DeepSeekReasoningContinuation(t *testing.T) {
+	t.Setenv(workbenchPilotConfigEnv, "")
+	testZTAPIWorkbenchRelayLoopback(t, model.ZTAPIWorkbenchDeepSeekSource, model.ZTAPIWorkbenchHubResponsesPath, "joint-deepseek-reasoning")
+}
+
 func TestZTAPIWorkbenchOpusBetaLoopback(t *testing.T) {
 	for _, mode := range []string{"opus-beta", "opus-beta-all-active-users"} {
 		t.Run(mode, func(t *testing.T) {
 			testZTAPIWorkbenchRelayLoopback(t, "claude-opus-5-5", "/hub/v1/chat/completions", mode)
 		})
+	}
+}
+
+func TestZTAPIWorkbenchProvisionalStreamLoopback(t *testing.T) {
+	for _, tc := range []struct{ name, source, path, mode string }{
+		{"responses", "gpt-5.5", "/v1/responses", ""},
+		{"messages-native", "claude-sonnet-5", "/v1/messages", "pilot-messages"},
+		{"joint-sonnet-image-old-tariff", model.ZTAPIWorkbenchNativeSonnetSource, "/v1/messages", "joint-sonnet-image-old-tariff"},
+		{"joint-sonnet-image-guarded", model.ZTAPIWorkbenchNativeSonnetSource, "/v1/messages", "joint-sonnet-image-guarded"},
+		{"joint-gpt-image", "gpt-6.1-sol", "/hub/v1/responses", "joint-gpt-image"},
+		{"joint-gpt-image-single", "gpt-6.1-sol", "/hub/v1/responses", "joint-gpt-image-single"},
+		{"messages-mapped", "claude-opus-5-5", "/hub/v1/chat/completions", "opus-beta-all-active-users"},
+		{"responses-stop", "gpt-5.5", "/v1/responses", "stop:"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testZTAPIWorkbenchRelayLoopback(t, tc.source, tc.path, "provisional:"+tc.mode) })
 	}
 }
 
@@ -148,12 +202,94 @@ func TestZTAPIWorkbenchFablePilotHardCap(t *testing.T) {
 	}
 }
 
+func TestZTAPIWorkbenchHighWaterReservationAndSettlement(t *testing.T) {
+	t.Run("funded-fable-reservation-over-one-unit", func(t *testing.T) {
+		testZTAPIWorkbenchRelayLoopback(t, "claude-fable-5", "/v1/chat/completions", "wide-acceptance")
+	})
+}
+
+func useWorkbenchRedisFixture(t *testing.T) {
+	t.Helper()
+	raw := os.Getenv("ZTAPI_REDIS_TEST_URL")
+	if raw == "" {
+		if os.Getenv("ZTAPI_REQUIRE_REDIS_INTEGRATION") == "true" {
+			t.Fatal("a dedicated Redis integration service is required")
+		}
+		t.Skip("dedicated Redis integration service not configured")
+	}
+	opts, err := redis.ParseURL(raw)
+	require.NoError(t, err)
+	require.True(t, strings.HasPrefix(opts.Addr, "127.0.0.1:"))
+	require.Equal(t, 13, opts.DB)
+	require.NotEmpty(t, opts.Password)
+	cache := redis.NewClient(opts)
+	oldClient, oldEnabled := common.RDB, common.RedisEnabled
+	t.Cleanup(func() {
+		common.RDB, common.RedisEnabled = oldClient, oldEnabled
+		require.NoError(t, cache.Close())
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	require.NoError(t, cache.Ping(ctx).Err())
+	common.RDB, common.RedisEnabled = cache, true
+}
+
 func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode string) {
+	resumeMode := ""
+	if variant, rest, ok := strings.Cut(mode, ":"); ok && strings.HasPrefix(variant, "rc47-") {
+		resumeMode, mode = strings.TrimPrefix(variant, "rc47-"), rest
+		t.Setenv("ZTAPI_WORKBENCH_DISABLE_STREAM_RESUME", "")
+	}
+	wideTask := mode == "wide-acceptance"
+	if wideTask {
+		mode = "acceptance"
+	}
+	streamMode := resumeMode != "" || strings.HasPrefix(mode, "provisional:")
+	mode = strings.TrimPrefix(mode, "provisional:")
+	streamStop := streamMode && strings.HasPrefix(mode, "stop:")
+	mode = strings.TrimPrefix(mode, "stop:")
+	routeUnavailable := strings.HasPrefix(mode, "route-unavailable:")
+	mode = strings.TrimPrefix(mode, "route-unavailable:")
+	oldSonnetTariff := mode == "joint-sonnet-image-old-tariff"
+	guardedSonnet := mode == "joint-sonnet-image-guarded"
+	jointSonnet := oldSonnetTariff || guardedSonnet
+	singleGPTProbe := mode == "joint-gpt-image-single"
+	jointGPT := mode == "joint-gpt-image" || singleGPTProbe
+	jointProbe := guardedSonnet || jointGPT
+	jointVision := jointSonnet || jointGPT
+	jointKimi := mode == "joint-kimi-text"
+	deepSeekPilot := mode == "joint-deepseek-text"
+	deepSeek4xx := mode == "joint-deepseek-4xx"
+	deepSeekReasoning := mode == "joint-deepseek-reasoning"
+	jointDeepSeek := deepSeekPilot || mode == "joint-deepseek-wallet" || deepSeek4xx || deepSeekReasoning
+	jointExecution := jointVision || jointKimi || jointDeepSeek
+	const deepSeekItems = `{"type":"reasoning", "id":"rs_first", "status":"completed", "summary":[], "encrypted_content":"opaque-fixture", "content":[{"type":"reasoning_text","text":"  first <&>\nline  "},{"type":"reasoning_text","text":"second"}]},
+{"type":"function_call","id":"fc_a","call_id":"call_a","name":"stage_edit","arguments":"{}","status":"completed"},
+{"type":"reasoning","id":"rs_next","summary":[{"type":"summary_text","text":"separate summary"}],"encrypted_content":null,"content":[{"type":"reasoning_text","text":"\u4e2d after pending call"}]},
+{"type":"function_call","id":"fc_b","call_id":"call_b","name":"run_test","arguments":"{}","status":"completed"}`
+	const deepSeekInput = `[{"role":"user","content":"synthetic native tool continuation"},` + deepSeekItems +
+		`,{"type":"function_call_output","call_id":"call_a","output":"first result"},{"type":"function_call_output","call_id":"call_b","output":"second result"}]`
+	const kimiHistory = `{"role":"user","content":"r36-tool-fixture"},{"type":"function_call","call_id":"call_r36_fixture","name":"read_fixture","arguments":"{}"},{"type":"function_call_output","call_id":"call_r36_fixture","output":"r36 local fixture contents"}`
+	kimiWire := func(public string) string {
+		return fmt.Sprintf(`{"model":%q,"input":[%s],"tools":[{"type":"function","name":"read_fixture","parameters":{"type":"object"}}],"stream":true,"store":false,"max_output_tokens":1024}`, public, kimiHistory)
+	}
+	const fixtureImage = "UklGRhoAAABXRUJQVlA4TA4AAAAvAUAAAAcQEf0PRET/Aw=="
+	probeWire := func(modelID string, messages bool) string {
+		if messages {
+			return fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":[{"type":"text","text":"rc35-stream-fixture"},{"type":"image","source":{"type":"base64","media_type":"image/webp","data":%q}}]}],"stream":true,"max_tokens":64}`, modelID, fixtureImage)
+		}
+		return fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":[{"type":"input_text","text":"rc35-stream-fixture"},{"type":"input_image","image_url":%q,"detail":"low"}]}],"max_output_tokens":%d,"stream":true,"store":false}`, modelID, "data:image/webp;base64,"+fixtureImage, model.ZTAPIReasoningOutputFloor)
+	}
+	allowTerminal := make(chan struct{})
+	upstreamEntered := make(chan struct{})
+	upstreamStopped := make(chan struct{})
+	var allowTerminalOnce sync.Once
+	proceed := func() { allowTerminalOnce.Do(func() { close(allowTerminal) }) }
 	sdkProof := mode == "pilot-messages-sdk"
 	platformBeta := mode == "opus-beta-all-active-users"
 	opusBeta := mode == "opus-beta" || platformBeta
 	convertedMessages := mode == "pilot-messages-chat" || sdkProof || opusBeta
-	messages := mode == "pilot-messages" || convertedMessages
+	messages := mode == "pilot-messages" || convertedMessages || jointSonnet
 	firstPartyProof := strings.HasPrefix(mode, "rc10-first-party-proof")
 	proofScenario := strings.TrimPrefix(mode, "rc10-first-party-proof-")
 	if proofScenario == mode {
@@ -161,19 +297,27 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	}
 	xcloudNativeProof := firstPartyProof && source == "claude-fable-5" && proofScenario == "long"
 	firstPartyReceipt := mode == "first-party-xcloud-receipt"
-	xcloudReceipt := xcloudNativeProof || firstPartyReceipt
+	xcloudReceipt := xcloudNativeProof || firstPartyReceipt || wideTask
 	supplierID := func(hit int32) string {
 		if xcloudReceipt {
 			return fmt.Sprintf("%027dAaB9CcDdE8Ff", hit)
 		}
 		return fmt.Sprintf("resp_r36_loopback_%d", hit)
 	}
+	deepSeekCompletion := func(hit int32) string {
+		output := "[]"
+		if hit == 1 {
+			output = "[" + strings.ReplaceAll(deepSeekItems, "\n", "") + "]"
+		}
+		return fmt.Sprintf(`{"type":"response.completed","response":{"id":%q,"model":%q,"status":"completed","output":%s,"usage":{"input_tokens":12,"output_tokens":3,"total_tokens":15}}}`,
+			supplierID(hit), model.ZTAPIWorkbenchDeepSeekSource, output)
+	}
 	rc10Proof := firstPartyProof || mode == "rc10-proof"
 	pilotMode := ""
 	if strings.HasPrefix(mode, "pilot-") {
 		pilotMode = mode
 	}
-	if firstPartyProof || pilotMode != "" || firstPartyReceipt || opusBeta {
+	if firstPartyProof || pilotMode != "" || firstPartyReceipt || opusBeta || jointExecution {
 		mode = "first-party"
 	} else if rc10Proof {
 		mode = "acceptance"
@@ -186,29 +330,12 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	t.Cleanup(func() { common.TranslateMessage = translate })
 	initializeRouterRelayTestColumnNames(t)
 	db := setupZTAPIAuthRouterTestDB(t)
-	if source == "gpt-6.1-sol" {
-		raw := os.Getenv("ZTAPI_REDIS_TEST_URL")
-		if raw == "" {
-			if os.Getenv("ZTAPI_REQUIRE_REDIS_INTEGRATION") == "true" {
-				t.Fatal("a dedicated Redis integration service is required")
-			}
-			t.Skip("dedicated Redis integration service not configured")
-		}
-		opts, err := redis.ParseURL(raw)
-		require.NoError(t, err)
-		require.True(t, strings.HasPrefix(opts.Addr, "127.0.0.1:"))
-		require.Equal(t, 13, opts.DB)
-		require.NotEmpty(t, opts.Password)
-		cache := redis.NewClient(opts)
-		oldClient, oldEnabled := common.RDB, common.RedisEnabled
-		t.Cleanup(func() {
-			common.RDB, common.RedisEnabled = oldClient, oldEnabled
-			require.NoError(t, cache.Close())
-		})
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		require.NoError(t, cache.Ping(ctx).Err())
-		common.RDB, common.RedisEnabled = cache, true
+	if routeUnavailable {
+		oldEnabled := common.RedisEnabled
+		common.RedisEnabled = false
+		t.Cleanup(func() { common.RedisEnabled = oldEnabled })
+	} else if source == "gpt-6.1-sol" {
+		useWorkbenchRedisFixture(t)
 	}
 	oldRate, oldBatch, oldQuota := setting.ModelRequestRateLimitEnabled, common.BatchUpdateEnabled, common.QuotaPerUnit
 	setting.ModelRequestRateLimitEnabled, common.BatchUpdateEnabled, common.QuotaPerUnit = false, false, 500000
@@ -220,7 +347,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	service.InitTokenEncoders()
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.BalanceLedger{}, &model.BillingRefundPending{},
 		&model.ZTAPIRequestSettlement{}, &model.ZTAPIRequestAttempt{}, &model.ZTAPISettlementFinalizationIntent{}, &model.ZTAPIWorkbenchTask{},
-		&model.ZTAPIModelConfig{}, &model.ZTAPIModelPriceSource{}, &model.ZTAPIModelPublicationSnapshot{}, &model.ZTAPIHealthState{}))
+		&model.ZTAPIModelConfig{}, &model.ZTAPIModelPriceSource{}, &model.ZTAPIModelPublicationSnapshot{}, &model.ZTAPIHealthState{}, &model.ZTAPIHealthEvent{}))
 	require.NoError(t, model.MigrateZTAPISupplierRefund(db))
 	require.NoError(t, model.MigrateZTAPIAttemptBilling(db))
 	require.NoError(t, model.MigrateZTAPISettlementLogOutbox(db))
@@ -228,10 +355,18 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	require.NoError(t, model.MigrateZTAPIFinanceAlerts(db))
 	public := "zt-" + source
 	supplierModel, upstreamPrefix, channelID := source, "", 47
+	if jointSonnet {
+		public, channelID = model.ZTAPIWorkbenchNativeSonnetModel, model.ZTAPIWorkbenchNativeSonnetChannel
+	}
 	if upstreamPath == "/hub/v1/responses" {
 		supplierModel, upstreamPrefix, channelID = "gpt-6.1-sol-hc", "/hub", 2
 	}
-	if upstreamPath == "/hub/v1/chat/completions" {
+	if jointDeepSeek {
+		supplierModel = source
+	}
+	if jointKimi {
+		upstreamPrefix, channelID = "/hub", 2
+	} else if upstreamPath == "/hub/v1/chat/completions" {
 		public, supplierModel, upstreamPrefix, channelID = "zt-claude-opus-5.5", "claude-opus-5-5-hc", "/hub", 2
 	}
 	if source == "glm-5.3" {
@@ -269,6 +404,83 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			id = fmt.Sprintf("chatcmpl_fixture_%d", hit)
 		}
 		wire := string(b)
+		if jointDeepSeek && (!strings.Contains(wire, `"name":"stage_edit"`) ||
+			!strings.Contains(wire, `"name":"run_test"`) || hit == 2 && !strings.Contains(wire, `"type":"function_call_output"`)) {
+			t.Error("DeepSeek supplier payload lost project tools or their results")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if deepSeek4xx && hit == 2 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, `{"error":{"type":"invalid_request_error","code":"invalid_value","param":"input[3].call_id","message":"private fixture prompt and key","request_body":"private fixture payload"}}`)
+			return
+		}
+		if deepSeekReasoning && hit == 2 {
+			var outbound struct{ Input json.RawMessage }
+			if err := common.Unmarshal(b, &outbound); err != nil || string(outbound.Input) != deepSeekInput {
+				t.Error("native outbound input was changed or reordered")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+		}
+		if jointProbe && (!strings.Contains(wire, fixtureImage) || guardedSonnet && r.Header.Get("x-api-key") != "synthetic-not-a-provider-key") {
+			t.Error("image missing or unexpected native authorization")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if streamMode {
+			if !strings.Contains(wire, "rc35-stream-fixture") || r.Header.Get("X-ZTAPI-Workbench-Stream") != "" ||
+				r.Header.Get("X-ZTAPI-Workbench-Resume-Token") != "" {
+				t.Error("unexpected supplier payload or forwarded internal transport header")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if resumeMode != "" && hit == 1 {
+				close(upstreamEntered)
+				defer close(upstreamStopped)
+			}
+			if resumeMode == "preheaders" {
+				select {
+				case <-allowTerminal:
+				case <-r.Context().Done():
+					return
+				}
+			}
+			switch {
+			case convertedMessages:
+				for _, text := range []string{"fixture-part-one", "fixture-part-two", "fixture-part-three"} {
+					_, _ = fmt.Fprintf(w, "data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":%q}}]}\n\n", id, supplierModel, text)
+				}
+			case messages:
+				_, _ = fmt.Fprintf(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"id\":%q,\"role\":\"assistant\",\"model\":%q,\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":0}}}\n\n", id, supplierModel)
+				_, _ = io.WriteString(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"fixture-part-one\"}}\n\n")
+			default:
+				_, _ = fmt.Fprintf(w, "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"in_progress\"}}\n\n", id, supplierModel)
+				_, _ = io.WriteString(w, "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"fixture-part-one\"}\n\n")
+			}
+			w.(http.Flusher).Flush()
+			select {
+			case <-allowTerminal:
+			case <-r.Context().Done():
+				return
+			case <-time.After(8 * time.Second):
+				t.Error("client did not receive provisional text before the supplier terminal")
+				return
+			}
+			if resumeMode == "truncated" {
+				return
+			}
+			switch {
+			case convertedMessages:
+				_, _ = fmt.Fprintf(w, "data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\ndata: [DONE]\n\n", id, supplierModel)
+			case messages:
+				_, _ = io.WriteString(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+			default:
+				_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}}\n\n", id, supplierModel)
+			}
+			return
+		}
 		if convertedMessages {
 			var shape struct {
 				Options struct {
@@ -406,6 +618,10 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				w.WriteHeader(400)
 				return
 			}
+			if jointKimi {
+				_, _ = fmt.Fprintf(w, "data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_r36_next\",\"type\":\"function\",\"function\":{\"name\":\"read_fixture\",\"arguments\":\"{}\"}}]}}]}\n\ndata: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\ndata: [DONE]\n\n", id, source, id, source)
+				return
+			}
 		}
 		if chat {
 			_, _ = fmt.Fprintf(w, "data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"test\"}}]}\n\n", id, source)
@@ -422,9 +638,14 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		if strings.Contains(string(b), "truncate") {
 			panic(http.ErrAbortHandler)
 		}
-		_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}}\n\n", id, source)
+		if deepSeekReasoning {
+			_, _ = fmt.Fprintf(w, "event: response.completed\ndata: %s\n\n", deepSeekCompletion(hit))
+		} else {
+			_, _ = fmt.Fprintf(w, "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15}}}\n\n", id, source)
+		}
 	}))
 	t.Cleanup(upstream.Close)
+	t.Cleanup(proceed)
 	if service.GetHttpClient() == nil {
 		service.InitHttpClient()
 	}
@@ -433,11 +654,11 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	transport := &http.Transport{Proxy: nil}
 	guard := partialImageLoopbackTransport{url: upstream.URL, base: transport, blocked: &blocked}
 	httpClient.Transport = guard
-	if source == "glm-5.3" || xcloudReceipt || opusBeta {
+	if source == "glm-5.3" || xcloudReceipt || opusBeta || guardedSonnet || jointKimi || jointDeepSeek {
 		target, err := url.Parse(upstream.URL)
 		require.NoError(t, err)
 		origin := "https://www.xcloudtoken.com"
-		if opusBeta {
+		if opusBeta || jointKimi || jointDeepSeek {
 			origin = strings.TrimSuffix(model.ZTAPIWorkbenchOpusBetaOrigin, "/hub")
 		}
 		httpClient.Transport = workbenchPinnedLoopback{target: target, local: guard, origin: origin, path: upstreamPath}
@@ -456,19 +677,22 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		Group: "default", ExpiredTime: time.Now().Add(10 * time.Minute).Unix(), ModelLimitsEnabled: true, ModelLimits: public, WorkbenchOnly: true}
 	initialKeyQuota := user.Quota
 	if accountFlow {
-		initialKeyQuota = workbenchAcceptanceKeyLimit
+		initialKeyQuota = min(user.Quota, 500000)
+		if wideTask {
+			initialKeyQuota = user.Quota
+		}
 		key.Name, key.Group, key.RemainQuota = "workbench-r37-"+uuid.NewString(), "", initialKeyQuota
 	}
 	require.NoError(t, db.Create(&key).Error)
 	baseURL := upstream.URL + upstreamPrefix
-	if source == "glm-5.3" || xcloudReceipt {
+	if source == "glm-5.3" || xcloudReceipt || guardedSonnet {
 		baseURL = "https://www.xcloudtoken.com"
 	}
-	if opusBeta {
+	if opusBeta || jointKimi || jointDeepSeek {
 		baseURL = model.ZTAPIWorkbenchOpusBetaOrigin
 	}
 	channel := model.Channel{Id: channelID, Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Name: "r36-loopback-only", Key: "synthetic-not-a-provider-key", BaseURL: &baseURL, Models: source, Group: "default"}
-	if messages && !convertedMessages {
+	if messages && !convertedMessages && !jointSonnet {
 		channel.Type = constant.ChannelTypeAnthropic
 	}
 	if supplierModel != source {
@@ -487,7 +711,11 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: source, ChannelId: 48, Enabled: true, Weight: 1000}).Error)
 		extraChannels = []int{48}
 	}
-	seedWorkbenchRouterPublicModel(t, db, channel.Id, source, public, extraChannels...)
+	seedWorkbenchRouterPublicTariff(t, db, channel.Id, source, public, guardedSonnet, extraChannels...)
+	if guardedSonnet {
+		require.NoError(t, model.MigrateZTAPIXcloudSampleMargin(db))
+		require.NoError(t, model.ObserveXcloudSamplePoll(db, source, channel.Id, common.HashZTAPIKey(channel.Key), time.Now()))
+	}
 	if source == "claude-fable-5" {
 		pub, err := model.GetZTAPIRuntimePublication(public)
 		require.NoError(t, err)
@@ -498,8 +726,8 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		require.NoError(t, err)
 		quote, err := service.ZTAPIWorkbenchQuote(snapshot, 2*44373+512, 2048)
 		require.NoError(t, err)
-		require.Greater(t, quote, int64(workbenchAcceptanceKeyLimit))
-		t.Logf("Fable first denied wire: 44373 bytes, output cap 2048, reserve quota %d, task and key cap %d", quote, workbenchAcceptanceKeyLimit)
+		require.Greater(t, quote, int64(500000))
+		t.Logf("Fable first denied wire: 44373 bytes, output cap 2048, reserve quota %d, task and key cap %d", quote, 500000)
 	}
 	if len(extraChannels) > 0 {
 		pub, err := model.GetZTAPIRuntimePublication(public)
@@ -553,6 +781,9 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				{Model: public, Version: pub.Version, SnapshotID: pub.SnapshotID, ChannelID: channel.Id},
 			},
 		}
+		if wideTask {
+			config.TaskLimitQuota = math.MaxInt32
+		}
 		if mode == "first-party" {
 			config.Models[0].UpstreamOrigin = baseURL
 			config.Models[0].CredentialSHA256 = common.HashZTAPIKey(channel.Key)
@@ -570,7 +801,64 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
 			}
 			pilot := workbenchPilotConfig{WorkbenchAcceptanceConfig: config, DispatchEnabled: true, FableCap: pilotConfig}
-			if messages && !opusBeta {
+			if jointKimi {
+				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
+				pilot.Models[0].Execution = &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "chat-completions",
+					SourceModel: source, UpstreamModel: supplierModel, PriceSourceID: pub.PriceSourceID, PriceSourceVersion: pub.PriceSourceVersion,
+					ReceiptSHA256: common.HashZTAPIKey("synthetic Kimi text accounting")}
+				pilot.JointExecution, pilot.TaskLimitQuota = true, 25000
+				pilot.WalletCap = &workbenchFablePilotCap{BatchID: uuid.NewString(), ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
+					BudgetBasis: "ztapi_wallet", MaxRequests: 1, BudgetNanoU: 50_000_000,
+					MeteringBodies: map[string]string{public: common.HashZTAPIKey(kimiWire(public))}}
+			}
+			if jointDeepSeek {
+				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
+				pilot.Models[0].Execution = &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+					SourceModel: source, UpstreamModel: supplierModel, PriceSourceID: pub.PriceSourceID, PriceSourceVersion: pub.PriceSourceVersion,
+					ReceiptSHA256: common.HashZTAPIKey("synthetic DeepSeek text accounting")}
+				pilot.JointExecution = true
+				if deepSeekPilot {
+					pilot.TaskLimitQuota = 250000
+					pilot.WalletCap = &workbenchFablePilotCap{BatchID: uuid.NewString(), ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
+						BudgetBasis: "ztapi_wallet", MaxRequests: 12, BudgetNanoU: 500_000_000}
+				}
+			}
+			if jointVision {
+				protocol := workbenchMessagesProtocol
+				if jointGPT {
+					protocol = workbenchResponsesProtocol
+				}
+				pilot.Models[0].Execution = &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: protocol, UpstreamProtocol: protocol,
+					SourceModel: source, UpstreamModel: supplierModel, PriceSourceID: pub.PriceSourceID, PriceSourceVersion: pub.PriceSourceVersion,
+					ReceiptSHA256: common.HashZTAPIKey("synthetic text receipt"), ImageInputs: model.ZTAPIWorkbenchInlineImageInputs,
+					MaxInputTokensPerImage: 4784, ImageReceiptSHA256: common.HashZTAPIKey("synthetic image receipt")}
+				pilot.JointExecution = true
+				if jointProbe {
+					require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
+					pin := pilot.Models[0].Execution
+					pin.ImageReceiptSHA256 = ""
+					pin.ImageProbeBodySHA256 = common.HashZTAPIKey(probeWire(public, jointSonnet))
+					peer := WorkbenchAcceptanceModel{Model: "zt-gpt-6.1-sol", ChannelID: 2, UpstreamOrigin: "https://not-dispatched.invalid/hub", Version: 1, SnapshotID: 1,
+						CredentialSHA256: common.HashZTAPIKey("synthetic peer"), Execution: &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+							SourceModel: "gpt-6.1-sol", UpstreamModel: "gpt-6.1-sol-hc", PriceSourceID: 1, PriceSourceVersion: 1,
+							ReceiptSHA256: common.HashZTAPIKey("synthetic peer accounting"), ImageInputs: model.ZTAPIWorkbenchInlineImageInputs, MaxInputTokensPerImage: 4784}}
+					if jointGPT {
+						peer.Model, peer.ChannelID, peer.UpstreamOrigin = model.ZTAPIWorkbenchNativeSonnetModel, model.ZTAPIWorkbenchNativeSonnetChannel, "https://not-dispatched.invalid"
+						peer.Execution.ClientProtocol, peer.Execution.UpstreamProtocol = "messages", "messages"
+						peer.Execution.SourceModel, peer.Execution.UpstreamModel = model.ZTAPIWorkbenchNativeSonnetSource, model.ZTAPIWorkbenchNativeSonnetSource
+					}
+					peer.Execution.ImageProbeBodySHA256 = common.HashZTAPIKey(probeWire(peer.Model, jointGPT))
+					pilot.Models = append(pilot.Models, peer)
+					pilot.TaskLimitQuota = 50000
+					pilot.WalletCap = &workbenchFablePilotCap{BatchID: uuid.NewString(), ExpiresAt: time.Now().Add(5 * time.Minute).Unix(),
+						BudgetBasis: "ztapi_wallet", MaxRequests: 2, BudgetNanoU: 100_000_000}
+					if singleGPTProbe {
+						pilot.Models = pilot.Models[:1]
+						pilot.WalletCap.MaxRequests = 1
+					}
+				}
+			}
+			if messages && !opusBeta && !jointSonnet {
 				pilot.WalletCap = &workbenchFablePilotCap{BatchID: uuid.NewString(), ExpiresAt: time.Now().Add(10 * time.Minute).Unix(),
 					BudgetBasis: "ztapi_wallet", MaxRequests: 2, BudgetNanoU: 3_000_000_000}
 				if convertedMessages {
@@ -585,7 +873,15 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				}
 				require.NoError(t, db.AutoMigrate(&model.ZTAPIWorkbenchPilotSpend{}))
 			}
-			pilot.OpusBeta = opusBeta
+			pilot.OpusBeta = opusBeta || jointExecution
+			if resumeMode != "" {
+				drain := pilot
+				drain.DispatchEnabled, drain.DrainOnly = false, true
+				drain.WalletCap = nil
+				betaDrain = gin.New()
+				betaDrain.Use(middleware.RequestId(), middleware.I18n(), middleware.BodyStorageCleanup())
+				require.NoError(t, mountWorkbenchPilotConfig(betaDrain, drain))
+			}
 			if platformBeta {
 				pilot.AllActiveUsers = true
 				pilot.UserIDs = nil
@@ -594,12 +890,17 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			require.NoError(t, err)
 			configPath := filepath.Join(t.TempDir(), "pilot.json")
 			require.NoError(t, os.WriteFile(configPath, encoded, 0600))
-			t.Setenv(workbenchPilotConfigEnv, configPath)
+			if !jointExecution {
+				t.Setenv(workbenchPilotConfigEnv, configPath)
+			}
 			master := common.IsMasterNode
 			common.IsMasterNode = false
 			t.Cleanup(func() { common.IsMasterNode = master })
 			t.Setenv("FRONTEND_BASE_URL", "https://frontend.invalid")
 			SetRouter(engine, ThemeAssets{})
+			if jointExecution {
+				require.NoError(t, MountZTAPIWorkbenchOpusBeta(engine, configPath))
+			}
 			if opusBeta {
 				for _, route := range engine.Routes() {
 					require.NotEqual(t, "/__workbench_budget/messages", route.Path)
@@ -657,21 +958,60 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 	require.NoError(t, err)
 	require.NoError(t, capability.Body.Close())
 	require.Equal(t, http.StatusOK, capability.StatusCode, "%s", manifest)
-	var advertised map[string]string
-	require.NoError(t, json.Unmarshal(manifest, &advertised), "%s: %q", capability.Header.Get("Content-Type"), manifest)
+	var fields map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(manifest, &fields), "%s: %q", capability.Header.Get("Content-Type"), manifest)
+	if raw, ok := fields["generation_controls"]; ok {
+		var extension struct {
+			Version   int
+			Responses map[string][]string
+			Messages  map[string][]string
+		}
+		require.NoError(t, json.Unmarshal(raw, &extension))
+		require.Equal(t, 1, extension.Version)
+		require.NotNil(t, extension.Responses)
+		require.NotNil(t, extension.Messages)
+		delete(fields, "generation_controls")
+	}
+	advertised := make(map[string]string, len(fields))
+	for name, raw := range fields {
+		var value string
+		require.NoError(t, json.Unmarshal(raw, &value), name)
+		advertised[name] = value
+	}
 	if apiOrigin != api.URL {
 		require.Equal(t, "no-store", capability.Header.Get("Cache-Control"))
 	}
-	wantCapabilities := map[string]string{"protocol": "ztapi-workbench-first-party-v1", "budget": "wire-bound-v1", "dispatch": "enabled"}
+	wantCapabilities := map[string]string{"protocol": "ztapi-workbench-first-party-v1", "budget": "wire-bound-v1", "dispatch": "enabled", "stream": "provisional-v1"}
 	if mode == "acceptance" {
 		wantCapabilities["mode"] = "acceptance"
 	} else if mode == "first-party" {
 		wantCapabilities["account_routes"] = "workbench-v1"
 	}
-	if messages {
+	if messages || jointExecution {
 		wantCapabilities["messages"] = "wire-bound-v1"
 	}
+	if jointExecution {
+		wantCapabilities["responses"] = "wire-bound-v1"
+	}
+	if mode != "acceptance" && (!messages || jointExecution) && workbenchStreamResumeEnabled() {
+		wantCapabilities["stream_resume"] = "readonly-v1"
+	}
+	if mode != "acceptance" && workbenchRC41CBudgetAffinityEnabled() {
+		wantCapabilities["parent_budget"] = "wire-bound-v1"
+		wantCapabilities["channel_affinity"] = "within-pin-v1"
+	}
+	if mode != "acceptance" && workbenchRC45ZkSyncEnabled() {
+		wantCapabilities["zk_sync"] = "slot-v1"
+	}
+	if mode == "first-party" && (messages || jointExecution) && workbenchStreamResumeEnabled() {
+		wantCapabilities["messages_stream_resume"] = "readonly-v1"
+	}
 	require.Equal(t, wantCapabilities, advertised)
+	if resumeMode != "" {
+		testRC47MessagesResume(t, api, betaDrain, db, public, secret, resumeMode, &hits, upstreamEntered, upstreamStopped, proceed)
+		require.Zero(t, blocked.Load())
+		return
+	}
 	if opusBeta {
 		const catalogPath = "/api/workbench/models"
 		seedZTAPIRouterUser(t, "workbench-beta-unlisted", "synthetic-password")
@@ -745,12 +1085,251 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		req.Header.Set("Authorization", "Bearer "+secret)
 		req.Header.Set("X-ZTAPI-Task", task)
 		req.Header.Set("X-ZTAPI-Hold", hold)
+		if jointDeepSeek && path == "/__workbench_budget/responses" {
+			req.Header.Set("X-ZTAPI-Workbench-Stream", "provisional-v1")
+		}
 		r, e := api.Client().Do(req)
 		require.NoError(t, e)
 		defer r.Body.Close()
 		data, e := io.ReadAll(r.Body)
 		require.NoError(t, e)
 		return r.StatusCode, r.Header, string(data)
+	}
+	if jointDeepSeek {
+		task := uuid.NewString()
+		for i, fixture := range []string{"initial.json", "tool-history.json"} {
+			data, err := os.ReadFile(filepath.Join("testdata", "rc35-deepseek-project", fixture))
+			require.NoError(t, err)
+			wire := string(data)
+			if i == 0 {
+				require.Equal(t, "0e45748d5af6d0b41ee7fb0e39e74e69f6696bae3f0c9fb1be19352fb89aa175", common.HashZTAPIKey(wire))
+			} else if deepSeekReasoning {
+				wire = fmt.Sprintf(`{"model":%q,"input":%s,"tools":[{"type":"function","name":"stage_edit","parameters":{"type":"object"}},{"type":"function","name":"run_test","parameters":{"type":"object"}}],"stream":true,"store":false,"max_output_tokens":1024}`, public, deepSeekInput)
+			} else if deepSeek4xx {
+				// Keep the original input bytes through the first tool result.
+				var req struct{ Input json.RawMessage }
+				require.NoError(t, json.Unmarshal(data, &req))
+				var items []json.RawMessage
+				require.NoError(t, json.Unmarshal(req.Input, &items))
+				require.Greater(t, len(items), 4)
+				first := []string{string(items[0]), string(items[1]), string(items[2]), string(items[3])}
+				wire = strings.Replace(wire, string(req.Input), "["+strings.Join(first, ",")+"]", 1)
+				require.Equal(t, "840ae987b47e04c569fe0175de64979973115a7f2a73ef788267ca773a359bf1", common.HashZTAPIKey(wire))
+			}
+			payload, err := json.Marshal(map[string]any{"task": task, "request": uuid.NewString(), "model": public,
+				"legs": []map[string]string{{"stage": "main", "wire": wire}}})
+			require.NoError(t, err)
+			status, _, raw := post("/__workbench_budget/reserve", task, "", string(payload))
+			require.Equal(t, http.StatusOK, status, raw)
+			var proof struct{ Holds []struct{ ID string } }
+			require.NoError(t, json.Unmarshal([]byte(raw), &proof))
+			require.Len(t, proof.Holds, 1)
+			hold := proof.Holds[0].ID
+			if deepSeekReasoning && i == 1 {
+				var frozen model.ZTAPIRequestSettlement
+				require.NoError(t, db.Where("operation_id = ?", hold).Take(&frozen).Error)
+				require.Equal(t, common.HashZTAPIKey(wire), frozen.WorkbenchBodySHA256)
+				require.Equal(t, 2*len(wire)+512, frozen.WorkbenchOutboundMax)
+				require.Equal(t, 1024, frozen.WorkbenchOutputMax)
+				var price relaycommon.ZTAPIPublicationSnapshot
+				require.NoError(t, common.Unmarshal([]byte(frozen.PriceSnapshotJSON), &price))
+				quote, err := service.ZTAPIWorkbenchQuote(&price, 2*len(wire)+512, 1024)
+				require.NoError(t, err)
+				require.Equal(t, quote, frozen.ReservedQuota)
+				for _, tc := range []struct{ name, old, replacement, field, code string }{
+					{"summary is not reasoning", `"type":"reasoning_text"`, `"type":"summary_text"`, "input.reasoning.content", "invalid_parts"},
+					{"unknown item key", `"summary":[]`, `"summary":[],"unexpected-credential=SECRET_DO_NOT_ECHO":"fixture"`, "input.reasoning", "unknown_field"},
+					{"unexpected role beside valid reasoning", `"id":"rs_first", "status":"completed", "summary":[]`, `"id":"rs_first","role":"assistant"`, "input.reasoning", "unknown_field"},
+					{"unknown content key", `"type":"reasoning_text"`, `"type":"reasoning_text","source":"fixture"`, "input.reasoning.content", "invalid_parts"},
+					{"duplicate item key", `"summary":[]`, `"summary":[],"summary":[]`, "wire", "invalid_json"},
+					{"wrong case key", `"summary":[]`, `"Summary":[]`, "input.reasoning", "unknown_field"},
+					{"summary only", `[{"type":"reasoning_text","text":"\u4e2d after pending call"}]`, `[]`, "input.reasoning.content", "invalid_parts"},
+					{"non-string content", `"text":"second"`, `"text":null`, "input.reasoning.content", "invalid_parts"},
+					{"null summary", `"summary":[]`, `"summary":null`, "input.reasoning.summary", "invalid_parts"},
+					{"null status", `"status":"completed"`, `"status":null`, "input.reasoning.status", "invalid_value"},
+					{"invalid item state", `"status":"completed"`, `"status":"in_progress"`, "input.reasoning.status", "invalid_value"},
+					{"malformed id", `"id":"rs_first"`, `"id":"BAD ID / SECRET_DO_NOT_ECHO"`, "input.reasoning.id", "invalid_value"},
+					{"encrypted content object", `"encrypted_content":"opaque-fixture"`, `"encrypted_content":{"key":"SECRET_DO_NOT_ECHO"}`, "input.reasoning.encrypted_content", "invalid_type"},
+					{"encrypted content outside reasoning", `"type":"function_call","id":"fc_a"`, `"type":"function_call","id":"fc_a","encrypted_content":null`, "input", "unknown_field"},
+					{"unmatched result", `"call_id":"call_b","output"`, `"call_id":"call_foreign","output"`, "input", "invalid_history"},
+					{"over wire cap", "first <&>", strings.Repeat("x", service.ZTAPIWorkbenchMaxWire), "wire", "too_large"},
+				} {
+					t.Run(tc.name, func(t *testing.T) {
+						bad := strings.Replace(wire, tc.old, tc.replacement, 1)
+						require.NotEqual(t, wire, bad)
+						payload, err := common.Marshal(map[string]any{"task": task, "request": uuid.NewString(), "model": public,
+							"legs": []map[string]string{{"stage": "main", "wire": bad}}})
+						require.NoError(t, err)
+						status, _, raw := post("/__workbench_budget/reserve", task, "", string(payload))
+						require.Equal(t, http.StatusBadRequest, status, raw)
+						require.JSONEq(t, fmt.Sprintf(`{"error":{"field":%q,"code":%q}}`, tc.field, tc.code), raw)
+						require.EqualValues(t, 1, hits.Load())
+					})
+				}
+				changed := strings.Replace(wire, "first <&>", "other <&>", 1)
+				status, _, _ := post("/__workbench_budget/responses", task, hold, changed)
+				require.Equal(t, http.StatusConflict, status)
+				require.EqualValues(t, 1, hits.Load(), "different same-length reasoning must not dispatch")
+				changed = strings.Replace(wire, "opaque-fixture", "tamper-fixture", 1)
+				require.Len(t, changed, len(wire))
+				status, _, _ = post("/__workbench_budget/responses", task, hold, changed)
+				require.Equal(t, http.StatusConflict, status)
+				require.EqualValues(t, 1, hits.Load(), "changed reasoning metadata must not dispatch")
+			}
+			status, headers, stream := post("/__workbench_budget/responses", task, hold, wire)
+			if deepSeek4xx && i == 1 {
+				require.Equal(t, http.StatusBadRequest, status)
+				require.Empty(t, stream)
+				require.Empty(t, headers.Get("X-ZTAPI-Budget-Hold"))
+				require.Empty(t, headers.Get("Content-Type"))
+				var row model.ZTAPIRequestSettlement
+				require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+				require.True(t, row.Dispatched)
+				require.Equal(t, model.ZTAPISettlementPending, row.Status)
+				require.Zero(t, row.ChargedQuota)
+				var attempts []model.ZTAPIRequestAttempt
+				require.NoError(t, db.Where("settlement_id = ?", row.ID).Find(&attempts).Error)
+				require.Len(t, attempts, 1)
+				require.Equal(t, http.StatusBadRequest, attempts[0].HTTPStatus)
+				var metadata string
+				require.NoError(t, db.Model(&model.ZTAPIRequestAttempt{}).Where("id = ?", attempts[0].ID).Pluck("workbench_upstream_error", &metadata).Error)
+				require.JSONEq(t, `{"type":"invalid_request_error","code":"invalid_value","param":"input[3].call_id"}`, metadata)
+				require.Equal(t, &model.ZTAPIWorkbenchUpstreamError{Type: "invalid_request_error", Code: "invalid_value", Param: "input[3].call_id"}, attempts[0].WorkbenchUpstreamError)
+				_, err = model.ReleaseZTAPIDispatchedRejectedSettlement(hold)
+				require.NoError(t, err)
+				var entries []model.BalanceLedger
+				require.NoError(t, db.Where("request_id = ? AND user_id = ?", hold, user.Id).Order("id").Find(&entries).Error)
+				require.Len(t, entries, 2)
+				require.Zero(t, entries[0].Delta+entries[1].Delta)
+				status, _, _ = post("/__workbench_budget/responses", task, hold, wire)
+				require.Equal(t, http.StatusConflict, status)
+				continue
+			}
+			require.Equal(t, http.StatusOK, status, "after %d loopback upstream sends: %s", hits.Load(), stream)
+			require.Equal(t, hold, headers.Get("X-ZTAPI-Budget-Hold"))
+			require.Contains(t, stream, "event: response.output_text.delta")
+			require.Equal(t, 1, strings.Count(stream, "event: response.completed\n"))
+			if deepSeekReasoning {
+				require.Contains(t, stream, "event: response.completed\ndata: "+deepSeekCompletion(int32(i+1))+"\n\n")
+			}
+			var row model.ZTAPIRequestSettlement
+			require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+			require.Equal(t, common.HashZTAPIKey(wire), row.WorkbenchBodySHA256)
+			require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+			require.True(t, row.Dispatched)
+			require.Positive(t, row.ChargedQuota)
+			require.Equal(t, 1, row.FinalAttempt)
+			var attempts []model.ZTAPIRequestAttempt
+			require.NoError(t, db.Where("settlement_id = ?", row.ID).Find(&attempts).Error)
+			require.Len(t, attempts, 1)
+			require.Equal(t, channel.Id, attempts[0].ChannelID)
+			require.Equal(t, upstreamPath, attempts[0].Protocol)
+			var entries []model.BalanceLedger
+			require.NoError(t, db.Where("request_id = ? AND user_id = ?", hold, user.Id).Order("id").Find(&entries).Error)
+			require.Len(t, entries, 2)
+			require.Equal(t, -row.ChargedQuota, entries[0].Delta+entries[1].Delta)
+			status, _, _ = post("/__workbench_budget/responses", task, hold, wire)
+			require.Equal(t, http.StatusConflict, status)
+		}
+		require.EqualValues(t, 2, hits.Load())
+		require.Zero(t, blocked.Load())
+		return
+	}
+	if streamMode && !routeUnavailable {
+		path, reservePath, terminal := "/__workbench_budget/responses", "/__workbench_budget/reserve", "response.completed"
+		wire := fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":"rc35-stream-fixture"}],"stream":true,"store":false,"max_output_tokens":1024}`, public)
+		if messages {
+			path, reservePath, terminal = "/__workbench_budget/messages", "/__workbench_budget/messages/reserve", "message_stop"
+			wire = fmt.Sprintf(`{"model":%q,"messages":[{"role":"user","content":"rc35-stream-fixture"}],"stream":true,"max_tokens":1024}`, public)
+		}
+		if jointVision {
+			wire = probeWire(public, messages)
+		}
+		task := uuid.NewString()
+		payload := fmt.Sprintf(`{"task":%q,"request":%q,"model":%q,"legs":[{"stage":"main","wire":%q}]}`, task, uuid.NewString(), public, wire)
+		status, _, raw := post(reservePath, task, "", payload)
+		require.Equal(t, http.StatusOK, status, raw)
+		var proof struct{ Holds []struct{ ID string } }
+		require.NoError(t, json.Unmarshal([]byte(raw), &proof))
+		require.Len(t, proof.Holds, 1)
+		hold := proof.Holds[0].ID
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(ctx, "POST", apiOrigin+path, strings.NewReader(wire))
+		require.NoError(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("X-ZTAPI-Task", task)
+		req.Header.Set("X-ZTAPI-Hold", hold)
+		req.Header.Set("X-ZTAPI-Workbench-Stream", "provisional-v1")
+		r, err := api.Client().Do(req)
+		require.NoError(t, err)
+		defer r.Body.Close()
+		if oldSonnetTariff {
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusInternalServerError, r.StatusCode, "%s", body)
+			require.Zero(t, hits.Load())
+			var row model.ZTAPIRequestSettlement
+			require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+			require.False(t, row.Dispatched)
+			require.Zero(t, row.ChargedQuota)
+			status, _, _ = post("/__workbench_budget/release", task, hold, fmt.Sprintf(`{"task":%q,"hold":%q}`, task, hold))
+			require.Equal(t, http.StatusOK, status)
+			require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+			require.Equal(t, model.ZTAPISettlementReleased, row.Status)
+			return
+		}
+		require.Equal(t, http.StatusOK, r.StatusCode)
+		require.Equal(t, hold, r.Header.Get("X-ZTAPI-Budget-Hold"))
+		stream := bufio.NewReader(r.Body)
+		for {
+			line, err := stream.ReadString('\n')
+			require.NoError(t, err)
+			require.NotContains(t, line, "event: "+terminal)
+			if strings.Contains(line, "fixture-part-one") {
+				break
+			}
+		}
+		var row model.ZTAPIRequestSettlement
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		require.Equal(t, model.ZTAPISettlementReserved, row.Status)
+		require.True(t, row.Dispatched)
+		require.Zero(t, row.ChargedQuota)
+		if streamStop {
+			cancel()
+			r.Body.Close()
+			require.Eventually(t, func() bool {
+				return db.Where("operation_id = ?", hold).Take(&row).Error == nil && row.Status == model.ZTAPISettlementPending
+			}, 4*time.Second, 30*time.Millisecond)
+			require.Zero(t, row.ChargedQuota)
+			status, _, _ = post("/__workbench_budget/release", task, hold, fmt.Sprintf(`{"task":%q,"hold":%q}`, task, hold))
+			require.Equal(t, http.StatusConflict, status)
+			status, _, _ = post(path, task, hold, wire)
+			require.Equal(t, http.StatusConflict, status)
+			require.EqualValues(t, 1, hits.Load())
+			var entries []model.BalanceLedger
+			require.NoError(t, db.Where("request_id = ? AND user_id = ?", row.RequestID, row.UserID).Find(&entries).Error)
+			require.Len(t, entries, 1)
+			require.Equal(t, -row.ReservedQuota, entries[0].Delta)
+			return
+		}
+		proceed()
+		body, err := io.ReadAll(stream)
+		require.NoError(t, err)
+		require.Equal(t, 1, strings.Count(string(body), "event: "+terminal+"\n"))
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+		require.Equal(t, 1, row.FinalAttempt)
+		require.Positive(t, row.ChargedQuota)
+		var ledger []model.BalanceLedger
+		require.NoError(t, db.Where("request_id = ? AND user_id = ?", row.RequestID, row.UserID).Order("id").Find(&ledger).Error)
+		require.Len(t, ledger, 2)
+		require.Equal(t, -row.ChargedQuota, ledger[0].Delta+ledger[1].Delta)
+		status, _, _ = post(path, task, hold, wire)
+		require.Equal(t, http.StatusConflict, status)
+		require.EqualValues(t, 1, hits.Load())
+		return
 	}
 	if sdkProof {
 		script := os.Getenv("ZTAPI_WORKBENCH_CLAUDE_PROOF_SCRIPT")
@@ -919,6 +1498,101 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		require.Len(t, proof.Holds, 1)
 		return status, proof.Holds[0].ID
 	}
+	if routeUnavailable {
+		const endpoint = "/__workbench_budget/responses"
+		task := uuid.NewString()
+		wire := fmt.Sprintf(`{"model":%q,"input":"exact synthetic wire","stream":true,"store":false,"max_output_tokens":1024}`, public)
+		status, hold := reserve(task, uuid.NewString(), wire)
+		require.Equal(t, http.StatusOK, status, hold)
+		var row model.ZTAPIRequestSettlement
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		require.Equal(t, model.ZTAPISettlementReserved, row.Status)
+		var reservedUser model.User
+		require.NoError(t, db.First(&reservedUser, user.Id).Error)
+		status, headers, _ := post(endpoint, task, hold, strings.Replace(wire, "exact", "wrong", 1))
+		require.Equal(t, http.StatusConflict, status)
+		require.Empty(t, headers.Get("X-ZTAPI-Workbench-Dispatched"))
+		status, headers, _ = post(endpoint, task, hold, wire)
+		require.Equal(t, http.StatusServiceUnavailable, status)
+		require.Equal(t, hold, headers.Get("X-ZTAPI-Budget-Hold"))
+		require.Equal(t, "false", headers.Get("X-ZTAPI-Workbench-Dispatched"))
+		require.Equal(t, "route-unavailable", headers.Get("X-ZTAPI-Workbench-Error"))
+		status, headers, _ = post(endpoint, task, hold, wire)
+		require.Equal(t, http.StatusConflict, status)
+		require.Empty(t, headers.Get("X-ZTAPI-Workbench-Dispatched"))
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		require.Equal(t, model.ZTAPISettlementReleased, row.Status)
+		require.False(t, row.Dispatched)
+		var attempts, refunds int64
+		require.NoError(t, db.Model(&model.ZTAPIRequestAttempt{}).Where("settlement_id = ?", row.ID).Count(&attempts).Error)
+		require.Zero(t, attempts)
+		require.NoError(t, db.Model(&model.BalanceLedger{}).Where("request_id = ? AND source_type = ?", row.RequestID, model.BalanceLedgerSourceBillingRefund).Count(&refunds).Error)
+		require.EqualValues(t, 1, refunds)
+		var refundedUser model.User
+		require.NoError(t, db.First(&refundedUser, user.Id).Error)
+		require.EqualValues(t, int64(reservedUser.Quota)+row.ReservedQuota, refundedUser.Quota)
+		require.Zero(t, hits.Load())
+		require.Zero(t, blocked.Load())
+		return
+	}
+	if jointKimi {
+		const endpoint = "/__workbench_budget/responses"
+		task := uuid.NewString()
+		wire := kimiWire(public)
+		tampered := strings.Replace(wire, "r36-tool-fixture", "tampered", 1)
+		status, _, _ := post(endpoint, task, uuid.NewString(), wire)
+		require.Equal(t, http.StatusConflict, status)
+		status, _ = reserve(task, uuid.NewString(), strings.Replace(wire, `"type":"function"`, `"type":"web_search"`, 1))
+		require.Equal(t, http.StatusBadRequest, status)
+		status, _ = reserve(task, uuid.NewString(), tampered)
+		require.Equal(t, http.StatusBadRequest, status)
+		require.NoError(t, db.Model(&user).Update("quota", 0).Error)
+		status, _ = reserve(task, uuid.NewString(), wire)
+		require.Equal(t, http.StatusPaymentRequired, status)
+		require.NoError(t, db.Model(&user).Update("quota", 1000000).Error)
+		require.Zero(t, hits.Load())
+		request := uuid.NewString()
+		code, hold := reserve(task, request, wire)
+		require.Equal(t, http.StatusOK, code, hold)
+		code, replay := reserve(task, request, wire)
+		require.Equal(t, http.StatusOK, code, replay)
+		require.Equal(t, hold, replay)
+		var row model.ZTAPIRequestSettlement
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		require.Equal(t, model.ZTAPISettlementReserved, row.Status)
+		require.False(t, row.Dispatched)
+		status, _, _ = post(endpoint, task, hold, tampered)
+		require.Equal(t, http.StatusConflict, status)
+		require.Zero(t, hits.Load())
+		status, _, raw := post(endpoint, task, hold, wire)
+		require.Equal(t, http.StatusOK, status, raw)
+		require.Contains(t, raw, `"call_id":"call_r36_next"`)
+		require.Contains(t, raw, "event: response.completed")
+		status, _, _ = post(endpoint, task, hold, wire)
+		require.Equal(t, http.StatusConflict, status)
+		require.EqualValues(t, 1, hits.Load())
+		require.NoError(t, db.First(&row, row.ID).Error)
+		require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+		require.Positive(t, row.ChargedQuota)
+		require.LessOrEqual(t, row.ChargedQuota, row.InitialReservedQuota)
+		var attempts []model.ZTAPIRequestAttempt
+		require.NoError(t, db.Find(&attempts).Error)
+		require.Len(t, attempts, 1)
+		require.Equal(t, row.ID, attempts[0].SettlementID)
+		require.Equal(t, 2, attempts[0].ChannelID)
+		require.Equal(t, upstreamPath, attempts[0].Protocol)
+		require.Equal(t, supplierID(1), attempts[0].UpstreamRequestID)
+		var ledger []model.BalanceLedger
+		require.NoError(t, db.Where("request_id = ?", hold).Find(&ledger).Error)
+		require.Len(t, ledger, 2)
+		require.ElementsMatch(t, []string{model.BalanceLedgerSourceUsageReservation, model.BalanceLedgerSourceUsageSettlement}, []string{ledger[0].SourceType, ledger[1].SourceType})
+		require.NoError(t, db.First(&user, user.Id).Error)
+		require.NoError(t, db.First(&key, key.Id).Error)
+		require.EqualValues(t, 1000000-row.ChargedQuota, user.Quota)
+		require.EqualValues(t, int64(initialKeyQuota)-row.ChargedQuota, key.RemainQuota)
+		require.Zero(t, blocked.Load())
+		return
+	}
 	if pilotMode != "" {
 		const path = "/__workbench_budget/responses"
 		body := fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":"cap fixture"}],"stream":true,"store":false,"max_output_tokens":1024}`, public)
@@ -1030,6 +1704,44 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 		t.Logf("upstream hits=%d, platform wallet debit including holds=%d quota", want, user.Quota-fresh.Quota)
 		return
 	}
+	if wideTask {
+		task, request := uuid.NewString(), uuid.NewString()
+		wire := fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":%q}],"stream":true,"store":false,"max_output_tokens":2048}`, public, strings.Repeat("x", 44373))
+		code, hold := reserve(task, request, wire)
+		require.Equal(t, 200, code, hold)
+		var row model.ZTAPIRequestSettlement
+		require.NoError(t, db.Where("operation_id = ?", hold).Take(&row).Error)
+		// The actual wire includes the JSON envelope in addition to the prompt bytes.
+		require.EqualValues(t, 880992, row.ReservedQuota)
+		require.False(t, row.Dispatched)
+		code, second := reserve(task, request, wire)
+		require.Equal(t, 200, code)
+		require.Equal(t, hold, second)
+		before := hits.Load()
+		status, response, raw := post("/__workbench_budget/responses", task, hold, wire)
+		require.Equal(t, 200, status, raw)
+		require.Equal(t, hold, response.Get("X-ZTAPI-Budget-Hold"))
+		require.NoError(t, db.First(&row, row.ID).Error)
+		require.Equal(t, model.ZTAPISettlementSettled, row.Status)
+		require.True(t, row.Dispatched)
+		require.Positive(t, row.ChargedQuota)
+		require.Less(t, row.ChargedQuota, row.ReservedQuota)
+		status, _, _ = post("/__workbench_budget/responses", task, hold, wire)
+		require.Equal(t, 409, status)
+		require.Equal(t, before+1, hits.Load())
+		var owner model.User
+		var savedKey model.Token
+		require.NoError(t, db.First(&owner, user.Id).Error)
+		require.NoError(t, db.First(&savedKey, key.Id).Error)
+		require.EqualValues(t, row.ChargedQuota, user.Quota-owner.Quota)
+		require.EqualValues(t, row.ChargedQuota, initialKeyQuota-savedKey.RemainQuota)
+		var ledger []model.BalanceLedger
+		require.NoError(t, db.Where("request_id = ?", hold).Order("id").Find(&ledger).Error)
+		require.Len(t, ledger, 2)
+		require.EqualValues(t, -row.ReservedQuota, ledger[0].Delta)
+		require.EqualValues(t, row.ReservedQuota-row.ChargedQuota, ledger[1].Delta)
+		return
+	}
 	if source == "claude-fable-5" {
 		t.Run("reject-oversized-reservation-with-funded-wallet", func(t *testing.T) {
 			var beforeUser, afterUser model.User
@@ -1037,7 +1749,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			require.NoError(t, db.First(&beforeUser, user.Id).Error)
 			require.NoError(t, db.First(&beforeKey, key.Id).Error)
 			require.Greater(t, beforeUser.Quota, 878745)
-			require.Equal(t, workbenchAcceptanceKeyLimit, beforeKey.RemainQuota)
+			require.Equal(t, 500000, beforeKey.RemainQuota)
 			task, request := uuid.NewString(), uuid.NewString()
 			body := fmt.Sprintf(`{"model":%q,"input":[{"role":"user","content":%q}],"stream":true,"store":false,"max_output_tokens":2048}`, public, strings.Repeat("x", 44373))
 			beforeHits := hits.Load()
@@ -1331,7 +2043,7 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 			require.Len(t, taskKeys, 2, "one key before pause and one after resume")
 			require.Len(t, byKey, 2)
 			require.Len(t, proof.Grants, 2)
-			require.EqualValues(t, min(walletBefore, workbenchAcceptanceKeyLimit), proof.Grants[0])
+			require.EqualValues(t, min(int64(walletBefore), int64(500000)), proof.Grants[0])
 			for i, taskKey := range taskKeys {
 				charged := byKey[taskKey.Id]
 				require.Positive(t, charged)
@@ -1416,6 +2128,10 @@ func testZTAPIWorkbenchRelayLoopback(t *testing.T, source, upstreamPath, mode st
 				}
 				runner := filepath.Join("..", "..", "verify-r37-sonnet-task.mjs")
 				auditor := filepath.Join("..", "..", "reconcile-acceptance.mjs")
+				if fixtureRunner, fixtureAuditor := os.Getenv("R37_QA_LEGACY_RUNNER"), os.Getenv("R37_QA_LEGACY_AUDITOR"); fixtureRunner != "" || fixtureAuditor != "" {
+					require.True(t, filepath.IsAbs(fixtureRunner) && filepath.IsAbs(fixtureAuditor))
+					runner, auditor = fixtureRunner, fixtureAuditor
+				}
 				if rc10Proof {
 					runner, auditor = os.Getenv("R37_RC10_TASK_RUNNER"), os.Getenv("R37_RC10_TASK_AUDITOR")
 					if xcloudReceipt {

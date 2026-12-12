@@ -1,0 +1,50 @@
+package model
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestZTAPIWorkbenchReasoningIsDistinctFromControls(t *testing.T) {
+	for _, name := range []string{"gpt-6.2-astra", "claude-fable-5-2", "deepseek-v4-flash", "glm-5.3", "kimi-k2.7-code"} {
+		require.True(t, ZTAPIWorkbenchSupportsReasoning(name), name)
+	}
+	for _, name := range []string{"gpt-4.1", "gpt-4.1-mini", "gpt-4o-mini", "gpt-image-2", "unregistered-model"} {
+		require.False(t, ZTAPIWorkbenchSupportsReasoning(name), name)
+	}
+}
+
+func TestZTAPIWorkbenchGenerationEffortsRequireExactEvidence(t *testing.T) {
+	for _, tt := range []struct {
+		model, source, upstream, client, protocol string
+		channel                                   int
+		want                                      bool
+	}{
+		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", 2, true},
+		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", "responses", "responses", 0, false},
+		{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol", "responses", "responses", 2, false},
+		{"zt-gpt-6.2-sol", "gpt-6.2-sol", "gpt-6.2-sol-hc", "responses", "responses", 2, false},
+		{"zt-glm-5", "glm-5", "glm-5", "responses", "chat-completions", 2, true},
+		{"zt-glm-5.1", "glm-5.1", "glm-5.1", "responses", "chat-completions", 2, true},
+		{"zt-glm-5.2", "glm-5.2", "glm-5.2", "responses", "chat-completions", 2, false},
+		{"zt-kimi-k2.7-code", "kimi-k2.7-code", "kimi-k2.7-code", "responses", "chat-completions", 2, true},
+		{"zt-kimi-k3", "kimi-k3", "kimi-k3-prime", "responses", "chat-completions", 2, false},
+		{"zt-claude-sonnet-5.5", "claude-sonnet-5-5", "claude-sonnet-5-5", "messages", "messages", 4, false},
+		{"zt-claude-opus-5.5", "claude-opus-5-5", "claude-opus-5-5-hc", "messages", "chat-completions", 2, false},
+	} {
+		t.Run(tt.model+"/"+tt.upstream, func(t *testing.T) {
+			e := ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: tt.client, UpstreamProtocol: tt.protocol,
+				SourceModel: tt.source, UpstreamModel: tt.upstream, PinnedChannelID: tt.channel}
+			if tt.source == "gpt-6.1-sol" {
+				e.ImageInputs, e.MaxInputTokensPerImage = ZTAPIWorkbenchInlineImageInputs, 4784
+			}
+			got := ZTAPIWorkbenchGenerationEfforts(tt.model, e)
+			if tt.want {
+				require.Equal(t, []string{"low", "medium", "high"}, got)
+			} else {
+				require.Empty(t, got)
+			}
+		})
+	}
+}

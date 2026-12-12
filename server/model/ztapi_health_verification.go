@@ -1080,7 +1080,9 @@ func (s *ZTAPIHealthVerificationStore) CompleteProbe(ctx context.Context, comple
 	if !validZTAPIHealthProbeCompletion(completion) || now.IsZero() {
 		return state, ErrZTAPIVerificationInvalid
 	}
+	modelOpened := false
 	err = s.transaction(ctx, func(tx *gorm.DB) error {
+		modelOpened = false
 		state = ZTAPIHealthRouteState{}
 		// Serialize the aggregate decision with publication changes and other
 		// route completions. Otherwise concurrent route opens can miss each
@@ -1103,7 +1105,8 @@ func (s *ZTAPIHealthVerificationStore) CompleteProbe(ctx context.Context, comple
 		if s.beforeStateLock != nil {
 			s.beforeStateLock()
 		}
-		if _, err := lockZTAPIHealthState(tx, identity.ModelID); err != nil {
+		modelState, err := lockZTAPIHealthState(tx, identity.ModelID)
+		if err != nil {
 			return err
 		}
 		if gateErr := lockZTAPIHealthVerificationGateForCase(tx, completion.CaseID); gateErr != nil {
@@ -1148,6 +1151,7 @@ func (s *ZTAPIHealthVerificationStore) CompleteProbe(ctx context.Context, comple
 			if err != nil {
 				return err
 			}
+			modelOpened = modelOpen && !modelState.Open
 			if !modelOpen {
 				if err := enqueueZTAPIRouteAlertTx(tx, verificationCase, now); err != nil {
 					return err
@@ -1169,6 +1173,9 @@ func (s *ZTAPIHealthVerificationStore) CompleteProbe(ctx context.Context, comple
 		state = *routeState
 		return nil
 	})
+	if err == nil && modelOpened {
+		ResetZTAPIConnectivityCache()
+	}
 	return state, err
 }
 

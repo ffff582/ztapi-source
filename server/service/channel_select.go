@@ -86,11 +86,16 @@ func (p *RetryParam) ReleaseAttempt(id int) {
 }
 
 func (p *RetryParam) selectChannel(group string, retry int) (*model.Channel, error) {
+	if affinityKey := ZTAPIWorkbenchSessionAffinityKey(p.Ctx); affinityKey != "" && len(p.AllowedChannelIDs) > 0 {
+		return model.GetStickySatisfiedChannelWithAllowedIDs(group, p.ModelName, retry, p.AllowedChannelIDs, p.AttemptedChannelIDs, affinityKey)
+	}
 	if p.Managed {
 		return model.GetUntriedSatisfiedChannel(group, p.ModelName, p.AllowedChannelIDs, p.AttemptedChannelIDs)
 	}
-	return model.GetRandomSatisfiedChannelWithAllowedIDs(group, p.ModelName, retry, p.AllowedChannelIDs)
+	return model.GetRandomSatisfiedChannelWithAllowedIDs(group, modelNameForChannelSelect(p.ModelName), retry, p.AllowedChannelIDs)
 }
+
+func modelNameForChannelSelect(name string) string { return name }
 
 func retryGroupAllowed(group string, allowed []string) bool {
 	if len(allowed) == 0 {

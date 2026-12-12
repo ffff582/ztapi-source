@@ -99,6 +99,22 @@ func TestResponsesToChatKeepsUserImages(t *testing.T) {
 	require.Equal(t, map[string]any{"url": "data:image/png;base64,AAAA", "detail": "high"}, content[1].ImageUrl)
 }
 
+func TestResponsesToChatKeepsImagePartsInTheirUserTurns(t *testing.T) {
+	conversion, err := convertResponsesForTest(t, `{"model":"kimi-k2.5","instructions":"compare honestly","input":[
+		{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"low"},{"type":"input_text","text":"first"}]},
+		{"role":"assistant","content":[{"type":"output_text","text":"noted"}]},
+		{"role":"user","content":[{"type":"input_text","text":"compare"},{"type":"input_image","image_url":"data:image/webp;base64,BBBB"}]}]}`)
+	require.NoError(t, err)
+	wire, err := common.Marshal(conversion.Request.Messages)
+	require.NoError(t, err)
+	require.JSONEq(t, `[
+		{"role":"system","content":"compare honestly"},
+		{"role":"user","content":[{"type":"image_url","image_url":{"url":"data:image/png;base64,AAAA","detail":"low"}},{"type":"text","text":"first"}]},
+		{"role":"assistant","content":"noted"},
+		{"role":"user","content":[{"type":"text","text":"compare"},{"type":"image_url","image_url":{"url":"data:image/webp;base64,BBBB"}}]}
+	]`, string(wire))
+}
+
 func TestResponsesToChatRejectsWhatChatCannotCarry(t *testing.T) {
 	for name, body := range map[string]string{
 		"item reference": `{"model":"claude-opus-5","input":[{"type":"item_reference","id":"msg_1"}]}`,

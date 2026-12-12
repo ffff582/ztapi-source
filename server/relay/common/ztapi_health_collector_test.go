@@ -92,6 +92,9 @@ func TestZTAPIHealthWireFixtures(t *testing.T) {
 			if out.Result != tt.result {
 				t.Fatalf("got %s (%s), want %s: %+v", out.Result, out.Reason, tt.result, out)
 			}
+			if out.ResultValid != (tt.result == "success") {
+				t.Fatalf("got ResultValid=%v for result=%s: %+v", out.ResultValid, out.Result, out)
+			}
 			if out.UpstreamRequestID != "upstream-123" {
 				t.Fatal("request ID lost")
 			}

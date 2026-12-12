@@ -146,6 +146,23 @@ func TestZTAPIWorkbenchAcceptanceCatalogAndDispatchPolicy(t *testing.T) {
 	name := "workbench-r37-" + uuid.NewString()
 	expiry := time.Now().Add(20 * time.Minute).Unix()
 	validPolicy := fmt.Sprintf(`{"name":%q,"status":1,"expired_time":%d,"remain_quota":2000,"unlimited_quota":false,"model_limits_enabled":true,"model_limits":%q,"group":"","cross_group_retry":false}`, name, expiry, gpt)
+	for _, grant := range []struct {
+		wallet int
+		quota  int64
+		status int
+	}{{750000, 750000, 200}, {750000, 750001, 403}, {750000, workbenchAcceptanceKeyLimit + 1, 403}} {
+		require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", grant.wallet).Error)
+		large := strings.Replace(validPolicy, `"remain_quota":2000`, fmt.Sprintf(`"remain_quota":%d`, grant.quota), 1)
+		code, response := do("POST", "/api/token/", large, access)
+		require.Equal(t, grant.status, code)
+		if code == 200 {
+			require.Contains(t, response, `"success":true`)
+			var record model.Token
+			require.NoError(t, db.Where("user_id = ? AND name = ?", user.Id, name).Last(&record).Error)
+			require.EqualValues(t, grant.quota, record.RemainQuota)
+		}
+	}
+	require.NoError(t, db.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", user.Quota).Error)
 	code, body = do("POST", "/fixture/tokens", strings.TrimSuffix(validPolicy, "}")+`,"workbench_only":true}`, access)
 	require.Equal(t, http.StatusOK, code)
 	var ordinary struct{ Data struct{ Key string } }

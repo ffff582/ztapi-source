@@ -686,6 +686,16 @@ func UpdateZTAPIModelConfigAndBilling(next *ZTAPIModelConfig, expectedVersion ui
 			committed = current
 			return ErrZTAPIModelVersionConflict
 		}
+		if next.Published {
+			var latest ZTAPIModelPriceSource
+			if err := tx.Where("model_config_id = ?", current.ID).Order("version DESC, id DESC").Limit(1).Find(&latest).Error; err != nil {
+				return err
+			}
+			if IsZTAPIXcloud20261128Policy(latest.PricePolicy) || latest.PricePolicy == string(ZTAPIPricePolicyYunxinFullCostGuard20261210) ||
+				latest.PricePolicy == string(ZTAPIPricePolicyYunxinBTier20261210) {
+				return errors.New("Xcloud price source requires its controlled publisher")
+			}
+		}
 		if err := ValidateZTAPISourceModelNames(tx, []string{next.SourceModel}); err != nil {
 			return err
 		}
@@ -1129,7 +1139,7 @@ func projectZTAPIPublicPricing(publications []ZTAPIRuntimePublication) []Pricing
 		if !ok {
 			continue
 		}
-		item := Pricing{ModelName: public.ModelName}
+		item := Pricing{ModelName: public.ModelName, OrderRounding: public.OrderRounding}
 		if public.Modality == ZTAPIModalityImage || public.Modality == ZTAPIModalityVideo {
 			item.Modality = public.Modality
 		}

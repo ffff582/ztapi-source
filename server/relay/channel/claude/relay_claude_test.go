@@ -360,6 +360,27 @@ func TestRequestOpenAI2ClaudeMessage_ClaudeOpus48ThinkingUsesAdaptiveHighEffort(
 	require.Nil(t, claudeRequest.TopK)
 }
 
+func TestRequestOpenAI2ClaudeMessage_ClaudeHaiku55StripsNonDefaultSampling(t *testing.T) {
+	for _, modelName := range []string{"claude-haiku-5-5", "claude-sonnet-5-5", "claude-fable-5-2", "claude-opus-4-7", "claude-opus-4-8"} {
+		t.Run(modelName, func(t *testing.T) {
+			request := dto.GeneralOpenAIRequest{
+				Model:       modelName,
+				Temperature: commonPointer(0.0),
+				TopP:        commonPointer(0.8),
+				TopK:        commonPointer(20),
+				Messages: []dto.Message{
+					{Role: "user", Content: "ping"},
+				},
+			}
+			claudeRequest, err := RequestOpenAI2ClaudeMessage(nil, request)
+			require.NoError(t, err)
+			require.Nil(t, claudeRequest.Temperature)
+			require.Nil(t, claudeRequest.TopP)
+			require.Nil(t, claudeRequest.TopK)
+		})
+	}
+}
+
 func TestRequestOpenAI2ClaudeMessage_SupportsPDFFileContent(t *testing.T) {
 	request := dto.GeneralOpenAIRequest{
 		Model: "claude-3-5-sonnet",

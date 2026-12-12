@@ -471,7 +471,7 @@ func ValidateZTAPIPriceReductionRoute20261107(source *ZTAPIModelPriceSource, pub
 		return errors.New("dated reduction route differs from original approval")
 	}
 	actual := uniqueSortedInts(channels)
-	if !reflect.DeepEqual(actual, approved) && !(b.SourceModel == "claude-fable-5" && reflect.DeepEqual(approved, []int{2, 4}) && reflect.DeepEqual(actual, []int{4})) {
+	if !reflect.DeepEqual(actual, approved) && !(b.SourceModel == "claude-fable-5" && reflect.DeepEqual(approved, []int{2, 4}) && (reflect.DeepEqual(actual, []int{4}) || reflect.DeepEqual(actual, []int{2}))) {
 		return errors.New("dated reduction route differs from original approval")
 	}
 	return nil

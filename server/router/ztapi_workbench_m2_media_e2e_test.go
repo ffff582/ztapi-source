@@ -1,0 +1,780 @@
+package router
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+const (
+	m2YunxinOrigin     = "https://ai.yunxinapi.com/hub"
+	m2XcloudOrigin     = "https://www.xcloudtoken.com"
+	m2TaskLimit        = 500_000
+	m2OutputLimit      = 1024
+	m2OpusImageReceipt = "09d41b9982a8f0d89cca5cffea34a3aa74f2d3a91dcbcb3c7e5de3ad60d39fb3"
+)
+
+type m2MediaRoute struct {
+	public, source, upstream, provider string
+	client, protocol, origin, path     string
+	channel, imageBound                int
+}
+
+var m2OpusRoute = m2MediaRoute{"zt-claude-opus-5.5", "claude-opus-5-5", "claude-opus-5-5-hc", model.ZTAPIProviderAnthropic,
+	"messages", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 6656}
+var m2SolAnchor = m2MediaRoute{"zt-gpt-6.1-sol", "gpt-6.1-sol", "gpt-6.1-sol-hc", model.ZTAPIProviderOpenAI,
+	"responses", "responses", m2YunxinOrigin, "/v1/responses", 2, 4784}
+
+func TestZTAPIWorkbenchM2MediaE2E(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		m2MediaRoute
+	}{
+		{"sonnet-native", m2MediaRoute{"zt-claude-sonnet-5.5", "claude-sonnet-5-5", "claude-sonnet-5-5", model.ZTAPIProviderAnthropic,
+			"messages", "messages", m2XcloudOrigin, "/v1/messages", 4, 6656}},
+		{"sonnet-bridge", m2MediaRoute{"zt-claude-sonnet-5.5", "claude-sonnet-5-5", "claude-sonnet-5-5-hc", model.ZTAPIProviderAnthropic,
+			"messages", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 6656}},
+		{"kimi-bridge", m2MediaRoute{"zt-kimi-k2.5", "kimi-k2.5", "kimi-k2.5", model.ZTAPIProviderMoonshot,
+			"responses", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 8192}},
+		{"gpt-luna", m2MediaRoute{"zt-gpt-5.6-luna", "gpt-5.6-luna", "gpt-5.6-luna-hc", model.ZTAPIProviderOpenAI,
+			"responses", "responses", m2YunxinOrigin, "/v1/responses", 2, 12288}},
+		{"gpt-astra", m2MediaRoute{"zt-gpt-6-astra", "gpt-6-astra", "gpt-6-astra-hc", model.ZTAPIProviderOpenAI,
+			"responses", "responses", m2YunxinOrigin, "/v1/responses", 2, 12288}},
+		{"gpt-sol", m2MediaRoute{"zt-gpt-6-sol", "gpt-6-sol", "gpt-6-sol-hc", model.ZTAPIProviderOpenAI,
+			"responses", "responses", m2YunxinOrigin, "/v1/responses", 2, 12288}},
+		{"gemini-bridge", m2MediaRoute{"zt-gemini-3.5-flash", "gemini-3.5-flash", "gemini-3.5-flash", model.ZTAPIProviderGoogle,
+			"responses", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 12288}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newM2MediaFixture(t, tc.m2MediaRoute)
+			f.checkCatalog(t)
+			f.run(t, f.current, nil)
+		})
+	}
+}
+
+func TestZTAPIWorkbenchGenerationMediaE2E(t *testing.T) {
+	kimi := m2MediaRoute{"zt-kimi-k2.5", "kimi-k2.5", "kimi-k2.5", model.ZTAPIProviderMoonshot,
+		"responses", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 8192}
+	for _, route := range []m2MediaRoute{m2SolAnchor, kimi} {
+		t.Run(route.public, func(t *testing.T) {
+			f := newM2MediaFixture(t, route)
+			if route == m2SolAnchor {
+				useWorkbenchRedisFixture(t)
+			}
+			f.checkCatalog(t)
+			f.run(t, f.current, nil, "medium")
+		})
+	}
+}
+
+func TestZTAPIWorkbenchM2PromotedSnapshotE2E(t *testing.T) {
+	f := newM2MediaFixture(t, m2OpusRoute)
+	f.checkCatalog(t)
+	var promoted *model.ZTAPIRuntimePublication
+	old := f.run(t, f.current, func() {
+		// Publish after the old hold is funded, without remounting or editing pins.
+		promoted = publishM2MediaTariff(t, f.db, m2OpusRoute, f.current.ModelConfigID, 1665, 1920, 14, 3)
+		f.checkCatalog(t)
+	})
+	settled := f.run(t, promoted, nil)
+	require.NotEqual(t, old.PriceSnapshotJSON, settled.PriceSnapshotJSON)
+	var oldBasis, newBasis model.ZTAPIModelPriceSource
+	require.NoError(t, f.db.First(&oldBasis, f.current.PriceSourceID).Error)
+	require.NoError(t, f.db.First(&newBasis, promoted.PriceSourceID).Error)
+	require.NotEqual(t, oldBasis.InputPerMillion, newBasis.InputPerMillion)
+	// The supplier admission tariff keeps retail fixed when supplier FX changes.
+	require.Equal(t, old.InitialReservedQuota, settled.InitialReservedQuota)
+	require.Equal(t, old.ChargedQuota, settled.ChargedQuota)
+	t.Logf("Opus promotion: reserved quota %d -> %d; charged quota %d -> %d",
+		old.InitialReservedQuota, settled.InitialReservedQuota, old.ChargedQuota, settled.ChargedQuota)
+	var previous model.ZTAPIRequestSettlement
+	require.NoError(t, f.db.First(&previous, old.ID).Error)
+	require.Equal(t, old.PriceSnapshotJSON, previous.PriceSnapshotJSON)
+	require.Equal(t, old.ChargedQuota, previous.ChargedQuota)
+}
+
+func TestZTAPIWorkbenchM2RetailRepriceE2E(t *testing.T) {
+	route := m2MediaRoute{"zt-kimi-k2.5", "kimi-k2.5", "kimi-k2.5", model.ZTAPIProviderMoonshot,
+		"responses", "chat-completions", m2YunxinOrigin, "/v1/chat/completions", 2, 8192}
+	f := newM2MediaFixture(t, route)
+	f.checkCatalog(t)
+	var promoted *model.ZTAPIRuntimePublication
+	old := f.run(t, f.current, func() {
+		promoted = publishM2MediaTariff(t, f.db, route, f.current.ModelConfigID, 0, 0,
+			f.current.Version+1, f.current.PriceSourceVersion+1)
+		f.checkCatalog(t)
+	})
+	current := f.run(t, promoted, nil)
+	require.Greater(t, current.InitialReservedQuota, old.InitialReservedQuota)
+	require.Greater(t, current.ChargedQuota, old.ChargedQuota)
+	t.Logf("Kimi retail reprice: reserved quota %d -> %d; charged quota %d -> %d",
+		old.InitialReservedQuota, current.InitialReservedQuota, old.ChargedQuota, current.ChargedQuota)
+}
+
+type m2MediaFixture struct {
+	db      *gorm.DB
+	engine  *gin.Engine
+	route   m2MediaRoute
+	routes  []m2MediaRoute
+	userID  int
+	access  string
+	current *model.ZTAPIRuntimePublication
+}
+
+func newM2MediaFixture(t *testing.T, target m2MediaRoute) m2MediaFixture {
+	t.Helper()
+	t.Setenv("ZTAPI_HEALTH_ENABLED", "false")
+	t.Setenv("ZTAPI_WORKBENCH_MARKET_HEALTH", "false")
+	t.Setenv("ZTAPI_WORKBENCH_DISABLE_STREAM_RESUME", "true")
+	translate := common.TranslateMessage
+	require.NoError(t, i18n.Init())
+	t.Cleanup(func() { common.TranslateMessage = translate })
+	initializeRouterRelayTestColumnNames(t)
+	db := setupZTAPIAuthRouterTestDB(t)
+	oldRate, oldBatch, oldQuota := setting.ModelRequestRateLimitEnabled, common.BatchUpdateEnabled, common.QuotaPerUnit
+	oldGlobal, oldCritical := common.GlobalApiRateLimitEnable, common.CriticalRateLimitEnable
+	setting.ModelRequestRateLimitEnabled, common.BatchUpdateEnabled, common.QuotaPerUnit = false, false, 500_000
+	common.GlobalApiRateLimitEnable, common.CriticalRateLimitEnable = false, false
+	t.Cleanup(func() {
+		setting.ModelRequestRateLimitEnabled, common.BatchUpdateEnabled, common.QuotaPerUnit = oldRate, oldBatch, oldQuota
+		common.GlobalApiRateLimitEnable, common.CriticalRateLimitEnable = oldGlobal, oldCritical
+		model.InvalidateZTAPIAliasCache()
+	})
+	ratio_setting.InitRatioSettings()
+	service.InitTokenEncoders()
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.BalanceLedger{}, &model.BillingRefundPending{},
+		&model.ZTAPIRequestSettlement{}, &model.ZTAPIRequestAttempt{}, &model.ZTAPISettlementFinalizationIntent{},
+		&model.ZTAPIWorkbenchTask{}, &model.ZTAPIModelConfig{}, &model.ZTAPIModelPriceSource{},
+		&model.ZTAPIModelPublicationSnapshot{}, &model.ZTAPIHealthState{}))
+	require.NoError(t, model.MigrateZTAPISupplierRefund(db))
+	require.NoError(t, model.MigrateZTAPIAttemptBilling(db))
+	require.NoError(t, model.MigrateZTAPISettlementLogOutbox(db))
+	require.NoError(t, model.MigrateLogDBZTAPISettlementLogs(db))
+	require.NoError(t, model.MigrateZTAPIFinanceAlerts(db))
+
+	if service.GetHttpClient() == nil {
+		service.InitHttpClient()
+	}
+	client := service.GetHttpClient()
+	oldTransport := client.Transport
+	t.Cleanup(func() { client.Transport = oldTransport })
+	client.Transport = rc39TestTransport(func(req *http.Request) (*http.Response, error) {
+		t.Errorf("unexpected HTTP request outside the dispatch step: %s", req.URL)
+		return nil, fmt.Errorf("unexpected offline fixture request")
+	})
+
+	user := model.User{Username: "m2-media", AffCode: "m2-media", Status: common.UserStatusEnabled,
+		Role: common.RoleCommonUser, Group: "default", Quota: 2 * m2TaskLimit}
+	require.NoError(t, db.Create(&user).Error)
+	access, err := service.IssueZTAPIAccessToken(user.Id, time.Now())
+	require.NoError(t, err)
+	f := m2MediaFixture{db: db, route: target, routes: []m2MediaRoute{m2OpusRoute, m2SolAnchor}, userID: user.Id, access: access}
+	if target != m2OpusRoute {
+		f.routes[0].imageBound = 0 // Only the promotion test needs the Opus image route.
+		if target != m2SolAnchor {
+			f.routes = append(f.routes, target)
+		}
+	}
+	pins := make([]WorkbenchAcceptanceModel, 0, len(f.routes))
+	for _, v := range f.routes {
+		if v.public == m2OpusRoute.public || v.channel != m2OpusRoute.channel {
+			mapping := map[string]string{}
+			var sources []string
+			for _, r := range f.routes {
+				if r.channel == v.channel {
+					mapping[r.source] = r.upstream
+					sources = append(sources, r.source)
+				}
+			}
+			raw, err := common.Marshal(mapping)
+			require.NoError(t, err)
+			origin, mapped := v.origin, string(raw)
+			require.NoError(t, db.Create(&model.Channel{Id: v.channel, Name: m2MediaCredential(v.channel),
+				Type: constant.ChannelTypeOpenAI, Status: common.ChannelStatusEnabled, Key: m2MediaCredential(v.channel),
+				BaseURL: &origin, Group: "default", Models: strings.Join(sources, ","), ModelMapping: &mapped}).Error)
+		}
+		require.NoError(t, db.Create(&model.Ability{Group: "default", Model: v.source, ChannelId: v.channel, Enabled: true, Weight: 1}).Error)
+		var pub *model.ZTAPIRuntimePublication
+		switch {
+		case v.channel == 4:
+			require.NoError(t, model.MigrateZTAPIXcloudSampleMargin(db))
+			require.NoError(t, model.ObserveXcloudSamplePoll(db, v.source, v.channel,
+				common.HashZTAPIKey(m2MediaCredential(v.channel)), time.Now()))
+			seedWorkbenchRouterPublicTariff(t, db, v.channel, v.source, v.public, true)
+			pub, err = model.GetZTAPIRuntimePublication(v.public)
+			require.NoError(t, err)
+		case v.public == m2OpusRoute.public:
+			pub = publishM2MediaTariff(t, db, v, 0, 1659, 1914, 13, 2)
+		default:
+			pub = publishM2MediaTariff(t, db, v, 0, 0, 0, 1, 1)
+		}
+		if v == target {
+			f.current = pub
+		}
+		execution := &model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: v.client, UpstreamProtocol: v.protocol,
+			SourceModel: v.source, UpstreamModel: v.upstream, PriceSourceID: pub.PriceSourceID, PriceSourceVersion: pub.PriceSourceVersion,
+			ReceiptSHA256: common.HashZTAPIKey("m2-text-" + v.public)}
+		if v.imageBound > 0 {
+			execution.ImageInputs = model.ZTAPIWorkbenchInlineImageInputs
+			execution.MaxInputTokensPerImage = v.imageBound
+			execution.ImageReceiptSHA256 = common.HashZTAPIKey("m2-image-" + v.public)
+			if v.public == m2OpusRoute.public {
+				execution.ImageReceiptSHA256 = m2OpusImageReceipt
+			}
+		}
+		pins = append(pins, WorkbenchAcceptanceModel{Model: v.public, Version: pub.Version, SnapshotID: pub.SnapshotID,
+			ChannelID: v.channel, UpstreamOrigin: v.origin, CredentialSHA256: common.HashZTAPIKey(m2MediaCredential(v.channel)),
+			Execution: execution})
+	}
+	f.engine = gin.New()
+	f.engine.Use(middleware.RequestId(), middleware.I18n())
+	require.NoError(t, mountWorkbenchPilotConfig(f.engine, workbenchPilotConfig{
+		WorkbenchAcceptanceConfig: WorkbenchAcceptanceConfig{TaskLimitQuota: m2TaskLimit, Models: pins},
+		OpusBeta:                  true, JointExecution: true, AllActiveUsers: true, DispatchEnabled: true,
+	}))
+	return f
+}
+
+func publishM2MediaTariff(t *testing.T, db *gorm.DB, v m2MediaRoute, configID int, snapshotID, priceID int64,
+	version, priceVersion uint64) *model.ZTAPIRuntimePublication {
+	t.Helper()
+	now := common.GetTimestamp()
+	require.NoError(t, db.Transaction(func(tx *gorm.DB) error {
+		cfg := model.ZTAPIModelConfig{ID: configID, SourceModel: v.source, PublicName: &v.public, ProviderFamily: v.provider,
+			Family: model.ZTAPIModelFamilyOpenAI, Protocol: model.ZTAPIProtocolOpenAICompatible,
+			EnabledGroups: `["default"]`, CreatedAt: now, UpdatedAt: now}
+		switch v.provider {
+		case model.ZTAPIProviderAnthropic:
+			cfg.Family = model.ZTAPIModelFamilyClaude
+		case model.ZTAPIProviderGoogle:
+			cfg.Family = model.ZTAPIModelFamilyGemini
+		}
+		if cfg.ID == 0 {
+			if err := tx.Create(&cfg).Error; err != nil {
+				return err
+			}
+		}
+		price, err := m2PriceSource(v, cfg.ID, now, priceVersion)
+		if err != nil {
+			return err
+		}
+		price.ID, price.Version, price.CreatedAt = priceID, priceVersion, now
+		preview, err := model.BuildZTAPIModelPricePreview(&price)
+		if err != nil {
+			return err
+		}
+		if err := tx.Create(&price).Error; err != nil {
+			return err
+		}
+		snapshot := model.ZTAPIModelPublicationSnapshot{ID: snapshotID, ModelConfigID: cfg.ID, ModelVersion: version,
+			SourceModel: v.source, PublicName: v.public, Protocol: cfg.Protocol, ProviderFamily: v.provider, EnabledGroups: cfg.EnabledGroups,
+			AllowedChannelIDs: fmt.Sprintf("[%d]", v.channel), PriceSourceID: price.ID, PricePolicy: price.PricePolicy,
+			TokenPriceRulesJSON: price.TokenPriceRulesJSON, SaleMultiplier: price.SaleMultiplier,
+			InputPricePerMillion:  decimal.RequireFromString(preview.InputSaleUSDPerMillion).InexactFloat64(),
+			OutputPricePerMillion: decimal.RequireFromString(preview.OutputSaleUSDPerMillion).InexactFloat64(),
+			CacheReadRatio:        0.25, CacheCreationRatio: 1.25, CacheCreation5mRatio: 1.25, CacheCreation1hRatio: 2,
+			ImageRatio: 1, AudioRatio: 1, AudioCompletionRatio: 2, VerificationIDs: "[]", IdentityUpdatedAt: now, CreatedAt: now}
+		inputCost := decimal.RequireFromString(preview.InputCostUSDPerMillion)
+		for dimension, ratio := range map[string]*float64{
+			model.ZTAPIBillingDimensionCacheRead:    &snapshot.CacheReadRatio,
+			model.ZTAPIBillingDimensionCacheWrite:   &snapshot.CacheCreationRatio,
+			model.ZTAPIBillingDimensionCacheWrite5m: &snapshot.CacheCreation5mRatio,
+			model.ZTAPIBillingDimensionCacheWrite1h: &snapshot.CacheCreation1hRatio,
+		} {
+			if cost, ok := preview.CostUSD[dimension]; ok {
+				*ratio = decimal.RequireFromString(cost).Div(inputCost).Round(8).InexactFloat64()
+			}
+		}
+		if err := tx.Create(&snapshot).Error; err != nil {
+			return err
+		}
+		return tx.Model(&cfg).Updates(map[string]any{"published": true, "version": version, "publication_snapshot_id": snapshot.ID,
+			"input_price_per_million": snapshot.InputPricePerMillion, "output_price_per_million": snapshot.OutputPricePerMillion}).Error
+	}))
+	model.InvalidateZTAPIAliasCache()
+	pub, err := model.GetZTAPIRuntimePublication(v.public)
+	require.NoError(t, err, "publication %s", v.public)
+	require.Equal(t, version, pub.Version)
+	require.Equal(t, priceVersion, pub.PriceSourceVersion)
+	if snapshotID != 0 {
+		require.Equal(t, snapshotID, pub.SnapshotID)
+		require.Equal(t, priceID, pub.PriceSourceID)
+	}
+	return pub
+}
+
+func m2PriceSource(v m2MediaRoute, configID int, now int64, priceVersion uint64) (model.ZTAPIModelPriceSource, error) {
+	switch v.source {
+	case "kimi-k2.5":
+		input, output := "6", "12"
+		if priceVersion > 1 {
+			input, output = "12", "24"
+		}
+		return model.ZTAPIModelPriceSource{ModelConfigID: configID, SourceModel: v.source,
+			ResourceType: "enterprise", PricePolicy: string(model.ZTAPIPricePolicyEnterprise40Margin),
+			SpendTier: "test", BillingDimensions: `["input_tokens","output_tokens"]`, Currency: "USD",
+			InputPerMillion: input, OutputPerMillion: output, CacheReadPerMillion: "0", CacheWritePerMillion: "0",
+			CacheWrite5mPerMillion: "0", CacheWrite1hPerMillion: "0", ImageUnitCost: "0", AudioUnitCost: "0",
+			RequestUnitCost: "0", CNYPerUSD: "0", QuotationEffectiveAt: now, OperatorID: 1,
+			SourceDocumentChecksum: model.ZTAPIQuotationSHA256}, nil
+	case "gemini-3.5-flash":
+		quote, err := model.ZTAPIQuotationABEntries()
+		if err != nil {
+			return model.ZTAPIModelPriceSource{}, err
+		}
+		return model.BuildZTAPIABTextPriceSource(quote, "Gemini 3.5 Flash", configID, 1, now)
+	}
+	label := map[string]string{"claude-opus-5-5": "Claude Opus 5.5", "claude-sonnet-5-5": "Claude Sonnet 5.5",
+		"gpt-5.6-luna": "GPT 5.6 Luna", "gpt-6-astra": "GPT 6 Astra", "gpt-6-sol": "GPT 6 Sol", "gpt-6.1-sol": "GPT 6.1 Sol"}[v.source]
+	upstreamFX := "6.7628"
+	if priceVersion == 3 {
+		upstreamFX = "6.60"
+	}
+	return model.BuildZTAPISupplierAdmissionTextPriceSource20261019(label, configID, 1, now, model.ZTAPIABFXParams{
+		Mode: model.ZTAPIFXModePlatformV1, PlatformRate: decimal.RequireFromString("6.63"), UpstreamUSDRate: decimal.RequireFromString(upstreamFX),
+	})
+}
+
+func (f m2MediaFixture) accountRequest(method, path, body string) *httptest.ResponseRecorder {
+	return performZTAPIRouterRequest(f.engine, method, path, body, "Bearer "+f.access, "127.0.0.1:1100")
+}
+
+func (f m2MediaFixture) checkCatalog(t *testing.T) {
+	t.Helper()
+	rec := f.accountRequest(http.MethodGet, "/api/workbench/models", "")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var reply struct {
+		Success bool
+		Data    []string
+		Catalog []struct {
+			ModelName string `json:"model_name"`
+			Workbench struct {
+				Contract     string
+				Role         string
+				ProjectTools bool     `json:"project_tools"`
+				ImageInputs  string   `json:"image_inputs"`
+				Reasoning    bool     `json:"reasoning"`
+				Efforts      []string `json:"reasoning_efforts"`
+			}
+		}
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &reply))
+	require.True(t, reply.Success)
+	var want, seen []string
+	for _, route := range f.routes {
+		want = append(want, route.public)
+		for _, row := range reply.Catalog {
+			if row.ModelName == route.public {
+				seen = append(seen, row.ModelName)
+				require.Equal(t, "ztapi-workbench-"+route.client+"-v1", row.Workbench.Contract)
+				require.Equal(t, "project", row.Workbench.Role)
+				require.True(t, row.Workbench.ProjectTools)
+				switch route.source {
+				case "gpt-6.1-sol", "kimi-k2.5":
+					require.True(t, row.Workbench.Reasoning)
+					require.Equal(t, []string{"low", "medium", "high"}, row.Workbench.Efforts)
+				case "claude-sonnet-5-5", "claude-opus-5-5":
+					require.True(t, row.Workbench.Reasoning)
+					require.Empty(t, row.Workbench.Efforts)
+				}
+				if route.imageBound == 0 {
+					require.Empty(t, row.Workbench.ImageInputs)
+				} else {
+					require.Equal(t, "inline-base64-v1", row.Workbench.ImageInputs)
+				}
+			}
+		}
+	}
+	require.ElementsMatch(t, want, reply.Data)
+	require.ElementsMatch(t, want, seen)
+	require.Len(t, reply.Catalog, len(want))
+}
+
+func m2MediaCredential(channel int) string {
+	return fmt.Sprintf("synthetic-m2-channel-%d", channel)
+}
+
+func m2MediaWire(t *testing.T, route m2MediaRoute) (string, []string) {
+	t.Helper()
+	var images []string
+	for _, pixel := range []color.RGBA{{R: 255, A: 255}, {G: 255, A: 255}, {B: 255, A: 255}} {
+		raster := image.NewRGBA(image.Rect(0, 0, 1, 1))
+		raster.SetRGBA(0, 0, pixel)
+		var b bytes.Buffer
+		require.NoError(t, png.Encode(&b, raster))
+		images = append(images, base64.StdEncoding.EncodeToString(b.Bytes()))
+	}
+	messages := route.client == "messages"
+	imagePart := func(encoded string) gin.H {
+		if messages {
+			return gin.H{"type": "image", "source": gin.H{"type": "base64", "media_type": "image/png", "data": encoded}}
+		}
+		return gin.H{"type": "input_image", "image_url": "data:image/png;base64," + encoded, "detail": "auto"}
+	}
+	userText, assistantText := "input_text", "output_text"
+	if messages {
+		userText, assistantText = "text", "text"
+	}
+	input := []gin.H{
+		{"role": "user", "content": []gin.H{{"type": userText, "text": "Look at the first image."}, imagePart(images[0])}},
+		{"role": "assistant", "content": []gin.H{{"type": assistantText, "text": "I see the first image."}}},
+		{"role": "user", "content": []gin.H{{"type": userText, "text": "Compare it to these two."}, imagePart(images[1]), imagePart(images[2])}},
+	}
+	wire := gin.H{"model": route.public, "stream": true}
+	if messages {
+		wire["messages"], wire["max_tokens"] = input, m2OutputLimit
+	} else {
+		wire["input"], wire["max_output_tokens"], wire["store"] = input, m2OutputLimit, false
+	}
+	raw, err := common.Marshal(wire)
+	require.NoError(t, err)
+	return string(raw), images
+}
+
+func (f m2MediaFixture) run(t *testing.T, want *model.ZTAPIRuntimePublication, afterReserve func(), effort ...string) model.ZTAPIRequestSettlement {
+	t.Helper()
+	v := f.route
+	var user model.User
+	require.NoError(t, f.db.First(&user, f.userID).Error)
+	before := int64(user.Quota)
+	key := f.accountRequest(http.MethodPost, "/api/workbench/keys",
+		fmt.Sprintf(`{"name":%q,"status":1,"expired_time":%d,"remain_quota":%d,"model_limits_enabled":true,"model_limits":%q}`,
+			"workbench-r37-"+uuid.NewString(), time.Now().Add(10*time.Minute).Unix(), m2TaskLimit, v.public))
+	require.Equal(t, http.StatusOK, key.Code, key.Body.String())
+	var minted struct {
+		Success bool
+		Data    struct {
+			ID  int
+			Key string
+		}
+	}
+	require.NoError(t, common.Unmarshal(key.Body.Bytes(), &minted))
+	require.True(t, minted.Success)
+	require.Positive(t, minted.Data.ID)
+	require.True(t, common.IsValidZTAPIWorkbenchKey(minted.Data.Key))
+
+	wire, images := m2MediaWire(t, v)
+	maxOutput := m2OutputLimit
+	if len(effort) != 0 {
+		maxOutput = 128
+		wire = strings.Replace(wire, `"max_output_tokens":1024`, `"max_output_tokens":128,"reasoning":{"effort":"`+effort[0]+`"}`, 1)
+	}
+	task := uuid.NewString()
+	post := func(path, hold, body string, duplicateHeaders ...string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/__workbench_budget"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+minted.Data.Key)
+		req.Header.Set("X-ZTAPI-Task", task)
+		if hold != "" {
+			req.Header.Set("X-ZTAPI-Hold", hold)
+		}
+		for _, header := range duplicateHeaders {
+			req.Header.Add(header, req.Header.Get(header))
+		}
+		rec := httptest.NewRecorder()
+		f.engine.ServeHTTP(rec, req)
+		return rec
+	}
+	reservePath := "/reserve"
+	if v.client == "messages" {
+		reservePath = "/messages/reserve"
+	}
+	reserve := func(body string) *httptest.ResponseRecorder {
+		return post(reservePath, "", fmt.Sprintf(`{"task":%q,"request":%q,"model":%q,"legs":[{"stage":"main","wire":%q}]}`,
+			task, uuid.NewString(), v.public, body))
+	}
+	if len(effort) != 0 {
+		require.GreaterOrEqual(t, reserve(strings.Replace(wire, `"effort":"medium"`, `"effort":"none"`, 1)).Code, 400)
+	}
+	rec := reserve(wire)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var reservation struct{ Holds []struct{ ID, Stage string } }
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &reservation))
+	require.Len(t, reservation.Holds, 1)
+	require.Equal(t, "main", reservation.Holds[0].Stage)
+	hold := reservation.Holds[0].ID
+	require.Len(t, hold, 36)
+	var reserved model.ZTAPIRequestSettlement
+	require.NoError(t, f.db.Where("operation_id = ?", hold).Take(&reserved).Error)
+	require.Equal(t, model.ZTAPISettlementReserved, reserved.Status)
+	require.False(t, reserved.Dispatched)
+	require.Equal(t, task, reserved.WorkbenchTaskID)
+	require.Equal(t, minted.Data.ID, reserved.TokenID)
+	require.Equal(t, v.public, reserved.PublicModel)
+	require.Equal(t, v.client == "messages", reserved.WorkbenchMessages)
+	require.Equal(t, common.HashZTAPIKey(wire), reserved.WorkbenchBodySHA256)
+	require.Equal(t, len(wire), reserved.WorkbenchOutboundMax)
+	require.Equal(t, maxOutput, reserved.WorkbenchOutputMax)
+	baseInput := decimal.RequireFromString(want.SaleUSD[model.ZTAPIBillingDimensionInputTokens])
+	imageOnlyQuota := baseInput.Mul(decimal.NewFromInt(int64(len(images) * v.imageBound))).Div(decimal.NewFromInt(2)).Floor().IntPart()
+	require.Greater(t, reserved.InitialReservedQuota, imageOnlyQuota)
+	require.Equal(t, reserved.InitialReservedQuota, reserved.TokenReservedQuota)
+	var frozen relaycommon.ZTAPIPublicationSnapshot
+	require.NoError(t, common.DecodeJsonStrict(strings.NewReader(reserved.PriceSnapshotJSON), &frozen))
+	raw, err := common.Marshal(&frozen)
+	require.NoError(t, err)
+	require.Equal(t, reserved.PriceSnapshotJSON, string(raw), "frozen bytes must survive adoption")
+	require.Equal(t, want.ModelConfigID, frozen.PublicationID)
+	require.Equal(t, want.SnapshotID, frozen.WorkbenchSnapshotID)
+	require.Equal(t, want.Version, frozen.Version)
+	require.Equal(t, want.PriceSourceID, frozen.PriceSourceID)
+	require.Equal(t, want.PriceSourceVersion, frozen.PriceSourceVersion)
+	require.Equal(t, want.SaleUSD, frozen.SaleUSD)
+	require.Equal(t, []int{v.channel}, frozen.AllowedChannelIDs)
+	assertBalances := func(wallet, token int64) {
+		t.Helper()
+		var owner model.User
+		var key model.Token
+		require.NoError(t, f.db.First(&owner, f.userID).Error)
+		require.NoError(t, f.db.First(&key, minted.Data.ID).Error)
+		require.EqualValues(t, wallet, owner.Quota)
+		require.EqualValues(t, token, key.RemainQuota)
+	}
+	assertBalances(before-reserved.ReservedQuota, m2TaskLimit-reserved.ReservedQuota)
+	readLedger := func() []model.BalanceLedger {
+		t.Helper()
+		var ledger []model.BalanceLedger
+		require.NoError(t, f.db.Where("request_id = ? AND user_id = ?", reserved.RequestID, f.userID).Order("id").Find(&ledger).Error)
+		return ledger
+	}
+	ledger := readLedger()
+	require.Len(t, ledger, 1)
+	require.Equal(t, model.BalanceLedgerSourceUsageReservation, ledger[0].SourceType)
+	require.Equal(t, -reserved.ReservedQuota, ledger[0].Delta)
+	if afterReserve != nil {
+		afterReserve()
+		for _, header := range []string{"X-ZTAPI-Task", "X-ZTAPI-Hold"} {
+			denied := post("/"+v.client, hold, wire, header)
+			require.Equal(t, http.StatusBadRequest, denied.Code, header)
+		}
+		var stillReserved model.ZTAPIRequestSettlement
+		require.NoError(t, f.db.First(&stillReserved, reserved.ID).Error)
+		require.Equal(t, model.ZTAPISettlementReserved, stillReserved.Status)
+		require.False(t, stillReserved.Dispatched)
+		require.Len(t, readLedger(), 1)
+	}
+
+	client := service.GetHttpClient()
+	noDispatch := client.Transport
+	defer func() { client.Transport = noDispatch }()
+	type upstreamRequest struct {
+		header http.Header
+		body   []byte
+	}
+	var seen []upstreamRequest
+	idPrefix := map[string]string{"messages": "msg_", "chat-completions": "chatcmpl_", "responses": "resp_"}[v.protocol]
+	supplierID := idPrefix + strings.ReplaceAll(uuid.NewString(), "-", "")
+	client.Transport = rc39TestTransport(func(req *http.Request) (*http.Response, error) {
+		if req.Method != http.MethodPost || req.URL.String() != v.origin+v.path {
+			t.Errorf("unexpected upstream request: %s %s", req.Method, req.URL)
+			return nil, fmt.Errorf("unexpected offline fixture route")
+		}
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			return nil, err
+		}
+		seen = append(seen, upstreamRequest{req.Header.Clone(), body})
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/event-stream"}},
+			Body: io.NopCloser(strings.NewReader(m2MediaSSE(v, supplierID))), Request: req}, nil
+	})
+	if len(effort) != 0 {
+		changed := post("/"+v.client, hold, strings.Replace(wire, `"effort":"medium"`, `"effort":"high"`, 1))
+		require.GreaterOrEqual(t, changed.Code, 400)
+		require.Empty(t, seen)
+	}
+	rec = post("/"+v.client, hold, wire)
+	require.Len(t, seen, 1, "dispatch must reach the exact offline upstream: %d %s", rec.Code, rec.Body.String())
+	require.Empty(t, seen[0].header.Get("X-ZTAPI-Hold"))
+	require.Empty(t, seen[0].header.Get("X-ZTAPI-Task"))
+	if v.protocol == "messages" {
+		require.Equal(t, m2MediaCredential(v.channel), seen[0].header.Get("x-api-key"))
+	} else {
+		require.Equal(t, "Bearer "+m2MediaCredential(v.channel), seen[0].header.Get("Authorization"))
+	}
+	checkM2MediaOutbound(t, v, seen[0].body, images, maxOutput)
+	if len(effort) != 0 {
+		if v.protocol == "responses" {
+			require.Contains(t, string(seen[0].body), `"reasoning":{"effort":"medium"}`)
+		} else {
+			require.Contains(t, string(seen[0].body), `"reasoning_effort":"medium"`)
+		}
+	}
+	var settled model.ZTAPIRequestSettlement
+	require.NoError(t, f.db.First(&settled, reserved.ID).Error)
+	require.Equal(t, http.StatusOK, rec.Code, "settlement=%s missing=%s response=%s", settled.Status, settled.MissingDimensionsJSON, rec.Body.String())
+	require.Equal(t, hold, rec.Header().Get("X-ZTAPI-Budget-Hold"))
+	require.Contains(t, rec.Body.String(), "m2-image-result")
+	if v.client == "messages" {
+		require.Contains(t, rec.Body.String(), "event: message_stop")
+	} else {
+		require.Contains(t, rec.Body.String(), "event: response.completed")
+	}
+
+	require.Equal(t, model.ZTAPISettlementSettled, settled.Status, settled.MissingDimensionsJSON)
+	require.True(t, settled.Dispatched)
+	require.Equal(t, 1, settled.FinalAttempt)
+	require.Equal(t, reserved.PriceSnapshotJSON, settled.PriceSnapshotJSON)
+	require.Equal(t, reserved.InitialReservedQuota, settled.InitialReservedQuota)
+	// The mock's small usage is in the first (or only) quoted token tier.
+	rates := want.SaleUSD
+	if want.TokenPriceRulesJSON != "" {
+		var tiers []struct{ Sale map[string]string }
+		require.NoError(t, common.UnmarshalJsonStr(want.TokenPriceRulesJSON, &tiers))
+		require.NotEmpty(t, tiers)
+		rates = tiers[0].Sale
+	}
+	inputRate := decimal.RequireFromString(rates[model.ZTAPIBillingDimensionInputTokens])
+	outputRate := decimal.RequireFromString(rates[model.ZTAPIBillingDimensionOutputTokens])
+	charged := max(int64(1), inputRate.Mul(decimal.NewFromInt(12)).Add(outputRate.Mul(decimal.NewFromInt(3))).
+		Div(decimal.NewFromInt(2)).Round(0).IntPart())
+	if want.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		units := make(map[string]int64, len(want.BillingDimensions))
+		for _, dim := range want.BillingDimensions {
+			units[dim] = 0
+		}
+		units[model.ZTAPIBillingDimensionInputTokens], units[model.ZTAPIBillingDimensionOutputTokens] = 12, 3
+		_, guarded, err := model.ZTAPIFrozenGuardQuote(&frozen, v.channel, units)
+		require.NoError(t, err)
+		charged = guarded
+	}
+	require.Equal(t, charged, settled.ChargedQuota)
+	require.Equal(t, charged, settled.TokenChargedQuota)
+	var attempts []model.ZTAPIRequestAttempt
+	require.NoError(t, f.db.Where("settlement_id = ?", settled.ID).Find(&attempts).Error)
+	require.Len(t, attempts, 1)
+	require.Equal(t, v.channel, attempts[0].ChannelID)
+	wantPath := v.path
+	if v.origin == m2YunxinOrigin {
+		wantPath = "/hub" + wantPath
+	}
+	require.Equal(t, wantPath, attempts[0].Protocol)
+	require.Equal(t, supplierID, attempts[0].UpstreamRequestID)
+	require.Equal(t, http.StatusOK, attempts[0].HTTPStatus)
+	ledger = readLedger()
+	require.Len(t, ledger, 2)
+	require.Equal(t, model.BalanceLedgerSourceUsageSettlement, ledger[1].SourceType)
+	require.Equal(t, reserved.ReservedQuota-charged, ledger[1].Delta)
+	require.Equal(t, before, ledger[0].BalanceBefore)
+	require.Equal(t, ledger[0].BalanceAfter, ledger[1].BalanceBefore)
+	require.Equal(t, before-charged, ledger[1].BalanceAfter)
+	assertBalances(before-charged, m2TaskLimit-charged)
+	return settled
+}
+
+func checkM2MediaOutbound(t *testing.T, v m2MediaRoute, raw []byte, images []string, maxOutput int) {
+	t.Helper()
+	type message struct {
+		Role    string
+		Content json.RawMessage
+	}
+	var body struct {
+		Model     string
+		Input     []message
+		Messages  []message
+		Stream    bool
+		MaxTokens int `json:"max_tokens"`
+		MaxOutput int `json:"max_output_tokens"`
+		MaxChat   int `json:"max_completion_tokens"`
+	}
+	require.NoError(t, common.Unmarshal(raw, &body))
+	require.Equal(t, v.upstream, body.Model)
+	require.True(t, body.Stream)
+	require.Equal(t, maxOutput, max(body.MaxTokens, body.MaxOutput, body.MaxChat))
+	history := body.Messages
+	if v.protocol == "responses" {
+		require.Empty(t, body.Messages)
+		history = body.Input
+	} else {
+		require.Empty(t, body.Input)
+	}
+	require.Len(t, history, 3)
+	require.Equal(t, []string{"user", "assistant", "user"}, []string{history[0].Role, history[1].Role, history[2].Role})
+	require.Contains(t, string(history[1].Content), "I see the first image.")
+	want := [][]string{images[:1], nil, images[1:]}
+	for _, idx := range []int{0, 2} {
+		var parts []struct {
+			Type, Text string
+			ImageURL   json.RawMessage `json:"image_url"`
+			Source     struct {
+				Type      string
+				MediaType string `json:"media_type"`
+				Data      string
+			}
+		}
+		require.NoError(t, common.Unmarshal(history[idx].Content, &parts))
+		require.Len(t, parts, 1+len(want[idx]))
+		require.Equal(t, map[int]string{0: "Look at the first image.", 2: "Compare it to these two."}[idx], parts[0].Text)
+		for j, encoded := range want[idx] {
+			part := parts[j+1]
+			switch v.protocol {
+			case "messages":
+				require.Equal(t, "image", part.Type)
+				require.Equal(t, "base64", part.Source.Type)
+				require.Equal(t, "image/png", part.Source.MediaType)
+				require.Equal(t, encoded, part.Source.Data)
+			case "responses":
+				require.Equal(t, "input_image", part.Type)
+				var url string
+				require.NoError(t, common.Unmarshal(part.ImageURL, &url))
+				require.Equal(t, "data:image/png;base64,"+encoded, url)
+			default:
+				require.Equal(t, "image_url", part.Type)
+				var image struct{ URL string }
+				require.NoError(t, common.Unmarshal(part.ImageURL, &image))
+				require.Equal(t, "data:image/png;base64,"+encoded, image.URL)
+			}
+		}
+	}
+}
+
+func m2MediaSSE(v m2MediaRoute, id string) string {
+	switch v.protocol {
+	case "chat-completions":
+		return fmt.Sprintf("data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"m2-image-result\"}}]}\n\n"+
+			"data: {\"id\":%q,\"object\":\"chat.completion.chunk\",\"model\":%q,\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":12,\"completion_tokens\":3,\"total_tokens\":15}}\n\ndata: [DONE]\n\n",
+			id, v.upstream, id, v.upstream)
+	case "messages":
+		return fmt.Sprintf("event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"type\":\"message\",\"id\":%q,\"role\":\"assistant\",\"model\":%q,\"content\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":0}}}\n\n", id, v.upstream) +
+			"event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
+			"event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"m2-image-result\"}}\n\n" +
+			"event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n" +
+			"event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n" +
+			"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+	default:
+		details := ""
+		switch v.source {
+		case "gpt-5.6-luna", "gpt-6-astra", "gpt-6-sol":
+			details = `,"input_tokens_details":{"cached_tokens":0,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}}`
+		}
+		return fmt.Sprintf("event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"in_progress\"}}\n\n"+
+			"event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"m2-image-result\"}\n\n"+
+			"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":%q,\"model\":%q,\"status\":\"completed\",\"output\":[],\"usage\":{\"input_tokens\":12,\"output_tokens\":3,\"total_tokens\":15%s}}}\n\n",
+			id, v.upstream, id, v.upstream, details)
+	}
+}

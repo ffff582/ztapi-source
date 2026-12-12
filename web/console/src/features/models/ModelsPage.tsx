@@ -12,27 +12,55 @@ import {
 import { PublicHeader } from '../../components/layout/PublicHeader';
 import { ResourceDisclosureNotice } from '../../components/ResourceDisclosureNotice';
 import { useLocale } from '../../i18n/locale';
-import { providerFamilyRank, sortVendorModelsByRecency } from './catalog-order';
+import {
+  groupCatalogByVendor,
+  normalizeVendorGroupKey,
+  vendorSearchTerms,
+} from './catalog-order';
 import { modelOfficialDiscount, modelPriceDetails, type ModelPriceDetail } from './pricing';
 import { OfficialPriceComparison, OfficialPriceReference } from './OfficialPriceReference';
 import { PriceCurrencyControl, usePriceDisplay } from './PriceCurrencyControl';
 import { ImageSalePricing } from './ImageSalePricing';
+import { OrderRoundingNote } from './OrderRoundingNote';
+import { ModelConnectivityBadge } from './ModelConnectivityBadge';
 
-type ModelCategory = 'all' | 'text' | 'image' | 'video' | 'embedding';
+type ModelModalityFilter = 'all' | 'text' | 'image' | 'video' | 'embedding';
 
-const categories: { id: ModelCategory; label: string }[] = [
-  { id: 'all', label: '全部模型' },
+const modalityFilters: { id: ModelModalityFilter; label: string }[] = [
+  { id: 'all', label: '全部类型' },
   { id: 'text', label: '文本模型' },
   { id: 'image', label: '图片生成' },
   { id: 'video', label: '视频生成' },
   { id: 'embedding', label: '向量模型' },
 ];
 
-function modelCategory(model: PricingModel): ModelCategory {
+function modelModality(model: PricingModel): Exclude<ModelModalityFilter, 'all'> {
   if (model.modality === 'image') return 'image';
   if (model.modality === 'video') return 'video';
   if (model.modality === 'embedding' || model.supported_endpoint_types?.includes('embeddings')) return 'embedding';
   return 'text';
+}
+
+function resolvePublicVendor(model: PricingModel, fallbackOther: string) {
+  const legacyFamily = getPublicModelFamily(model.model_name, model.owner_by);
+  const family = model.provider_family ?? legacyFamily ?? (model.owner_by || 'other');
+  const label = model.vendor_name ?? legacyFamily ?? (model.owner_by || fallbackOther);
+  return { family, label };
+}
+
+function matchesPublicSearch(model: PricingModel, needle: string, fallbackOther: string) {
+  if (!needle) return true;
+  const { family, label } = resolvePublicVendor(model, fallbackOther);
+  const key = normalizeVendorGroupKey(family, label);
+  return [
+    model.model_name,
+    model.vendor_name,
+    model.provider_family,
+    model.owner_by,
+    model.description,
+    ...(model.supported_endpoint_types ?? []),
+    ...vendorSearchTerms(key, label),
+  ].some((value) => value?.toLocaleLowerCase().includes(needle));
 }
 
 function primaryPrices(prices: ModelPriceDetail[]) {
@@ -51,7 +79,8 @@ export function ModelsPage() {
   const { display, setCurrency } = usePriceDisplay(displayRate, displayReference);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<ModelCategory>('all');
+  const [selectedVendor, setSelectedVendor] = useState('');
+  const [modality, setModality] = useState<ModelModalityFilter>('all');
 
   useEffect(() => {
     let active = true;
@@ -74,41 +103,64 @@ export function ModelsPage() {
     return () => { active = false; };
   }, []);
 
-  const visibleModels = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
-    return (pricing?.models ?? []).filter((model) =>
-      (category === 'all' || modelCategory(model) === category) &&
-      (!needle || [model.model_name, model.vendor_name, model.owner_by, model.description]
-        .some((value) => value?.toLocaleLowerCase().includes(needle))));
-  }, [pricing, category, query]);
+  const otherLabel = t('其他');
+  const vendorGroups = useMemo(
+    () => groupCatalogByVendor(pricing?.models ?? [], (model) => resolvePublicVendor(model, otherLabel)),
+    [pricing, otherLabel],
+  );
 
-  const categoryCounts = useMemo(() => {
-    const counts = categories.reduce<Record<ModelCategory, number>>((result, item) => {
-      result[item.id] = 0;
-      return result;
-    }, { all: 0, text: 0, image: 0, video: 0, embedding: 0 });
-    for (const model of pricing?.models ?? []) {
-      counts.all += 1;
-      counts[modelCategory(model)] += 1;
+  const activeVendor = useMemo(
+    () => (vendorGroups.some((group) => group.key === selectedVendor) ? selectedVendor : (vendorGroups[0]?.key ?? '')),
+    [vendorGroups, selectedVendor],
+  );
+
+  const needle = query.trim().toLocaleLowerCase();
+  const isSearching = needle.length > 0;
+
+  const baseGroups = useMemo(() => {
+    if (isSearching) {
+      return vendorGroups
+        .map((group) => ({
+          ...group,
+          models: group.models.filter((model) => matchesPublicSearch(model, needle, otherLabel)),
+        }))
+        .filter((group) => group.models.length > 0);
     }
-    return counts;
-  }, [pricing]);
+    return vendorGroups.filter((group) => group.key === activeVendor);
+  }, [vendorGroups, isSearching, needle, activeVendor, otherLabel]);
 
-  const grouped = useMemo(() => {
-    const result = new Map<string, { key: string; label: string; models: PricingModel[] }>();
-    for (const model of visibleModels) {
-      const legacyFamily = getPublicModelFamily(model.model_name, model.owner_by);
-      const key = model.provider_family ?? legacyFamily ?? (model.owner_by || 'other');
-      const label = model.vendor_name ?? legacyFamily ?? (model.owner_by || t('其他'));
-      const group = result.get(key) ?? { key, label, models: [] };
-      group.models.push(model);
-      result.set(key, group);
+  const availableModalities = useMemo(() => {
+    const counts: Record<ModelModalityFilter, number> = { all: 0, text: 0, image: 0, video: 0, embedding: 0 };
+    for (const group of baseGroups) {
+      for (const model of group.models) {
+        counts.all += 1;
+        counts[modelModality(model)] += 1;
+      }
     }
-    return [...result.values()]
-      .map((group) => ({ ...group, models: sortVendorModelsByRecency(group.models) }))
-      .sort((left, right) => providerFamilyRank(left.key) - providerFamilyRank(right.key) || left.label.localeCompare(right.label));
-  }, [visibleModels, t]);
+    const distinctCount = (['text', 'image', 'video', 'embedding'] as const).filter((id) => counts[id] > 0).length;
+    return { counts, showFilter: distinctCount > 1 };
+  }, [baseGroups]);
 
+  const effectiveModality = availableModalities.showFilter && availableModalities.counts[modality] > 0 ? modality : 'all';
+
+  const grouped = useMemo(
+    () =>
+      baseGroups
+        .map((group) => ({
+          ...group,
+          models:
+            effectiveModality === 'all'
+              ? group.models
+              : group.models.filter((model) => modelModality(model) === effectiveModality),
+        }))
+        .filter((group) => group.models.length > 0),
+    [baseGroups, effectiveModality],
+  );
+
+  const visibleModelCount = useMemo(
+    () => grouped.reduce((sum, group) => sum + group.models.length, 0),
+    [grouped],
+  );
   const publicModelCount = pricing?.models.length ?? 0;
 
   return (
@@ -137,24 +189,68 @@ export function ModelsPage() {
                 <span className="console-eyebrow">{t('实时售价')}</span>
                 <h2>{t('选模型，查价格')}</h2>
               </div>
-              {status === 'ready' && <span>{t('显示 {{visible}} / {{total}}', { visible: visibleModels.length, total: publicModelCount })}</span>}
+              {status === 'ready' && (
+                <span>
+                  {isSearching
+                    ? t('跨厂商搜索：显示 {{visible}} / {{total}}', { visible: visibleModelCount, total: publicModelCount })
+                    : t('显示 {{visible}} / {{total}}', { visible: visibleModelCount, total: publicModelCount })}
+                </span>
+              )}
             </div>
             <div className="catalog-tools__controls">
-              <div className="catalog-categories" aria-label={t('模型分类')}>
-                {categories.map((item) => (
-                  <button key={item.id} type="button" className={category === item.id ? 'is-active' : undefined}
-                    aria-pressed={category === item.id} onClick={() => setCategory(item.id)}>
-                    {t(item.label)}
-                    {status === 'ready' && <span className="catalog-categories__count" aria-hidden="true">{categoryCounts[item.id]}</span>}
-                  </button>
-                ))}
-              </div>
+              {status === 'ready' && vendorGroups.length > 0 && (
+                <div className="catalog-categories" role="tablist" aria-label={t('厂商分类')}>
+                  {vendorGroups.map((group) => {
+                    const selected = !isSearching && activeVendor === group.key;
+                    return (
+                      <button
+                        key={group.key}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        className={selected ? 'is-active' : undefined}
+                        onClick={() => {
+                          setSelectedVendor(group.key);
+                          setQuery('');
+                          setModality('all');
+                        }}
+                      >
+                        {group.label}
+                        <span className="catalog-categories__count" aria-hidden="true">{group.models.length}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
               <label className="catalog-search">
                 <Search aria-hidden="true" size={17} />
-                <input type="search" aria-label={t('搜索模型')} placeholder={t('搜索模型 ID 或厂商')}
-                  value={query} onChange={(event) => setQuery(event.target.value)} />
+                <input
+                  type="search"
+                  aria-label={t('搜索模型')}
+                  placeholder={t('搜索厂商、模型 ID 或协议')}
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                />
               </label>
             </div>
+            {status === 'ready' && availableModalities.showFilter && (
+              <div className="catalog-categories" aria-label={t('模型类型')}>
+                {modalityFilters
+                  .filter((item) => item.id === 'all' || availableModalities.counts[item.id] > 0)
+                  .map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className={effectiveModality === item.id ? 'is-active' : undefined}
+                      aria-pressed={effectiveModality === item.id}
+                      onClick={() => setModality(item.id)}
+                    >
+                      {t(item.label)}
+                      <span className="catalog-categories__count" aria-hidden="true">{availableModalities.counts[item.id]}</span>
+                    </button>
+                  ))}
+              </div>
+            )}
           </div>
 
           {status === 'loading' && (
@@ -168,8 +264,9 @@ export function ModelsPage() {
             </div>
           )}
           {status === 'ready' && publicModelCount === 0 && <div className="catalog-state">{t('当前没有可展示的公开模型。')}</div>}
-          {status === 'ready' && publicModelCount > 0 && visibleModels.length === 0 &&
-            <div className="catalog-state">{t('没有符合筛选条件的模型。')}</div>}
+          {status === 'ready' && publicModelCount > 0 && visibleModelCount === 0 && (
+            <div className="catalog-state">{t('没有符合筛选条件的模型。')}</div>
+          )}
 
           {status === 'ready' && pricing !== null && quotaPerUnit !== null && grouped.map((group) => (
             <section className="catalog-family" key={group.key}>
@@ -190,7 +287,8 @@ export function ModelsPage() {
                         <summary>
                           <span className="catalog-model__identity">
                             <code>{model.model_name}</code>
-                            <span>{t(categories.find((item) => item.id === modelCategory(model))?.label ?? '文本模型')}</span>
+                            <ModelConnectivityBadge status={model.connectivity_status} />
+                            <span>{t(modalityFilters.find((item) => item.id === modelModality(model))?.label ?? '文本模型')}</span>
                           </span>
                           <span className="catalog-model__preview">
                             {headlinePrices.map((price) => (
@@ -222,6 +320,7 @@ export function ModelsPage() {
                               </li>
                             ))}
                           </ul>
+                          {model.order_rounding && <OrderRoundingNote rule={model.order_rounding} />}
                           <OfficialPriceReference reference={model.official_reference} />
                           <small>{t('仅比较同模型、同规格的已提供参考价；参考价不是来源认证，也不保证为官网现价。')}</small>
                           </>}

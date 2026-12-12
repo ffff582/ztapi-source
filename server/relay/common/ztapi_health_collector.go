@@ -667,6 +667,7 @@ func (a *ZTAPIHealthWireAttempt) observation(relayFailed bool) ZTAPIHealthObserv
 	}
 	out.TransportComplete = !a.transportError && !a.malformed && (a.eof || a.stream && a.nativeTerminal())
 	out.Result, out.Reason = a.classify(out, relayFailed)
+	out.ResultValid = out.Result == "success"
 	return out
 }
 

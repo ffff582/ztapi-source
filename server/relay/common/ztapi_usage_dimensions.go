@@ -2,6 +2,7 @@ package common
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"strings"
 
@@ -45,6 +46,21 @@ type ZTAPIUsageDimensionResult struct {
 // Only fields retained by dto.Usage and observed tool counters are covered;
 // discarded provider-specific billing fields require separate reconciliation.
 func ValidateZTAPIUsageDimensions(c *gin.Context, info *RelayInfo, usage *dto.Usage) ZTAPIUsageDimensionResult {
+	return validateZTAPIUsageDimensions(c, info, usage, false)
+}
+
+// ValidateZTAPIWorkbenchSamePriceImageUsageDimensions is for the durable
+// Workbench path after its inbound and outbound image authorization succeeds.
+func ValidateZTAPIWorkbenchSamePriceImageUsageDimensions(c *gin.Context, info *RelayInfo, usage *dto.Usage) ZTAPIUsageDimensionResult {
+	var samePrice bool
+	if info != nil && info.ZTAPIPublicationSnapshot != nil {
+		snapshot := info.ZTAPIPublicationSnapshot
+		samePrice = snapshot.ImageRatio == 1 && !slices.Contains(snapshot.BillingDimensions, "image_input_tokens")
+	}
+	return validateZTAPIUsageDimensions(c, info, usage, samePrice)
+}
+
+func validateZTAPIUsageDimensions(c *gin.Context, info *RelayInfo, usage *dto.Usage, samePriceImage bool) ZTAPIUsageDimensionResult {
 	if info == nil || info.ZTAPIPublicationSnapshot == nil {
 		return ZTAPIUsageDimensionResult{}
 	}
@@ -185,12 +201,21 @@ func ValidateZTAPIUsageDimensions(c *gin.Context, info *RelayInfo, usage *dto.Us
 		if semantic != "anthropic" {
 			input -= cacheRead + cacheWrite
 		}
-		input -= int64(details.ImageTokens) + int64(details.AudioTokens)
+		input -= int64(details.AudioTokens)
+		if samePriceImage {
+			// Preserve the original component count checks without charging
+			// the included image tokens a second time as a separate dimension.
+			if input < int64(details.ImageTokens) {
+				invalid["input_tokens"] = true
+			}
+		} else {
+			input -= int64(details.ImageTokens)
+			add("image_input_tokens", "token", int64(details.ImageTokens))
+		}
 		output -= int64(usage.CompletionTokenDetails.ImageTokens) + int64(usage.CompletionTokenDetails.AudioTokens)
 		add("input_tokens", "token", input)
 		add("output_tokens", "token", output)
 		// Image/audio unit quotations cannot authorize image/audio token usage.
-		add("image_input_tokens", "token", int64(details.ImageTokens))
 		add("image_output_tokens", "token", int64(usage.CompletionTokenDetails.ImageTokens))
 		add("audio_input_tokens", "token", int64(details.AudioTokens))
 		add("audio_output_tokens", "token", int64(usage.CompletionTokenDetails.AudioTokens))

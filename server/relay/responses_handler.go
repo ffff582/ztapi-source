@@ -76,8 +76,10 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		return types.NewError(fmt.Errorf("invalid api type: %d", info.ApiType), types.ErrorCodeInvalidApiType, types.ErrOptionWithSkipRetry())
 	}
 	adaptor.Init(info)
+	execution, pinned := model.ZTAPIWorkbenchExecutionFromContext(c.Request.Context())
 	if info.ZTAPIPublicationSnapshot != nil && info.RelayMode == relayconstant.RelayModeResponses &&
-		info.ApiType == appconstant.APITypeOpenAI && openaicompat.ShouldResponsesUseChatCompletions(info.UpstreamModelName) {
+		info.ApiType == appconstant.APITypeOpenAI && (openaicompat.ShouldResponsesUseChatCompletions(info.UpstreamModelName) ||
+		pinned && service.IsZTAPIWorkbenchRelay(c) && service.ZTAPIWorkbenchApprovedResponsesChatRoute(info, execution)) {
 		usage, apiErr := responsesViaChatCompletions(c, info, adaptor, request)
 		if usage != nil {
 			// A failed client stream can still have a confirmed supplier usage
@@ -131,6 +133,10 @@ func ResponsesHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 		relaycommon.CaptureReasoningEffortForwardedJSON(info, jsonData, info.GetFinalRequestRelayFormat())
 		if apiErr := helper.ValidateZTAPIHostedToolPricing(info, jsonData); apiErr != nil {
 			return apiErr
+		}
+		jsonData, err = service.PreserveZTAPIWorkbenchDeepSeekInput(info, jsonData)
+		if err != nil {
+			return types.NewError(err, types.ErrorCodeConvertRequestFailed, types.ErrOptionWithSkipRetry())
 		}
 
 		logger.LogDebug(c, "request body bytes: %d", len(jsonData))

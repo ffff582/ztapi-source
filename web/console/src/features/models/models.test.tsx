@@ -60,6 +60,16 @@ afterEach(() => {
 });
 
 describe('ZTAPI public model pricing', () => {
+  it('only discloses per-request rounding for prices that publish that rule', async () => {
+    const original = managedPublicPricing.data[0];
+    const guarded = { ...original, model_name: 'zt-claude-haiku-5.5', order_rounding: 'token_quota_guard_v1' };
+    renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
+      ? statusResponse() : jsonResponse({ ...managedPublicPricing, data: [original, guarded] })));
+    await screen.findByText(guarded.model_name);
+    expect(within(expandModel(guarded.model_name)).getByText(/0\.000002 U/)).toBeVisible();
+    expect(within(expandModel(original.model_name)).queryByText(/0\.000002 U/)).toBeNull();
+  });
+
   it('shows an exact comparable official discount and keeps full prices in model details', async () => {
     const item = {
       ...managedPublicPricing.data[0],
@@ -143,31 +153,37 @@ describe('ZTAPI public model pricing', () => {
     expect(within(model).getAllByText('8 U / 1M tokens')[0]).toBeVisible();
   });
 
-  it('filters the public list by category and model ID without changing prices', async () => {
+  it('filters the public list by vendor tab, modality, and cross-vendor search without changing prices', async () => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse(publicPricingWithEmbeddings)));
     await screen.findByText('zt-text-embedding-ada-002');
-    fireEvent.click(screen.getByRole('button', { name: '向量模型' }));
+    const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
+    expect(within(vendorTabs).queryByRole('tab', { name: /全部/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('zt-claude-haiku-4.5')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /向量模型/ }));
     expect(screen.getByText('显示 2 / 37')).toBeVisible();
     expect(document.querySelectorAll('.catalog-model')).toHaveLength(2);
-    expect(screen.queryByText('zt-claude-haiku-4.5')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索模型' }), { target: { value: 'haiku-4.5' } });
+    expect(screen.getByText('跨厂商搜索：显示 1 / 37')).toBeVisible();
+    expect(modelArticle('zt-claude-haiku-4.5')).toBeVisible();
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索模型' }), { target: { value: 'ada-002' } });
-    expect(screen.getByText('显示 1 / 37')).toBeVisible();
+    expect(screen.getByText('跨厂商搜索：显示 1 / 37')).toBeVisible();
     expect(modelArticle('zt-text-embedding-ada-002')).toHaveTextContent('0.13 U / 1M tokens');
     fireEvent.change(screen.getByRole('searchbox', { name: '搜索模型' }), { target: { value: 'not-a-model' } });
     expect(screen.getByText('没有符合筛选条件的模型。')).toBeVisible();
   });
 
-  it('shows live counts beside category tabs before the user filters', async () => {
+  it('shows live counts beside vendor and modality tabs without dumping all vendors at once', async () => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse(publicPricingWithEmbeddings)));
 
     await screen.findByText('zt-text-embedding-ada-002');
-    expect(screen.getByRole('button', { name: '全部模型' })).toHaveTextContent('37');
-    expect(screen.getByRole('button', { name: '文本模型' })).toHaveTextContent('35');
-    expect(screen.getByRole('button', { name: '向量模型' })).toHaveTextContent('2');
-    expect(screen.getByRole('button', { name: '图片生成' })).toHaveTextContent('0');
-    expect(screen.getByRole('button', { name: '视频生成' })).toHaveTextContent('0');
+    const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
+    expect(within(vendorTabs).getByRole('tab', { name: /OpenAI/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(vendorTabs).getByRole('tab', { name: /Claude/ })).toHaveAttribute('aria-selected', 'false');
+    expect(screen.getByRole('button', { name: /全部类型/ })).toBeVisible();
+    expect(screen.getByRole('button', { name: /向量模型/ })).toHaveTextContent('2');
   });
 
   it('translates media pricing buckets into customer-facing descriptions', async () => {
@@ -206,16 +222,22 @@ describe('ZTAPI public model pricing', () => {
     expect(row).not.toHaveTextContent('gt_200k');
   });
 
-  it.each([managedPublicPricing, publicPricingWithEmbeddings])('renders every managed public model across all API providers ($data.length rows)', async (fixture) => {
+  it.each([managedPublicPricing, publicPricingWithEmbeddings])('renders every managed public model across vendor tabs ($data.length rows)', async (fixture) => {
     renderModels(vi.fn(async (input: RequestInfo | URL) => input.toString().endsWith('/api/status')
       ? statusResponse() : jsonResponse(fixture)));
-    expect(await screen.findByText(`显示 ${fixture.data.length} / ${fixture.data.length}`)).toBeVisible();
-    expect(document.querySelectorAll('.catalog-model')).toHaveLength(fixture.data.length);
-    for (const item of fixture.data) expect(screen.getByText(item.model_name, { exact: true })).toBeVisible();
-    for (const vendor of new Set(fixture.data.map((item) => item.vendor_name))) {
-      expect(screen.getByRole('heading', { name: vendor })).toBeVisible();
+    const vendorTabs = await screen.findByRole('tablist', { name: '厂商分类' });
+    const tabs = within(vendorTabs).getAllByRole('tab');
+    const seen = new Set<string>();
+    for (const tab of tabs) {
+      fireEvent.click(tab);
+      for (const node of document.querySelectorAll('.catalog-model__identity code')) {
+        expect(node).toBeVisible();
+        if (node.textContent) seen.add(node.textContent);
+      }
     }
+    expect([...seen].sort()).toEqual(fixture.data.map(item => item.model_name).sort());
     expect(screen.queryByText('当前没有可展示的公开模型。')).not.toBeInTheDocument();
+    fireEvent.click(within(vendorTabs).getByRole('tab', { name: /Claude/ }));
     const claude = expandModel('zt-claude-haiku-4.5');
     expect(within(claude).getAllByText('1.3 U / 1M tokens')[0]).toBeVisible();
     expect(within(claude).getAllByText('6.5 U / 1M tokens')[0]).toBeVisible();
@@ -345,11 +367,6 @@ describe('ZTAPI public model pricing', () => {
     expect(within(staticRow).getAllByText('7.5 U / 1M tokens')[0]).toBeVisible();
     expect(within(staticRow).getAllByText('30 U / 1M tokens')[0]).toBeVisible();
 
-    const fixedRow = expandModel('claude-fixed');
-    expect(
-      priceList(fixedRow).getAllByText('0.3 U / 次'),
-    ).toHaveLength(2);
-
     const tieredRow = expandModel('gpt-tiered');
     expect(
       priceList(tieredRow).getAllByText('按规则计费'),
@@ -359,6 +376,12 @@ describe('ZTAPI public model pricing', () => {
     const multimodalRow = expandModel('gpt-multimodal');
     expect(
       priceList(multimodalRow).getAllByText('按规则计费'),
+    ).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('tab', { name: /Claude/ }));
+    const fixedRow = expandModel('claude-fixed');
+    expect(
+      priceList(fixedRow).getAllByText('0.3 U / 次'),
     ).toHaveLength(2);
   });
 
@@ -435,18 +458,24 @@ describe('public model catalog ordering', () => {
       ? statusResponse() : jsonResponse(fixture)));
 
     await screen.findByText('zt-gpt-6-astra');
-    const rows = [...document.querySelectorAll('.catalog-model')].map(
+    const vendorTabs = screen.getByRole('tablist', { name: '厂商分类' });
+    expect(within(vendorTabs).getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      'OpenAI3',
+      'GLM2',
+    ]);
+    const openaiRows = [...document.querySelectorAll('.catalog-model')].map(
       (row) => row.querySelector('.catalog-model__identity code')?.textContent?.trim(),
     );
-    // OpenAI before GLM whatever order the API returned, and inside each
-    // vendor the model that replaced the others comes first.
-    expect(rows).toEqual([
+    expect(openaiRows).toEqual([
       'zt-gpt-6-astra',
       'zt-gpt-5.6-sol',
       'zt-gpt-4.1',
-      'zt-glm-5.3',
-      'zt-glm-5.2',
     ]);
+    fireEvent.click(within(vendorTabs).getByRole('tab', { name: /GLM/ }));
+    const glmRows = [...document.querySelectorAll('.catalog-model')].map(
+      (row) => row.querySelector('.catalog-model__identity code')?.textContent?.trim(),
+    );
+    expect(glmRows).toEqual(['zt-glm-5.3', 'zt-glm-5.2']);
   });
 });
 

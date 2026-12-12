@@ -1,0 +1,514 @@
+package controller
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"net/http"
+	"sync"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+)
+
+const workbenchResumableStreamProtocol = service.ZTAPIWorkbenchStreamProtocolResumable
+const workbenchResumeTokenHeader = "X-ZTAPI-Workbench-Resume-Token"
+
+func workbenchMessagesResumeToken(row *model.ZTAPIRequestSettlement) string {
+	return common.GenerateHMAC(fmt.Sprintf("workbench/messages/resume/v1/%d/%d/%s/%s", row.UserID, row.TokenID, row.WorkbenchTaskID, row.OperationID))
+}
+
+type workbenchResumableStream struct {
+	mu                 sync.Mutex
+	writer             gin.ResponseWriter
+	httpCtx            context.Context
+	exec               *service.ZTAPIWorkbenchResumableExecution
+	hold               string
+	terminal           string
+	resumeToken        string
+	pending            []byte
+	receipt            []byte
+	scanned            int
+	lineStart          int
+	total              int
+	seq                int
+	started            bool
+	clientDisconnected bool
+	storeFailed        bool
+	invalid            bool
+	closed             bool
+	done               bool
+}
+
+func newWorkbenchResumableStream(w gin.ResponseWriter, httpCtx context.Context, exec *service.ZTAPIWorkbenchResumableExecution, hold, terminal, resumeToken string) *workbenchResumableStream {
+	return &workbenchResumableStream{
+		writer:      w,
+		httpCtx:     httpCtx,
+		exec:        exec,
+		hold:        hold,
+		terminal:    terminal,
+		resumeToken: resumeToken,
+	}
+}
+
+func (s *workbenchResumableStream) size() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.total
+}
+
+func (s *workbenchResumableStream) consume(data []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.invalid || len(data) > workbenchResponseLimit-s.total {
+		s.invalid = true
+		return errWorkbenchStream
+	}
+	s.total += len(data)
+	s.pending = append(s.pending, data...)
+	for s.scanned < len(s.pending) {
+		next := bytes.IndexByte(s.pending[s.scanned:], '\n')
+		if next < 0 {
+			s.scanned = len(s.pending)
+			break
+		}
+		end := s.scanned + next
+		line := bytes.TrimSuffix(s.pending[s.lineStart:end], []byte("\r"))
+		s.lineStart, s.scanned = end+1, end+1
+		if len(line) != 0 {
+			continue
+		}
+		if err := s.frame(s.pending[:end+1]); err != nil {
+			s.invalid = true
+			return err
+		}
+		s.pending = s.pending[end+1:]
+		s.scanned, s.lineStart = 0, 0
+	}
+	if len(s.pending) == 0 {
+		s.pending = nil
+	}
+	return nil
+}
+
+func (s *workbenchResumableStream) frame(raw []byte) error {
+	var event string
+	var data []byte
+	for _, line := range bytes.Split(raw, []byte("\n")) {
+		line = bytes.TrimSuffix(line, []byte("\r"))
+		if len(line) == 0 || line[0] == ':' {
+			continue
+		}
+		field, value, ok := bytes.Cut(line, []byte(":"))
+		if !ok {
+			return errWorkbenchStream
+		}
+		value = bytes.TrimPrefix(value, []byte(" "))
+		switch string(field) {
+		case "event":
+			if event != "" || !workbenchEventName(string(value)) {
+				return errWorkbenchStream
+			}
+			event = string(value)
+		case "data":
+			if data != nil {
+				data = append(data, '\n')
+			}
+			data = append(data, value...)
+		default:
+			return errWorkbenchStream
+		}
+	}
+	if event == "" && len(data) == 0 {
+		if s.started && s.receipt == nil && bytes.Equal(raw, []byte(": PING\n\n")) {
+			s.writeDownstreamBestEffort(raw)
+		}
+		return nil // Never commit HTTP 200 on a keepalive before supplier admission.
+	}
+	if event == "" && string(data) == "[DONE]" && s.receipt != nil && !s.done {
+		s.done = true
+		return nil
+	}
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if event == "" || s.receipt != nil || common.Unmarshal(data, &envelope) != nil || envelope.Type != event {
+		return errWorkbenchStream
+	}
+	if event == "error" || event == "response.failed" || event == "response.incomplete" || event == "response.error" {
+		return errWorkbenchStream
+	}
+	if event == s.terminal {
+		// Hold back the terminal event until MySQL settlement is confirmed in finish().
+		s.receipt = append([]byte(nil), raw...)
+		return nil
+	}
+	return s.publishFrame(raw, false)
+}
+
+func (s *workbenchResumableStream) publishFrame(raw []byte, terminal bool) error {
+	s.seq++
+	if s.seq > service.ZTAPIWorkbenchStreamMaxFrames {
+		return errWorkbenchStream
+	}
+	frame := service.WorkbenchStreamFrame{
+		Seq:      s.seq,
+		Raw:      string(raw),
+		Terminal: terminal,
+	}
+	if !s.storeFailed {
+		store := service.ActiveWorkbenchStreamStore()
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := store.AppendFrame(ctx, s.hold, frame, service.ZTAPIWorkbenchStreamTTL)
+		cancel()
+		if errors.Is(err, service.ErrWorkbenchStreamOverflow) {
+			return errWorkbenchStream
+		}
+		if err != nil {
+			// Cache eviction or transient Redis blip must not abort upstream
+			// settlement; subscribers will fall back to MySQL settlement state.
+			s.storeFailed = true
+		} else {
+			service.NotifyWorkbenchStreamSubscribers(s.hold)
+		}
+	}
+	s.writeDownstreamBestEffort(frame.FormatSSE())
+	return nil
+}
+
+func (s *workbenchResumableStream) writeDownstreamBestEffort(formatted []byte) {
+	if s.clientDisconnected || s.httpCtx.Err() != nil {
+		s.clientDisconnected = true
+		return
+	}
+	if !s.started {
+		h := s.writer.Header()
+		h.Del("Content-Length")
+		h.Set("Content-Type", "text/event-stream")
+		h.Set("Cache-Control", "no-store")
+		h.Set("X-Accel-Buffering", "no")
+		h.Set("X-ZTAPI-Budget-Hold", s.hold)
+		h.Set(workbenchStreamHeader, workbenchResumableStreamProtocol)
+		if s.resumeToken != "" {
+			h.Set(workbenchResumeTokenHeader, s.resumeToken)
+		}
+		s.writer.WriteHeader(http.StatusOK)
+		s.started = true
+	}
+	if n, err := s.writer.Write(formatted); err != nil || n != len(formatted) {
+		s.clientDisconnected = true
+		return
+	}
+	s.writer.Flush()
+}
+
+func (s *workbenchResumableStream) finish(settled func() bool) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	s.closed = true
+
+	store := service.ActiveWorkbenchStreamStore()
+	markEnd := func(state string) {
+		if s.exec != nil && s.exec.IsDispatched() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			_ = store.FinishStream(ctx, s.hold, state, service.ZTAPIWorkbenchStreamTTL)
+			cancel()
+			service.NotifyWorkbenchStreamSubscribers(s.hold)
+		}
+	}
+
+	if s.invalid || s.receipt == nil || len(bytes.TrimSpace(s.pending)) != 0 || !settled() {
+		state := service.WorkbenchStreamStateFailed
+		if s.exec != nil && s.exec.IsCancelled() {
+			state = service.WorkbenchStreamStateCancelled
+		}
+		markEnd(state)
+		return false
+	}
+	if err := s.publishFrame(s.receipt, true); err != nil {
+		markEnd(service.WorkbenchStreamStateFailed)
+		return false
+	}
+	markEnd(service.WorkbenchStreamStateCompleted)
+	return true
+}
+
+type workbenchStreamBinding struct {
+	Task        string `json:"task"`
+	Hold        string `json:"hold"`
+	ResumeToken string `json:"resume_token"`
+}
+
+type workbenchSubscribeRequest struct {
+	workbenchStreamBinding
+	AfterSeq int `json:"after_seq"`
+}
+
+func loadOwnedWorkbenchSettlement(ctx context.Context, userID, tokenID int, task, hold string, messages bool) (*model.ZTAPIRequestSettlement, error) {
+	if model.DB == nil {
+		return nil, errors.New("database unavailable")
+	}
+	var row model.ZTAPIRequestSettlement
+	err := model.DB.WithContext(ctx).Where(
+		"operation_id = ? AND workbench_task_id = ? AND user_id = ? AND token_id = ? AND workbench_outbound_max > 0 AND workbench_messages = ?",
+		hold, task, userID, tokenID, messages,
+	).Take(&row).Error
+	if err != nil {
+		return nil, err
+	}
+	return &row, nil
+}
+
+func (b workbenchStreamBinding) authorizedSettlement(c *gin.Context, key *model.Token, messages bool) *model.ZTAPIRequestSettlement {
+	if !workbenchReplayUUID.MatchString(b.Task) || !workbenchReplayUUID.MatchString(b.Hold) || (!messages && b.ResumeToken != "") {
+		c.Status(http.StatusBadRequest)
+		return nil
+	}
+	row, err := loadOwnedWorkbenchSettlement(c.Request.Context(), key.UserId, key.Id, b.Task, b.Hold, messages)
+	if err != nil || messages && (len(b.ResumeToken) != 64 || common.CryptoSecret == "" ||
+		subtle.ConstantTimeCompare([]byte(b.ResumeToken), []byte(workbenchMessagesResumeToken(row))) != 1) {
+		c.Status(http.StatusNotFound)
+		return nil
+	}
+	return row
+}
+
+func writeWorkbenchFramesExpired(c *gin.Context, row *model.ZTAPIRequestSettlement) {
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-ZTAPI-Budget-Hold", row.OperationID)
+	c.Header("X-ZTAPI-Workbench-Settlement", row.Status)
+	if row.Dispatched {
+		c.Header("X-ZTAPI-Workbench-Dispatched", "true")
+	} else {
+		c.Header("X-ZTAPI-Workbench-Dispatched", "false")
+	}
+	c.Header("X-ZTAPI-Workbench-Frames", "expired")
+	c.JSON(http.StatusGone, gin.H{
+		"status":         row.Status,
+		"dispatched":     row.Dispatched,
+		"frames_expired": true,
+		"charged_quota":  row.ChargedQuota,
+		"reserved_quota": row.ReservedQuota,
+	})
+}
+
+// SubscribeZTAPIWorkbenchResponses is strictly read-only: it replays cached
+// logical frames after after_seq or reports authoritative MySQL settlement
+// status when frames were evicted/expired. It never dispatches upstream.
+func SubscribeZTAPIWorkbenchResponses(c *gin.Context) {
+	subscribeZTAPIWorkbenchStream(c, false)
+}
+
+func SubscribeZTAPIWorkbenchMessages(c *gin.Context) {
+	subscribeZTAPIWorkbenchStream(c, true)
+}
+
+func subscribeZTAPIWorkbenchStream(c *gin.Context, messages bool) {
+	key := workbenchNativeKey(c)
+	if key == nil {
+		return
+	}
+	var req workbenchSubscribeRequest
+	if _, ok := readWorkbenchStreamReplay(c, &req, 8192); !ok {
+		return
+	}
+	if req.AfterSeq < 0 || req.AfterSeq > service.ZTAPIWorkbenchStreamMaxFrames {
+		c.Status(http.StatusBadRequest)
+		return
+	}
+	row := req.authorizedSettlement(c, key, messages)
+	if row == nil {
+		return
+	}
+	if row.Status == model.ZTAPISettlementReleased {
+		c.Header("Cache-Control", "no-store")
+		c.Header("X-ZTAPI-Budget-Hold", row.OperationID)
+		c.Header("X-ZTAPI-Workbench-Settlement", model.ZTAPISettlementReleased)
+		c.Header("X-ZTAPI-Workbench-Dispatched", "false")
+		c.JSON(http.StatusConflict, gin.H{"status": model.ZTAPISettlementReleased, "dispatched": false})
+		return
+	}
+
+	store := service.ActiveWorkbenchStreamStore()
+	snap, err := store.ReadAfter(c.Request.Context(), req.Hold, req.AfterSeq)
+	if err != nil {
+		c.Status(http.StatusServiceUnavailable)
+		return
+	}
+	for !snap.Exists && service.HasActiveWorkbenchResumableExecution(req.Hold) {
+		if !service.WaitWorkbenchStreamChange(c.Request.Context(), req.Hold, 50*time.Millisecond) {
+			return
+		}
+		snap, err = store.ReadAfter(c.Request.Context(), req.Hold, req.AfterSeq)
+		if err != nil {
+			c.Status(http.StatusServiceUnavailable)
+			return
+		}
+	}
+	if !snap.Exists {
+		if latest, latestErr := loadOwnedWorkbenchSettlement(c.Request.Context(), key.UserId, key.Id, req.Task, req.Hold, messages); latestErr == nil {
+			row = latest
+		}
+		if row.Status == model.ZTAPISettlementReleased || !row.Dispatched {
+			c.Header("Cache-Control", "no-store")
+			c.Header("X-ZTAPI-Budget-Hold", row.OperationID)
+			c.Header("X-ZTAPI-Workbench-Settlement", row.Status)
+			c.Header("X-ZTAPI-Workbench-Dispatched", "false")
+			c.JSON(http.StatusConflict, gin.H{"status": row.Status, "dispatched": false})
+			return
+		}
+		writeWorkbenchFramesExpired(c, row)
+		return
+	}
+	if snap.Evicted {
+		if latest, latestErr := loadOwnedWorkbenchSettlement(c.Request.Context(), key.UserId, key.Id, req.Task, req.Hold, messages); latestErr == nil {
+			row = latest
+		}
+		writeWorkbenchFramesExpired(c, row)
+		return
+	}
+
+	h := c.Writer.Header()
+	h.Del("Content-Length")
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	h.Set("X-ZTAPI-Budget-Hold", req.Hold)
+	h.Set(workbenchStreamHeader, workbenchResumableStreamProtocol)
+	c.Writer.WriteHeader(http.StatusOK)
+	c.Writer.Flush()
+
+	cursor := req.AfterSeq
+	writeFrames := func(frames []service.WorkbenchStreamFrame) (reachedTerminal bool, writeOK bool) {
+		for _, frame := range frames {
+			if frame.Seq != cursor+1 {
+				return false, false
+			}
+			payload := frame.FormatSSE()
+			if n, wErr := c.Writer.Write(payload); wErr != nil || n != len(payload) {
+				return false, false
+			}
+			c.Writer.Flush()
+			cursor = frame.Seq
+			if frame.Terminal {
+				return true, true
+			}
+		}
+		return false, true
+	}
+
+	if terminal, ok := writeFrames(snap.Frames); !ok || terminal || snap.State != service.WorkbenchStreamStateRunning {
+		return
+	}
+
+	heartbeat := time.NewTicker(service.WorkbenchSubscribeHeartbeatInterval())
+	defer heartbeat.Stop()
+
+	ctx := c.Request.Context()
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		waitCtx, cancelWait := context.WithCancel(ctx)
+		stopHeartbeatForward := make(chan struct{})
+		wroteHeartbeat := false
+		var hbMu sync.Mutex
+		go func() {
+			select {
+			case <-heartbeat.C:
+				hbMu.Lock()
+				wroteHeartbeat = true
+				hbMu.Unlock()
+				cancelWait()
+			case <-stopHeartbeatForward:
+			case <-ctx.Done():
+			}
+		}()
+
+		_ = service.WaitWorkbenchStreamChange(waitCtx, req.Hold, 100*time.Millisecond)
+		close(stopHeartbeatForward)
+		cancelWait()
+
+		if ctx.Err() != nil {
+			return
+		}
+		hbMu.Lock()
+		sendHB := wroteHeartbeat
+		hbMu.Unlock()
+		if sendHB {
+			if n, wErr := c.Writer.Write([]byte(": heartbeat\n\n")); wErr != nil || n != len(": heartbeat\n\n") {
+				return
+			}
+			c.Writer.Flush()
+		}
+
+		next, readErr := store.ReadAfter(ctx, req.Hold, cursor)
+		if readErr != nil || !next.Exists || next.Evicted {
+			return
+		}
+		if terminal, ok := writeFrames(next.Frames); !ok || terminal || next.State != service.WorkbenchStreamStateRunning {
+			return
+		}
+	}
+}
+
+func CancelZTAPIWorkbenchResponses(c *gin.Context) {
+	cancelZTAPIWorkbenchStream(c, false)
+}
+
+func CancelZTAPIWorkbenchMessages(c *gin.Context) {
+	cancelZTAPIWorkbenchStream(c, true)
+}
+
+func cancelZTAPIWorkbenchStream(c *gin.Context, messages bool) {
+	key := workbenchNativeKey(c)
+	if key == nil {
+		return
+	}
+	var req workbenchStreamBinding
+	if _, ok := readWorkbenchStreamReplay(c, &req, 8192); !ok {
+		return
+	}
+	row := req.authorizedSettlement(c, key, messages)
+	if row == nil {
+		return
+	}
+	cancelErr := service.CancelZTAPIWorkbenchResumableHold(c.Request.Context(), key.UserId, key.Id, req.Task, req.Hold)
+	if !row.Dispatched && row.Status == model.ZTAPISettlementReserved && !service.IsWorkbenchResumableDispatched(req.Hold) {
+		if released, relErr := model.ReleaseZTAPIRequestSettlement(req.Hold); relErr == nil && released != nil {
+			row = released
+		}
+	}
+	if latest, latestErr := loadOwnedWorkbenchSettlement(c.Request.Context(), key.UserId, key.Id, req.Task, req.Hold, messages); latestErr == nil {
+		row = latest
+	}
+	isTerminal := row.Status == model.ZTAPISettlementSettled || row.Status == model.ZTAPISettlementReleased
+	c.Header("Cache-Control", "no-store")
+	if cancelErr != nil && !isTerminal {
+		c.JSON(http.StatusServiceUnavailable, gin.H{
+			"cancelled":    false,
+			"cancel_state": "unconfirmed",
+			"status":       row.Status,
+			"dispatched":   row.Dispatched,
+		})
+		return
+	}
+	cancelState := "cancel_requested"
+	if isTerminal {
+		cancelState = "stopped"
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"cancelled":    true,
+		"cancel_state": cancelState,
+		"status":       row.Status,
+		"dispatched":   row.Dispatched,
+	})
+}

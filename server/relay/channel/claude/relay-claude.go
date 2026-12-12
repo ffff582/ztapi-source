@@ -36,6 +36,23 @@ func stopReasonClaude2OpenAI(reason string) string {
 	return reasonmap.ClaudeStopReasonToOpenAIFinishReason(reason)
 }
 
+func claudeRejectsCustomSampling(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	for _, prefix := range []string{
+		"claude-opus-4-7",
+		"claude-opus-4-8",
+		"claude-haiku-5",
+		"claude-sonnet-5",
+		"claude-opus-5",
+		"claude-fable-5",
+	} {
+		if strings.HasPrefix(m, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 func maybeMarkClaudeRefusal(c *gin.Context, stopReason string) {
 	if c == nil {
 		return
@@ -244,6 +261,18 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 		}
 	}
 
+	if claudeRejectsCustomSampling(claudeRequest.Model) || claudeRejectsCustomSampling(textRequest.Model) {
+		claudeRequest.Temperature = nil
+		claudeRequest.TopP = nil
+		claudeRequest.TopK = nil
+	} else if claudeRequest.Thinking != nil {
+		claudeRequest.TopP = nil
+		claudeRequest.TopK = nil
+		if claudeRequest.Temperature != nil && *claudeRequest.Temperature != 1.0 {
+			claudeRequest.Temperature = common.GetPointer[float64](1.0)
+		}
+	}
+
 	if textRequest.Stop != nil {
 		// stop maybe string/array string, convert to array string
 		switch textRequest.Stop.(type) {
@@ -264,9 +293,11 @@ func RequestOpenAI2ClaudeMessage(c *gin.Context, textRequest dto.GeneralOpenAIRe
 	for i, message := range textRequest.Messages {
 		if message.Role == "" {
 			textRequest.Messages[i].Role = "user"
+		} else if message.Role == "developer" {
+			textRequest.Messages[i].Role = "system"
 		}
 		fmtMessage := dto.Message{
-			Role:    message.Role,
+			Role:    textRequest.Messages[i].Role,
 			Content: message.Content,
 		}
 		if message.Role == "tool" {
@@ -1034,6 +1065,13 @@ func HandleClaudeResponseData(c *gin.Context, info *relaycommon.RelayInfo, claud
 	}
 	if claudeError := claudeResponse.GetClaudeError(); claudeError != nil && claudeError.Type != "" {
 		return types.WithClaudeError(*claudeError, http.StatusInternalServerError)
+	}
+	if info.RelayFormat == types.RelayFormatOpenAI && info.ChannelMeta != nil &&
+		helper.IsXcloudNativeClaudeRoute(info, info.ChannelType, info.ChannelId, info.ChannelBaseUrl, info.UpstreamModelName) {
+		if claudeResponse.Type != "message" || claudeResponse.Role != "assistant" || claudeResponse.Id == "" || claudeResponse.StopReason == "" {
+			return types.NewErrorWithStatusCode(fmt.Errorf("expected a completed Xcloud Messages response"), types.ErrorCodeBadResponseBody, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
+		}
+		relaycommon.CaptureZTAPIUpstreamUsageEvidence(info, data, "nonstream")
 	}
 	maybeMarkClaudeRefusal(c, claudeResponse.StopReason)
 	if claudeInfo.Usage == nil {

@@ -102,6 +102,9 @@ func PriceZTAPIAttemptBilling(parent model.ZTAPIRequestSettlement, submission mo
 		return invalid, model.ErrZTAPIAttemptBillingInvalid
 	}
 	listed := make(map[string]bool, len(snapshot.BillingDimensions))
+	if snapshot.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) && parent.Status == model.ZTAPISettlementSettled && submission.Attempt != parent.FinalAttempt {
+		return invalid, model.ErrZTAPIAttemptBillingInvalid
+	}
 	for _, name := range snapshot.BillingDimensions {
 		if listed[name] {
 			return invalid, model.ErrZTAPIAttemptBillingInvalid
@@ -167,7 +170,7 @@ func PriceZTAPIAttemptBilling(parent model.ZTAPIRequestSettlement, submission mo
 	if len(check.Dimensions) == 0 || input+output > math.MaxInt32 {
 		return invalid, model.ErrZTAPIAttemptBillingInvalid
 	}
-	quota, dimensions, err := calculateZTAPIChargeDimensions(check)
+	quota, dimensions, err := calculateZTAPIFrozenCharge(&snapshot, submission.ChannelID, check)
 	if err != nil {
 		return invalid, err
 	}

@@ -21,7 +21,7 @@ func TestZTAPIWorkbenchMessagesWireBounds(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1024, output)
 	for _, tc := range []struct{ before, after string }{
-		{`"max_tokens":1024`, `"max_tokens":2049`},
+		{`"max_tokens":1024`, `"max_tokens":16385`},
 		{`"max_tokens":1024`, `"max_output_tokens":1024`},
 		{`"stream":true`, `"stream":false`},
 		{`"stream":true`, `"stream":true,"stream":true`},

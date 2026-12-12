@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -60,6 +61,35 @@ func nativeSSE(frames ...string) string {
 
 func nativeHTTPResponse(body string) *http.Response {
 	return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}
+}
+
+func TestZTAPINativeResponsesYunxinZeroCacheWriteReceipt(t *testing.T) {
+	const receipt = `{"input_tokens":4226,"input_tokens_details":{"cached_tokens":4096,"cache_write_tokens":0,"cache_write_tokens_details":{"ttl_30m_tokens":0,"ttl_12h_tokens":0}},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":0},"total_tokens":4231,"attribution":{"request_fields":{"instructions":{"input_tokens":4216,"cached_tokens":4096,"cache_write_tokens":0,"output_tokens":0}}}}`
+	c, recorder, info := nativeResponsesContext(false, true)
+	info.ChannelId = 2
+	info.ChannelBaseUrl = "https://ai.yunxinapi.com/hub"
+	info.OriginModelName = "gpt-6.1-sol"
+	info.UpstreamModelName = info.OriginModelName
+	info.ZTAPIPublicationSnapshot.PublicName = "zt-gpt-6.1-sol"
+	info.ZTAPIPublicationSnapshot.SourceModel = info.OriginModelName
+	c.Set("model_mapping", `{"gpt-6.1-sol":"gpt-6.1-sol-hc"}`)
+	request := &dto.OpenAIResponsesRequest{Model: info.OriginModelName}
+	require.NoError(t, helper.ModelMappedHelper(c, info, request))
+	require.Equal(t, "gpt-6.1-sol-hc", info.UpstreamModelName)
+	body := nativeResponseBody("completed", receipt)
+	usage, apiErr := OaiResponsesHandler(c, info, nativeHTTPResponse(body))
+	require.Nil(t, apiErr)
+	require.NotNil(t, usage)
+	require.Equal(t, body, recorder.Body.String())
+	require.Equal(t, 1, info.ZTAPIMetering.UsageObservations)
+	require.False(t, relaycommon.ValidateZTAPIUsageDimensions(c, info, usage).Pending)
+	require.Equal(t, 4096, usage.PromptTokensDetails.CachedTokens)
+	require.Equal(t, 0, usage.PromptTokensDetails.CachedCreationTokens)
+	require.NotNil(t, info.ZTAPIMetering.UnverifiedUsage)
+	audit := string(info.ZTAPIMetering.UnverifiedUsage.RawUsage)
+	require.Contains(t, audit, `"ttl_30m_tokens":0`)
+	require.Contains(t, audit, `"ttl_12h_tokens":0`)
+	require.NotContains(t, audit, "attribution")
 }
 
 func TestZTAPINativeResponsesHealthWithSplitTerminalDelimiter(t *testing.T) {
@@ -333,7 +363,7 @@ func TestZTAPINativeResponsesUnverifiedUsageStaysPending(t *testing.T) {
 			{"absent", "absent", ""},
 			{"null", "null", ""},
 			{"empty", `{}`, ""},
-			{"partial", `{"input_tokens":120}`, "usage_incomplete"},
+			{"partial", `{"input_tokens":120}`, "usage_missing_token_counts"},
 			{"alias_conflict", `{"input_tokens":120,"prompt_tokens":121,"output_tokens":7}`, "usage_alias_conflict"},
 			{"total_conflict", `{"input_tokens":120,"output_tokens":7,"total_tokens":999}`, "usage_total_mismatch"},
 			{"negative", `{"input_tokens":-1,"output_tokens":7}`, "usage_invalid_quantity"},
@@ -361,7 +391,7 @@ func TestZTAPINativeResponsesUnverifiedUsageStaysPending(t *testing.T) {
 
 func TestZTAPINativeResponsesStreamIntegrityIsSticky(t *testing.T) {
 	for _, poison := range []struct{ name, receipt, reason string }{
-		{"partial", `{"input_tokens":355000,"provider_note":"SYNTHETIC_PRIVATE_NOTE"}`, "usage_incomplete"},
+		{"partial", `{"input_tokens":355000,"provider_note":"SYNTHETIC_PRIVATE_NOTE"}`, "usage_missing_token_counts"},
 		{"alias_conflict", `{"input_tokens":120,"prompt_tokens":121,"output_tokens":7}`, "usage_alias_conflict"},
 		{"cache_conflict", `{"input_tokens":120,"output_tokens":7,"input_tokens_details":{"cached_tokens":0},"prompt_tokens_details":{"cached_tokens":40}}`, "usage_alias_conflict"},
 		{"regression", `{"input_tokens":119,"output_tokens":7,"total_tokens":126}`, "usage_snapshot_conflict"},
@@ -407,7 +437,7 @@ func TestZTAPINativeResponsesStreamIntegrityIsSticky(t *testing.T) {
 		require.Equal(t, 120, usage.PromptTokens)
 		require.Equal(t, 7, usage.CompletionTokens)
 		require.True(t, relaycommon.ValidateZTAPIUsageDimensions(c, info, usage).Pending)
-		require.Contains(t, info.ZTAPIMetering.UsageIntegrityReasons, "usage_incomplete")
+		require.Contains(t, info.ZTAPIMetering.UsageIntegrityReasons, "usage_missing_token_counts")
 		require.Equal(t, 1, info.ZTAPIMetering.UsageObservations)
 		require.Contains(t, string(info.ZTAPIMetering.UnverifiedUsage.RawUsage), `"input_tokens":355000`)
 		require.NotContains(t, string(info.ZTAPIMetering.UnverifiedUsage.RawUsage), "SYNTHETIC_PRIVATE_NOTE")

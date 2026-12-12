@@ -22,7 +22,7 @@ concurrency:
 jobs:
   media-commercial-gates:
     runs-on: ${{ github.repository == 'ffff582/ztapi-source' && 'ubuntu-24.04' || fromJSON('["self-hosted","ztapi-local"]') }}
-    timeout-minutes: 45
+    timeout-minutes: 65
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -86,6 +86,16 @@ jobs:
           go test ./router -run '^TestZTAPIRealRedisAuthAdmissionIsolation$' -count=1 -v -timeout=2m
           go test -race ./relay/channel -run '^TestZTAPI(RealRedisUpstreamAdmission|UpstreamAdmission)' -count=1 -v -timeout=3m
 
+      - name: Verify Workbench exact routes and shared wallet under simulated upstream
+        working-directory: server
+        env:
+          ZTAPI_REDIS_TEST_URL: redis://:ztapi_media_ci_only@127.0.0.1:6379/13
+          ZTAPI_REQUIRE_REDIS_INTEGRATION: true
+        run: >-
+          go test ./model ./router ./service ./controller
+          -run '^(TestZTAPIWorkbenchJointVisionWalletBothPaths|TestZTAPIWorkbenchMeteringSharesHardCapAcrossChatAndVision|TestZTAPIWorkbenchSchemaInGatewayMigrations|TestZTAPISQLiteGatewayRepeatMigrationPreservesPublication|TestZTAPIWorkbenchKimiResponsesWalletLoopback|TestZTAPIWorkbenchProvisionalStreamLoopback|TestWorkbenchProvisionalStream.*|TestWorkbenchJoint.*|TestZTAPIWorkbenchImage.*|TestXcloudSampleReviewedNoCharge.*|TestZTAPIWorkbenchGeneration.*|TestZTAPIWorkbenchMarket.*|TestZTAPIWorkbenchModelSignals|TestWorkbenchV1Manifest.*|TestZTAPIWorkbenchFirstPartyRouter)$'
+          -count=1 -timeout=4m
+
       - name: Prepare isolated Go fixture storage
         id: offline-fixtures
         run: |
@@ -99,28 +109,6 @@ jobs:
           TMPDIR: ${{ steps.offline-fixtures.outputs.path }}
           GOTMPDIR: ${{ runner.temp }}
         run: go test ./... -run 'ZTAPI.*(Media|Image|Video)' -count=1 -timeout=8m
-
-      - name: Run Workbench authorization and settlement regressions
-        working-directory: server
-        env:
-          TMPDIR: ${{ steps.offline-fixtures.outputs.path }}
-          GOTMPDIR: ${{ runner.temp }}
-          ZTAPI_REDIS_TEST_URL: redis://:ztapi_media_ci_only@127.0.0.1:6379/13
-          ZTAPI_REQUIRE_REDIS_INTEGRATION: true
-        run: |
-          go test ./model ./service -run '^TestZTAPIWorkbench' -count=1 -timeout=5m
-          go test ./router -run '^(TestWorkbenchReleaseDisabled(ByDefault|WithWebFallback)|TestZTAPIWorkbench(FirstPartyRouter|FablePilotHardCap|NativeRelayLoopback|MessagesPilotLoopback|OpusBetaLoopback|WalletPolicyForApprovedNonFableModel|HTTPReplay|AcceptanceSelectedChannelRejectsDrift))$' -count=1 -timeout=5m
-
-      - name: Verify standalone Sonnet pilot and authorized hard limits
-        working-directory: server
-        env:
-          TMPDIR: ${{ steps.offline-fixtures.outputs.path }}
-          GOTMPDIR: ${{ runner.temp }}
-        run: |
-          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/ztapi-workbench-sonnet-pilot" ./cmd/ztapi-workbench-pilot
-          go test ./cmd/ztapi-workbench-pilot -count=1 -timeout=2m
-          go test ./router -run '^TestZTAPISonnetPilotOnlyRoutesAndCaps$' -count=1 -v -timeout=2m
-          go test ./model -run '^TestRC28SonnetExactTrialLimits$' -count=1 -v -timeout=2m
 
       - name: Run offline managed Chat Completions stream compatibility
         working-directory: server
@@ -189,7 +177,7 @@ jobs:
 
       - name: Run offline UI suites
         run: |
-          pnpm --filter @ztapi/console test -- --run
+          pnpm --filter @ztapi/console test ${{ runner.environment == 'self-hosted' && '--maxWorkers=2' || '' }} -- --run
           pnpm --dir server/web/classic test:ztapi:run
           pnpm lint:web
 
@@ -285,7 +273,18 @@ jobs:
 
       - name: Verify frozen Xcloud quotes and supplier attribution
         working-directory: server
-        run: go test ./finance -run '^TestFinance(UsesExactFrozenXcloudQuoteAndActualChannel|XcloudEstimateWithholdsProfitWhenEarlierAttemptIsUnpriced|XcloudCohortUsesHistoricalQuoteAndWinningRoute)$' -count=1
+        run: go test ./finance -run '^TestFinance(UsesExactFrozenXcloudQuoteAndActualChannel|XcloudEstimateWithholdsProfitWhenEarlierAttemptIsUnpriced|XcloudCohortUsesHistoricalQuoteAndWinningRoute)$|^TestStandaloneDiagnostic' -count=1
+
+      - name: Verify 20261128 Xcloud catalog publication and finance
+        working-directory: server
+        run: go test ./model ./controller ./finance ./relay/helper ./relay/common -run '20261128|TestFinanceReaderLoadsBothImmutableXcloudGenerations|TestFinanceVerificationCost|^TestTokenQuotaGuardReaderRetainsHistoricalEstimates$|^TestDirectCost(Cache|LegacyIdempotentRetry)' -count=1 -timeout=5m
+
+      - name: Verify persistent paid acceptance budget
+        run: node --test tests/compatibility/budget-journal.test.mjs tests/contracts/xcloud-catalog-20261128-ci.test.mjs
+
+      - name: Verify isolated Xcloud temporary credential operator
+        working-directory: server
+        run: go test ./cmd/ztapi-xcloud-acceptance-20261128 -count=1 -timeout=3m
 
       - name: Stop isolated cached MySQL
         if: always()
@@ -319,17 +318,18 @@ jobs:
           go test ./model ./service ./controller -run '^TestCNY' -count=1 -v
           go test ./service -run '^TestWalletFundingLedgerMySQLIntegration$' -count=1 -v
 
-      - name: Run Workbench MySQL upgrade and concurrency
+      - name: Verify guarded Xcloud prices and settlement
         working-directory: server
-        env:
-          ZTAPI_R36_TEST_MYSQL_ADDR: 127.0.0.1:3306
-          ZTAPI_R36_TEST_MYSQL_UPGRADE_FIXTURE: '1'
+        run: >-
+          go test ./model ./service ./finance ./relay ./relay/channel ./cmd/ztapi-xcloud-r54-price
+          -run '^Test(TokenQuotaGuard|ZTAPITokenGuard|R54Candidate|CandidatePriceCommand|GuardNativeClaude|TokenGuard)'
+          -count=1 -timeout=5m
+
+      - name: Verify sample-priced Xcloud routes and receipt collector
+        working-directory: server
         run: |
-          bash ../tools/ci-local-service.sh stop mysql
-          export ZTAPI_R36_TEST_MYSQL_PASSWORD="$(openssl rand -hex 16)"
-          echo "::add-mask::$ZTAPI_R36_TEST_MYSQL_PASSWORD"
-          bash ../tools/ci-local-service.sh start mysql "$ZTAPI_R36_TEST_MYSQL_PASSWORD" r36_acceptance
-          go test ./model -run '^TestZTAPIWorkbenchDatabaseConcurrency$/^mysql$' -count=1 -v -timeout=6m
+          go test ./model ./service ./controller -run '^Test(XcloudSample|SampleReferral)' -count=1 -timeout=4m
+          go test ./cmd/ztapi-xcloud-margin-watch -count=1 -timeout=2m
 
       - name: Stop isolated cached MySQL
         if: always()

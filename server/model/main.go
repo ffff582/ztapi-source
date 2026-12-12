@@ -296,7 +296,7 @@ func migrateDB() error {
 		return err
 	}
 
-	err := autoMigrateGatewaySchema(DB,
+	err := ztapiGatewayMigrationDB(DB).AutoMigrate(
 		&Channel{},
 		&Token{},
 		&User{},
@@ -304,6 +304,9 @@ func migrateDB() error {
 		&BillingRefundPending{},
 		&ZTAPIRequestSettlement{},
 		&ZTAPIWorkbenchTask{},
+		&ZTAPIWorkbenchParentBudget{},
+		&ZTAPIWorkbenchParentTaskLink{},
+		&ZTAPIWorkbenchZkSyncSlot{},
 		&ZTAPIWorkbenchPilotSpend{},
 		&ZTAPIMediaTask{},
 		&ZTAPISettlementFinalizationIntent{},
@@ -392,6 +395,9 @@ func migrateDB() error {
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
 		return err
 	}
+	if err := MigrateZTAPIXcloudSampleMargin(DB); err != nil {
+		return err
+	}
 	if err := MigrateZTAPIReferral(DB); err != nil {
 		return err
 	}
@@ -452,6 +458,9 @@ func migrateDBFast() error {
 		{&BillingRefundPending{}, "BillingRefundPending"},
 		{&ZTAPIRequestSettlement{}, "ZTAPIRequestSettlement"},
 		{&ZTAPIWorkbenchTask{}, "ZTAPIWorkbenchTask"},
+		{&ZTAPIWorkbenchParentBudget{}, "ZTAPIWorkbenchParentBudget"},
+		{&ZTAPIWorkbenchParentTaskLink{}, "ZTAPIWorkbenchParentTaskLink"},
+		{&ZTAPIWorkbenchZkSyncSlot{}, "ZTAPIWorkbenchZkSyncSlot"},
 		{&ZTAPIWorkbenchPilotSpend{}, "ZTAPIWorkbenchPilotSpend"},
 		{&ZTAPIMediaTask{}, "ZTAPIMediaTask"},
 		{&ZTAPISettlementFinalizationIntent{}, "ZTAPISettlementFinalizationIntent"},
@@ -524,12 +533,13 @@ func migrateDBFast() error {
 	}
 	// 动态计算migration数量，确保errChan缓冲区足够大
 	errChan := make(chan error, len(migrations))
+	migrationDB := ztapiGatewayMigrationDB(DB)
 
 	for _, m := range migrations {
 		wg.Add(1)
 		go func(model interface{}, name string) {
 			defer wg.Done()
-			if err := autoMigrateGatewaySchema(DB, model); err != nil {
+			if err := migrationDB.AutoMigrate(model); err != nil {
 				errChan <- fmt.Errorf("failed to migrate %s: %v", name, err)
 			}
 		}(m.model, m.name)
@@ -558,6 +568,9 @@ func migrateDBFast() error {
 		return err
 	}
 	if err := MigrateZTAPISupplierReconciliation(DB); err != nil {
+		return err
+	}
+	if err := MigrateZTAPIXcloudSampleMargin(DB); err != nil {
 		return err
 	}
 	if err := MigrateZTAPIReferral(DB); err != nil {

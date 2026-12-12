@@ -50,8 +50,8 @@ type workbenchPublicationPin struct {
 }
 
 const workbenchPublicationPinKey = "ztapi_workbench_publication_pin"
+const workbenchBoundSnapshotKey = "ztapi_workbench_bound_snapshot"
 
-// PinZTAPIWorkbenchPublication is set by the authenticated workbench policy, not request input.
 func PinZTAPIWorkbenchPublication(c *gin.Context, model string, version uint64, snapshotID int64, channel int) {
 	c.Set(workbenchPublicationPinKey, workbenchPublicationPin{model, version, snapshotID, channel})
 	common.SetContextKey(c, constant.ContextKeyTokenSpecificChannelId, strconv.Itoa(channel))
@@ -61,6 +61,18 @@ func workbenchPin(c *gin.Context) workbenchPublicationPin {
 	raw, _ := c.Get(workbenchPublicationPinKey)
 	pin, _ := raw.(workbenchPublicationPin)
 	return pin
+}
+
+// BindZTAPIWorkbenchSnapshot is used after the Workbench router has verified
+// the active route. Its price can be from the already-owned immutable hold.
+func BindZTAPIWorkbenchSnapshot(c *gin.Context, snapshot *relaycommon.ZTAPIPublicationSnapshot) {
+	c.Set(workbenchBoundSnapshotKey, snapshot.Clone())
+}
+
+func boundWorkbenchSnapshot(c *gin.Context) *relaycommon.ZTAPIPublicationSnapshot {
+	value, _ := c.Get(workbenchBoundSnapshotKey)
+	snapshot, _ := value.(*relaycommon.ZTAPIPublicationSnapshot)
+	return snapshot.Clone()
 }
 
 func loadZTAPIPublicationSnapshotForPin(publicName, sourceModel, group string, pin workbenchPublicationPin) (*relaycommon.ZTAPIPublicationSnapshot, error) {
@@ -75,8 +87,7 @@ func loadZTAPIPublicationSnapshotForPin(publicName, sourceModel, group string, p
 }
 
 func snapshotZTAPIPublicationForPin(publication *model.ZTAPIRuntimePublication, publicName, group string, pin workbenchPublicationPin) (*relaycommon.ZTAPIPublicationSnapshot, error) {
-	groups := publication.Groups
-	if !ztapiSnapshotGroupAllowed(groups, group) {
+	if !ztapiSnapshotGroupAllowed(publication.Groups, group) {
 		return nil, model.ErrZTAPIModelGroupForbidden
 	}
 	if pin.model != "" {
@@ -94,10 +105,14 @@ func LoadZTAPIWorkbenchPublication(c *gin.Context, public string) (*relaycommon.
 	if group == "" || group == "auto" {
 		return nil, model.ErrZTAPIModelGroupForbidden
 	}
-	// Workbench requires an exact public alias; resolving source aliases would
-	// repeat the full price-evidence check before fetching the same publication.
 	if err := model.CheckZTAPIHealthModelAvailable(public); err != nil {
 		return nil, err
+	}
+	if bound := boundWorkbenchSnapshot(c); bound != nil {
+		if bound.PublicName != public || bound.AuthorizedGroup != group {
+			return nil, model.ErrZTAPIModelNotPublic
+		}
+		return bound, nil
 	}
 	publication, err := model.GetZTAPIRuntimePublication(public)
 	if err != nil {
@@ -109,8 +124,30 @@ func LoadZTAPIWorkbenchPublication(c *gin.Context, public string) (*relaycommon.
 	return snapshotZTAPIPublicationForPin(publication, public, group, workbenchPin(c))
 }
 
+func LoadZTAPIWorkbenchPublicationFromRuntime(c *gin.Context, public string, publication model.ZTAPIRuntimePublication) (*relaycommon.ZTAPIPublicationSnapshot, error) {
+	group := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+	if group == "" || group == "auto" {
+		return nil, model.ErrZTAPIModelGroupForbidden
+	}
+	if err := model.CheckZTAPIHealthModelAvailable(public); err != nil {
+		return nil, err
+	}
+	if publication.PublicName != public {
+		return nil, model.ErrZTAPIModelNotPublic
+	}
+	cloned := publication
+	cloned.AllowedChannelIDs = append([]int(nil), publication.AllowedChannelIDs...)
+	cloned.Groups = append([]string(nil), publication.Groups...)
+	return snapshotZTAPIPublicationForPin(&cloned, public, group, workbenchPin(c))
+}
+
 func ztapiPublicationSnapshotFromRuntime(publication model.ZTAPIRuntimePublication, group string) *relaycommon.ZTAPIPublicationSnapshot {
+	var guardID int64
+	if publication.PricePolicy == string(model.ZTAPIPricePolicyTokenQuotaGuardV1) {
+		guardID = publication.SnapshotID
+	}
 	return (&relaycommon.ZTAPIPublicationSnapshot{
+		GuardSnapshotID:        guardID,
 		PricePolicy:            publication.PricePolicy,
 		PublicationID:          publication.ModelConfigID,
 		Version:                publication.Version,
@@ -207,7 +244,21 @@ func Distribute() func(c *gin.Context) {
 		var publicationGroups []string
 		var publicationSnapshot *relaycommon.ZTAPIPublicationSnapshot
 		usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
-		if identityRequestedModel != "" {
+		if bound := boundWorkbenchSnapshot(c); bound != nil {
+			// Workbench already verified the active route. Do not re-resolve a
+			// mutable price during distribution or acquire another channel.
+			if requestedModel != bound.PublicName || usingGroup != bound.AuthorizedGroup ||
+				len(bound.AllowedChannelIDs) != 1 || bound.AllowedChannelIDs[0] != workbenchPin(c).channel || bound.SourceModel == "" {
+				abortWithOpenAiMessage(c, http.StatusForbidden, "workbench publication binding mismatch")
+				return
+			}
+			if !enforceTokenModelAccess(c, bound.PublicName) {
+				return
+			}
+			canonicalRequestedModel, selectionRequestedModel = bound.PublicName, bound.SourceModel
+			publicationGroups, publicationSnapshot = bound.AllowedGroups, bound
+			relaycommon.SetZTAPIPublicationSnapshot(c, bound)
+		} else if identityRequestedModel != "" {
 			canonical, _, canonicalErr := model.ResolveZTAPICanonicalPublicName(identityRequestedModel)
 			if canonicalErr != nil {
 				logZTAPIPublicationLookupFailure(c, identityRequestedModel, canonicalErr)

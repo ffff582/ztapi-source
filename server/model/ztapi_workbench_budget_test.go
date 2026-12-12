@@ -11,6 +11,62 @@ import (
 
 const workbenchTestTask = "5afe26a0-c454-456b-862e-c87197ae8098"
 
+func TestZTAPIWorkbenchImageHoldRequiresBoundEvidence(t *testing.T) {
+	db, input := setupZTAPISettlement(t)
+	require.NoError(t, db.AutoMigrate(&ZTAPIWorkbenchTask{}))
+	exact := ZTAPIWorkbenchNativeBounds{BodySHA256: common.HashZTAPIKey("fixture image wire"),
+		OutboundBytes: ZTAPIWorkbenchMaxImageWire, MaxOutput: 1024, ImageInputTokens: 3000000}
+	for _, tt := range []struct {
+		name string
+		edit func(*ZTAPIWorkbenchNativeBounds)
+	}{
+		{"text-only", func(b *ZTAPIWorkbenchNativeBounds) { b.ImageInputTokens = 0 }},
+		{"negative", func(b *ZTAPIWorkbenchNativeBounds) { b.ImageInputTokens = -1 }},
+		{"unbound", func(b *ZTAPIWorkbenchNativeBounds) { b.BodySHA256 = "" }},
+		{"tokens", func(b *ZTAPIWorkbenchNativeBounds) { b.ImageInputTokens++ }},
+		{"wire", func(b *ZTAPIWorkbenchNativeBounds) { b.OutboundBytes++ }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			leg := workbenchTestLeg(input, "-image", "main", 100)
+			bounds := exact
+			tt.edit(&bounds)
+			leg.Native = &bounds
+			_, err := BeginZTAPIWorkbenchBatch(workbenchTestTask, 200, []ZTAPIWorkbenchLeg{leg})
+			require.ErrorIs(t, err, ErrZTAPISettlementInvalid)
+			assertZTAPISettlementBalances(t, db, input, 1000, 1000)
+		})
+	}
+	leg := workbenchTestLeg(input, "-image", "main", 100)
+	leg.Native = &exact
+	rows, err := BeginZTAPIWorkbenchBatch(workbenchTestTask, 200, []ZTAPIWorkbenchLeg{leg})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.Equal(t, exact.BodySHA256, rows[0].WorkbenchBodySHA256)
+	require.Equal(t, exact.OutboundBytes, rows[0].WorkbenchOutboundMax)
+	assertZTAPISettlementBalances(t, db, input, 900, 900)
+}
+
+func TestZTAPIWorkbenchRC40HoldBoundsPreserveLegacyPilot(t *testing.T) {
+	exact := ZTAPIWorkbenchNativeBounds{BodySHA256: common.HashZTAPIKey("fixture text wire"),
+		OutboundBytes: 1048576, MaxOutput: 16384}
+	require.True(t, exact.valid("main", false))
+	require.False(t, exact.valid("main", true))
+	over := exact
+	over.OutboundBytes++
+	require.False(t, over.valid("main", false))
+	over = exact
+	over.MaxOutput++
+	require.False(t, over.valid("main", false))
+	legacy := exact
+	legacy.OutboundBytes, legacy.MaxOutput = 196608, 4096
+	require.True(t, legacy.valid("main", true))
+	legacy.OutboundBytes++
+	require.False(t, legacy.valid("main", true))
+	legacy.OutboundBytes--
+	legacy.MaxOutput++
+	require.False(t, legacy.valid("main", true))
+}
+
 func workbenchTestLeg(input ZTAPIRequestSettlement, suffix, stage string, quota int64) ZTAPIWorkbenchLeg {
 	input.OperationID += suffix
 	input.RequestID += suffix
@@ -117,6 +173,21 @@ func TestZTAPIWorkbenchAtomicPairAndIdempotence(t *testing.T) {
 	_, err = ReserveZTAPIRequestSettlement(first[0].OperationID, 201)
 	require.ErrorIs(t, err, ErrZTAPIWorkbenchBudget)
 	assertZTAPISettlementBalances(t, db, input, 500, 200)
+}
+
+func TestZTAPIWorkbenchPolicySwitchKeepsExistingTaskAndWalletLimit(t *testing.T) {
+	db, input := setupZTAPISettlement(t)
+	require.NoError(t, db.AutoMigrate(&ZTAPIWorkbenchTask{}))
+	main := workbenchTestLeg(input, "-before-cutover", "main", 200)
+	_, err := BeginZTAPIWorkbenchBatch(workbenchTestTask, 500, []ZTAPIWorkbenchLeg{main})
+	require.NoError(t, err)
+	child := workbenchTestLeg(input, "-after-cutover", "child", 301)
+	_, err = BeginZTAPIWorkbenchBatch(workbenchTestTask, MaxBalanceLedgerQuota, []ZTAPIWorkbenchLeg{child})
+	require.ErrorIs(t, err, ErrZTAPIWorkbenchBudget)
+	child.Settlement.ReservedQuota = 300
+	_, err = BeginZTAPIWorkbenchBatch(workbenchTestTask, MaxBalanceLedgerQuota, []ZTAPIWorkbenchLeg{child})
+	require.NoError(t, err)
+	assertZTAPISettlementBalances(t, db, input, 500, 500)
 }
 
 func TestZTAPIWorkbenchOwnerModelAndRenewedToken(t *testing.T) {

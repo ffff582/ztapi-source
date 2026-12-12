@@ -48,6 +48,7 @@ type Pricing struct {
 	// Tiered models publish their prices per tier instead of one rate, so the
 	// public price list has to carry the tiers it emptied the single rate for.
 	TokenPriceRules  []ZTAPIPublicTokenPriceRule   `json:"token_price_rules,omitempty"`
+	OrderRounding    string                        `json:"order_rounding,omitempty"`
 	BillingRule      string                        `json:"billing_rule,omitempty"`
 	SupportedOptions *ZTAPIPublicSupportedOptions  `json:"supported_options,omitempty"`
 	PricingRules     []ZTAPIPublicPricingRule      `json:"pricing_rules,omitempty"`

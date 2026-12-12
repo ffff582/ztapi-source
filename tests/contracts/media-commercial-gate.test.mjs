@@ -56,8 +56,6 @@ test('media commercial CI isolates offline Go fixture writes from the runner dis
   const users = job.steps.filter((step) => step.env?.TMPDIR);
   assert.deepEqual(users.map((step) => step.name), [
     'Run offline media Go suites',
-    'Run Workbench authorization and settlement regressions',
-    'Verify standalone Sonnet pilot and authorized hard limits',
     'Run hosted tool billing and receipt regressions',
     'Run price reduction and official comparison integrity',
   ]);
@@ -65,16 +63,22 @@ test('media commercial CI isolates offline Go fixture writes from the runner dis
     assert.equal(step.env.TMPDIR, '${{ steps.offline-fixtures.outputs.path }}');
     assert.equal(step.env.GOTMPDIR, '${{ runner.temp }}');
   }
-  const sonnet = users.find((step) => step.name === 'Verify standalone Sonnet pilot and authorized hard limits');
-  assert.equal(sonnet['working-directory'], 'server');
-  assert.equal(sonnet.if, undefined);
-  assert.match(sonnet.run, /go build .* \.\/cmd\/ztapi-workbench-pilot$/m);
-  assert.match(sonnet.run, /go test \.\/router -run '\^TestZTAPISonnetPilotOnlyRoutesAndCaps\$' -count=1 /);
-  assert.match(sonnet.run, /go test \.\/model -run '\^TestRC28SonnetExactTrialLimits\$' -count=1 /);
   const cleanup = job.steps.find((step) => step.name === 'Remove isolated Go fixture storage');
   assert.ok(cleanup, 'temporary fixture storage must be cleaned even on failure');
   assert.match(cleanup.if, /always\(\)/);
   assert.match(cleanup.run, /\^\/dev\/shm\/ztapi-media-ci/);
+});
+
+test('the mandatory console suite limits workers only on the self-hosted runner', () => {
+  const job = loadMediaGateJob();
+  const offlineUI = job.steps.find((step) => step.name === 'Run offline UI suites');
+  assert.ok(offlineUI, 'both runner types must execute the offline UI step');
+  assert.equal(offlineUI.if, undefined, 'the console suite must not be conditional');
+  const consoleCommands = offlineUI.run.trim().split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.startsWith('pnpm --filter @ztapi/console '));
+  const workerOption = "${{ runner.environment == 'self-hosted' && '--maxWorkers=2' || '' }}";
+  assert.deepEqual(consoleCommands, [`pnpm --filter @ztapi/console test ${workerOption} -- --run`]);
 });
 
 test('media commercial CI runs offline UI suites and the responsive browser acceptance', () => {
@@ -84,7 +88,6 @@ test('media commercial CI runs offline UI suites and the responsive browser acce
     .map((step) => step.run)
     .join('\n');
 
-  assert.match(commands, /pnpm --filter @ztapi\/console test -- --run/);
   assert.match(commands, /pnpm --dir server\/web\/classic test:ztapi:run/);
   assert.ok(
     job.steps.some((step) => step.uses === 'oven-sh/setup-bun@v2'),

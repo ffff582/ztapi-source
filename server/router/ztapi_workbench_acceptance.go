@@ -19,14 +19,17 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
-const workbenchAcceptanceKeyLimit = 500000
+const workbenchAcceptanceKeyLimit = model.MaxBalanceLedgerQuota
 
 var workbenchAcceptanceKeyName = regexp.MustCompile(`^workbench-r37-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 var workbenchAcceptanceModelName = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)
+var workbenchDispatchID = regexp.MustCompile(`^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$`)
 
 type WorkbenchAcceptanceConfig struct {
 	TaskLimitQuota int64                      `json:"task_limit_quota"`
@@ -37,19 +40,26 @@ type WorkbenchAcceptanceConfig struct {
 }
 
 type WorkbenchAcceptanceModel struct {
-	Model            string `json:"model"`
-	Version          uint64 `json:"version"`
-	SnapshotID       int64  `json:"snapshot_id"`
-	ChannelID        int    `json:"channel_id"`
-	UpstreamOrigin   string `json:"upstream_origin,omitempty"`
-	CredentialSHA256 string `json:"credential_sha256,omitempty"`
+	Model            string                         `json:"model"`
+	Version          uint64                         `json:"version"`
+	SnapshotID       int64                          `json:"snapshot_id"`
+	ChannelID        int                            `json:"channel_id"`
+	UpstreamOrigin   string                         `json:"upstream_origin,omitempty"`
+	CredentialSHA256 string                         `json:"credential_sha256,omitempty"`
+	Execution        *model.ZTAPIWorkbenchExecution `json:"execution,omitempty"`
 }
 
 type workbenchAcceptancePolicy struct {
-	users               map[int]bool
-	allActiveUsers      bool
-	models              map[string]WorkbenchAcceptanceModel
-	messagesChannelType int
+	users                map[int]bool
+	allActiveUsers       bool
+	models               map[string]WorkbenchAcceptanceModel
+	messagesChannelType  int
+	jointExecution       bool
+	generationControls   bool
+	jointCaps            map[string]model.ZTAPIWorkbenchPilotPolicy
+	rc39VisionMetering   bool
+	rc39QAGroup          string
+	rc40VisionQAUsername string
 }
 
 func newWorkbenchAcceptancePolicy(config WorkbenchAcceptanceConfig) (workbenchAcceptancePolicy, error) {
@@ -57,12 +67,21 @@ func newWorkbenchAcceptancePolicy(config WorkbenchAcceptanceConfig) (workbenchAc
 }
 
 func newWorkbenchAccountPolicy(config WorkbenchAcceptanceConfig, allActiveUsers bool) (workbenchAcceptancePolicy, error) {
-	p := workbenchAcceptancePolicy{users: make(map[int]bool), allActiveUsers: allActiveUsers, models: make(map[string]WorkbenchAcceptanceModel)}
+	return newWorkbenchPolicy(config, allActiveUsers, false)
+}
+
+func newWorkbenchPolicy(config WorkbenchAcceptanceConfig, allActiveUsers, jointExecution bool) (workbenchAcceptancePolicy, error) {
+	return newWorkbenchPolicyWithCaps(config, allActiveUsers, jointExecution, nil)
+}
+
+func newWorkbenchPolicyWithCaps(config WorkbenchAcceptanceConfig, allActiveUsers, jointExecution bool, rc39 map[string]model.ZTAPIWorkbenchPilotPolicy) (workbenchAcceptancePolicy, error) {
+	p := workbenchAcceptancePolicy{users: make(map[int]bool), allActiveUsers: allActiveUsers,
+		models: make(map[string]WorkbenchAcceptanceModel), jointExecution: jointExecution, jointCaps: rc39, rc39VisionMetering: len(rc39) != 0}
 	hasAllowlist := len(config.UserIDs) > 0
 	invalidAccounts := len(config.UserIDs) > 20 || allActiveUsers == hasAllowlist
 	if config.TaskLimitQuota < 1 || config.TaskLimitQuota > workbenchAcceptanceKeyLimit ||
-		invalidAccounts || (!config.LoginOnly && len(config.Models) < 1) ||
-		len(config.Models) > 20 || (config.LoginOnly && (!config.Locked || len(config.Models) != 0)) {
+		invalidAccounts || (!config.LoginOnly && !jointExecution && len(config.Models) < 1) ||
+		len(config.Models) > 64 || (config.LoginOnly && (!config.Locked || len(config.Models) != 0)) {
 		return p, errors.New("invalid workbench acceptance bounds")
 	}
 	for _, id := range config.UserIDs {
@@ -73,8 +92,24 @@ func newWorkbenchAccountPolicy(config WorkbenchAcceptanceConfig, allActiveUsers 
 	}
 	for _, item := range config.Models {
 		if !workbenchAcceptanceModelName.MatchString(item.Model) || item.Version < 1 || item.SnapshotID < 1 ||
-			item.ChannelID < 1 || p.models[item.Model].Model != "" {
+			item.ChannelID < 1 || p.models[item.Model].Model != "" ||
+			(jointExecution && !p.rc39VisionMetering && !validJointWorkbenchPin(item)) || (!jointExecution && item.Execution != nil) {
 			return p, errors.New("invalid workbench acceptance publication")
+		}
+		if p.rc39VisionMetering {
+			cap := rc39[item.Model]
+			if item.Execution == nil {
+				return p, errors.New("missing RC39 vision execution pin")
+			}
+			e := *item.Execution
+			e.PinnedChannelID = item.ChannelID
+			bound, _, ok := cap.BindRC39VisionExecution(e, time.Now())
+			if !ok {
+				return p, errors.New("invalid RC39 vision execution pin")
+			}
+			item.Execution = &bound
+			p.rc39QAGroup = cap.QAGroup
+			p.rc40VisionQAUsername = cap.RC40VisionQAUsername()
 		}
 		p.models[item.Model] = item
 	}
@@ -86,27 +121,72 @@ func (p workbenchAcceptancePolicy) allowedAccount(id int) (*model.User, bool) {
 		return nil, false
 	}
 	user, err := model.GetUserById(id, false)
-	return user, err == nil && user.Status == common.UserStatusEnabled && user.Role == common.RoleCommonUser
+	return user, err == nil && user.Status == common.UserStatusEnabled && user.Role == common.RoleCommonUser &&
+		(!p.rc39VisionMetering || user.Group == p.rc39QAGroup) &&
+		(p.rc40VisionQAUsername == "" || user.Username == p.rc40VisionQAUsername)
 }
 
 func (p workbenchAcceptancePolicy) usableModel(c *gin.Context, id, group string) bool {
+	return p.usableModelWithRuntime(c, id, group, nil)
+}
+
+func (p workbenchAcceptancePolicy) usableModelWithRuntime(c *gin.Context, id, group string, preloaded map[string]model.ZTAPIRuntimePublication) bool {
+	return p.usableModelSnapshot(c, id, group, preloaded) != nil
+}
+
+func (p workbenchAcceptancePolicy) usableModelSnapshot(c *gin.Context, id, group string, preloaded map[string]model.ZTAPIRuntimePublication) *relaycommon.ZTAPIPublicationSnapshot {
 	pin, ok := p.models[id]
 	if !ok || group == "" || group == "auto" {
-		return false
+		return nil
+	}
+	var runtime *model.ZTAPIRuntimePublication
+	if p.jointExecution {
+		runtime = p.jointAuthorizedPublication(c, pin, group, preloaded)
+		if runtime == nil && preloaded != nil && p.followsWorkbenchPublication() {
+			// Retry a publication that changed during the directory scan once.
+			runtime = p.jointAuthorizedPublication(c, pin, group, nil)
+		}
+		if runtime == nil {
+			return nil
+		}
 	}
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, group)
-	middleware.PinZTAPIWorkbenchPublication(c, id, pin.Version, pin.SnapshotID, pin.ChannelID)
-	snapshot, err := middleware.LoadZTAPIWorkbenchPublication(c, id)
-	if err != nil || snapshot.Modality != model.ZTAPIModalityText ||
-		!model.IsChannelEnabledForGroupModel(group, snapshot.SourceModel, pin.ChannelID) {
-		return false
+	var snapshot *relaycommon.ZTAPIPublicationSnapshot
+	var err error
+	if runtime != nil {
+		pub := *runtime
+		if p.followsWorkbenchPublication() {
+			// The catalog can label visual chat as multimodal. The Workbench
+			// authority still uses the token ledger, not image-generation pricing.
+			pub.Modality = model.ZTAPIModalityText
+		}
+		middleware.PinZTAPIWorkbenchPublication(c, id, pub.Version, pub.SnapshotID, pin.ChannelID)
+		snapshot, err = middleware.LoadZTAPIWorkbenchPublicationFromRuntime(c, id, pub)
+		if snapshot != nil && p.followsWorkbenchPublication() {
+			snapshot.WorkbenchSnapshotID = pub.SnapshotID
+		}
+	} else {
+		middleware.PinZTAPIWorkbenchPublication(c, id, pin.Version, pin.SnapshotID, pin.ChannelID)
+		snapshot, err = middleware.LoadZTAPIWorkbenchPublication(c, id)
 	}
-	channel, err := model.GetChannelById(pin.ChannelID, false)
-	if err != nil || channel.Status != common.ChannelStatusEnabled || p.messagesChannelType != 0 && channel.Type != p.messagesChannelType {
-		return false
+	if err != nil || snapshot.Modality != model.ZTAPIModalityText ||
+		(runtime == nil && !model.IsChannelEnabledForGroupModel(group, snapshot.SourceModel, pin.ChannelID)) {
+		return nil
+	}
+	if runtime == nil || p.messagesChannelType != 0 {
+		channel, err := model.GetChannelById(pin.ChannelID, false)
+		if err != nil || channel.Status != common.ChannelStatusEnabled || p.messagesChannelType != 0 && channel.Type != p.messagesChannelType {
+			return nil
+		}
 	}
 	_, err = service.ZTAPIWorkbenchQuote(snapshot, 1024, 2048)
-	return err == nil
+	if err != nil || p.jointExecution && pin.Execution.UsesInlineImages() && !service.ZTAPIWorkbenchImagePricingEligible(snapshot) {
+		return nil
+	}
+	if p.followsWorkbenchPublication() && helper.ValidateZTAPIMappedPriceRoute(snapshot, pin.ChannelID, pin.UpstreamOrigin, pin.Execution.UpstreamModel) != nil {
+		return nil
+	}
+	return snapshot
 }
 
 func (p workbenchAcceptancePolicy) accountGate(c *gin.Context) {
@@ -130,16 +210,112 @@ func (p workbenchAcceptancePolicy) dispatchGate(c *gin.Context) {
 	}
 	key, ok := p.ownedTaskKey(c, c.GetInt("token_id"))
 	if !ok || key.UnlimitedQuota || !key.ModelLimitsEnabled || key.CrossGroupRetry || key.Group != "" ||
-		key.RemainQuota < 0 || key.RemainQuota > workbenchAcceptanceKeyLimit ||
-		key.ExpiredTime <= time.Now().Unix() || key.ExpiredTime > time.Now().Add(30*time.Minute).Unix() {
+		key.RemainQuota < 0 || int64(key.RemainQuota) > workbenchAcceptanceKeyLimit ||
+		key.ExpiredTime <= time.Now().Unix() || key.ExpiredTime > time.Now().Add(190*time.Minute).Unix() {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
 	}
-	if c.Request.URL.Path != "/__workbench_budget/release" && !p.usableModel(c, key.ModelLimits, user.Group) {
+	route, protocol := c.FullPath(), workbenchRouteProtocol(c.FullPath())
+	drain := isWorkbenchDrainRoute(route)
+	// Messages stream control validates the protocol on the owned hold, even
+	// when a drain listener no longer has that model in its dispatch pins.
+	if route != "/__workbench_budget/release" && p.jointExecution && !(drain && protocol == workbenchMessagesProtocol) &&
+		(protocol == "" || protocol != p.modelProtocol(key.ModelLimits)) {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
+	}
+	if !drain {
+		snapshot := p.usableModelSnapshot(c, key.ModelLimits, user.Group, nil)
+		if snapshot == nil {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		if p.jointExecution {
+			pin := p.models[key.ModelLimits]
+			execution := *pin.Execution
+			execution.PinnedChannelID = pin.ChannelID
+			if len(p.jointCaps) != 0 {
+				cap, ok := p.jointCaps[key.ModelLimits]
+				if !ok || !cap.ValidAt(time.Now()) {
+					c.AbortWithStatus(http.StatusForbidden)
+					return
+				}
+				service.BindZTAPIWorkbenchPilotPolicy(c, cap)
+			} else if execution.ImageProbeBodySHA256 != "" {
+				c.AbortWithStatus(http.StatusForbidden)
+				return
+			}
+			if key.ModelLimits == model.ZTAPIWorkbenchOpusBetaModel && execution.UpstreamProtocol == "chat-completions" && !execution.UsesInlineImages() {
+				service.BindZTAPIWorkbenchOpusBeta(c)
+			}
+			if p.followsWorkbenchPublication() {
+				if route == "/__workbench_budget/messages" || route == "/__workbench_budget/responses" {
+					var status int
+					snapshot, status = workbenchOwnedFrozenPrice(c, key, pin, snapshot, protocol == workbenchMessagesProtocol)
+					if snapshot == nil {
+						c.AbortWithStatus(status)
+						return
+					}
+				}
+				execution.PriceSourceID, execution.PriceSourceVersion = snapshot.PriceSourceID, snapshot.PriceSourceVersion
+				middleware.BindZTAPIWorkbenchSnapshot(c, snapshot)
+			}
+			c.Request = c.Request.WithContext(model.WithZTAPIWorkbenchExecution(c.Request.Context(), execution))
+		}
 	}
 	c.Next()
+}
+
+// The active publication grants the current route, not permission to reprice
+// an existing hold. Relay preflight/adoption still verify the exact wire and
+// persisted price JSON before dispatch, including all existing bounds.
+func workbenchOwnedFrozenPrice(c *gin.Context, key *model.Token, pin WorkbenchAcceptanceModel, active *relaycommon.ZTAPIPublicationSnapshot, messages bool) (*relaycommon.ZTAPIPublicationSnapshot, int) {
+	tasks, holds := c.Request.Header.Values("X-ZTAPI-Task"), c.Request.Header.Values("X-ZTAPI-Hold")
+	if len(tasks) != 1 || len(holds) != 1 || !workbenchDispatchID.MatchString(tasks[0]) || !workbenchDispatchID.MatchString(holds[0]) {
+		return nil, http.StatusBadRequest
+	}
+	var row model.ZTAPIRequestSettlement
+	db := model.DB.WithContext(c.Request.Context())
+	ordinaryTask := db.Model(&model.ZTAPIWorkbenchTask{}).Select("id").
+		Where("id = ? AND user_id = ? AND model = ? AND pilot_batch_id = ?", tasks[0], key.UserId, active.PublicName, "")
+	err := db.Where("operation_id = ? AND workbench_task_id = ? AND user_id = ? AND token_id = ? AND public_model = ?",
+		holds[0], tasks[0], key.UserId, key.Id, active.PublicName).Where("workbench_task_id IN (?)", ordinaryTask).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, http.StatusConflict
+	}
+	if err != nil {
+		return nil, http.StatusServiceUnavailable
+	}
+	if row.Status != model.ZTAPISettlementReserved || row.Dispatched || !workbenchDispatchID.MatchString(row.WorkbenchBatchID) || row.WorkbenchMessages != messages ||
+		row.TokenUnlimited || row.TokenReservedQuota != row.ReservedQuota || row.WorkbenchOutboundMax < 1 {
+		return nil, http.StatusConflict
+	}
+	var price relaycommon.ZTAPIPublicationSnapshot
+	if common.DecodeJsonStrict(strings.NewReader(row.PriceSnapshotJSON), &price) != nil || price.PublicName != active.PublicName ||
+		price.PublicationID != active.PublicationID || price.SourceModel != active.SourceModel || price.AuthorizedGroup != active.AuthorizedGroup ||
+		!slices.Equal(price.AllowedChannelIDs, []int{pin.ChannelID}) || price.Version < pin.Version || price.Version > active.Version ||
+		price.PriceSourceID <= 0 || price.PriceSourceVersion == 0 {
+		return nil, http.StatusConflict
+	}
+	if price.WorkbenchSnapshotID == 0 {
+		// Pre-M2 holds are usable only when the current authority reproduces
+		// their exact legacy price JSON without the new Workbench-only field.
+		legacy := active.Clone()
+		legacy.WorkbenchSnapshotID = 0
+		raw, err := common.Marshal(legacy)
+		if err != nil || string(raw) != row.PriceSnapshotJSON {
+			return nil, http.StatusConflict
+		}
+	} else if price.WorkbenchSnapshotID < pin.SnapshotID || price.WorkbenchSnapshotID > active.WorkbenchSnapshotID ||
+		(price.GuardSnapshotID != 0 && price.GuardSnapshotID != price.WorkbenchSnapshotID) {
+		return nil, http.StatusConflict
+	}
+	if _, err := service.ZTAPIWorkbenchQuote(&price, 1024, 2048); err != nil ||
+		pin.Execution.UsesInlineImages() && !service.ZTAPIWorkbenchImagePricingEligible(&price) ||
+		helper.ValidateZTAPIMappedPriceRoute(&price, pin.ChannelID, pin.UpstreamOrigin, pin.Execution.UpstreamModel) != nil {
+		return nil, http.StatusConflict
+	}
+	return &price, http.StatusOK
 }
 
 func (p workbenchAcceptancePolicy) selectedChannelGate(c *gin.Context) {
@@ -149,11 +325,29 @@ func (p workbenchAcceptancePolicy) selectedChannelGate(c *gin.Context) {
 		return
 	}
 	pin := p.models[snapshot.PublicName]
-	if pin.ChannelID < 1 || snapshot.Version != pin.Version ||
-		!slices.Equal(snapshot.AllowedChannelIDs, []int{pin.ChannelID}) ||
+	if pin.ChannelID < 1 || (!p.followsWorkbenchPublication() && snapshot.Version != pin.Version) ||
+		!slices.Contains(snapshot.AllowedChannelIDs, pin.ChannelID) ||
 		common.GetContextKeyInt(c, constant.ContextKeyChannelId) != pin.ChannelID {
 		c.AbortWithStatus(http.StatusForbidden)
 		return
+	}
+	if p.jointExecution {
+		execution, ok := model.ZTAPIWorkbenchExecutionFromContext(c.Request.Context())
+		if !ok || pin.Execution == nil {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
+		expected := *pin.Execution
+		expected.PinnedChannelID = pin.ChannelID
+		if p.followsWorkbenchPublication() {
+			expected.PriceSourceID, expected.PriceSourceVersion = snapshot.PriceSourceID, snapshot.PriceSourceVersion
+		}
+		if execution != expected ||
+			execution.UsesInlineImages() && !service.ZTAPIWorkbenchImagePricingEligible(snapshot) ||
+			!p.jointDirectRoute(c, pin, snapshot.AuthorizedGroup) || !jointSelectedChannelMatches(c, pin) {
+			c.AbortWithStatus(http.StatusForbidden)
+			return
+		}
 	}
 	if pin.UpstreamOrigin != "" {
 		setting, ok := common.GetContextKeyType[dto.ChannelSettings](c, constant.ContextKeyChannelSetting)
@@ -173,7 +367,7 @@ func (p workbenchAcceptancePolicy) createTaskKey(c *gin.Context) {
 		Name               string `json:"name"`
 		Status             int    `json:"status"`
 		ExpiredTime        int64  `json:"expired_time"`
-		RemainQuota        int    `json:"remain_quota"`
+		RemainQuota        int64  `json:"remain_quota"`
 		UnlimitedQuota     bool   `json:"unlimited_quota"`
 		ModelLimitsEnabled bool   `json:"model_limits_enabled"`
 		ModelLimits        string `json:"model_limits"`
@@ -194,8 +388,8 @@ func (p workbenchAcceptancePolicy) createTaskKey(c *gin.Context) {
 	user, ok := p.allowedAccount(c.GetInt("id"))
 	now := time.Now().Unix()
 	if !ok || !p.usableModel(c, policy.ModelLimits, user.Group) || !workbenchAcceptanceKeyName.MatchString(policy.Name) ||
-		policy.Status != common.TokenStatusEnabled || policy.ExpiredTime <= now || policy.ExpiredTime > now+1800 ||
-		policy.RemainQuota < 1 || policy.RemainQuota > min(user.Quota, workbenchAcceptanceKeyLimit) ||
+		policy.Status != common.TokenStatusEnabled || policy.ExpiredTime <= now || policy.ExpiredTime > now+11400 ||
+		policy.RemainQuota < 1 || policy.RemainQuota > min(int64(user.Quota), workbenchAcceptanceKeyLimit) ||
 		policy.UnlimitedQuota || !policy.ModelLimitsEnabled || policy.Group != "" || policy.CrossGroupRetry {
 		c.Status(http.StatusForbidden)
 		return
@@ -235,6 +429,9 @@ func MountZTAPIWorkbenchAcceptance(r gin.IRouter, config WorkbenchAcceptanceConf
 		}
 		manifest := gin.H{"protocol": "ztapi-workbench-first-party-v1", "budget": "wire-bound-v1",
 			"mode": "acceptance", "dispatch": dispatch}
+		if dispatch == "enabled" {
+			manifest["stream"] = workbenchProvisionalStream
+		}
 		if config.LoginOnly {
 			manifest["auth"] = "enabled"
 		}
@@ -250,7 +447,11 @@ func MountZTAPIWorkbenchAcceptance(r gin.IRouter, config WorkbenchAcceptanceConf
 	self := api.Group("", middleware.ZTAPIUserAuth(), p.accountGate)
 	self.GET("/auth/session", controller.ZTAPISession)
 	self.GET("/user/self", p.accountSnapshot)
-	self.GET("/user/models", p.accountCatalog(config.LoginOnly, true))
+	self.GET("/user/models", p.accountCatalog(config.LoginOnly, true, false))
+	if !config.LoginOnly && workbenchRC45ZkSyncEnabled() {
+		self.GET("/workbench/zk-sync/slot", controller.GetZTAPIWorkbenchZkSyncSlot)
+		self.PUT("/workbench/zk-sync/slot", controller.PutZTAPIWorkbenchZkSyncSlot)
+	}
 	if config.LoginOnly {
 		return nil
 	}
@@ -272,11 +473,7 @@ func (p workbenchAcceptancePolicy) accountSnapshot(c *gin.Context) {
 	common.ApiSuccess(c, gin.H{"id": user.Id, "quota": user.Quota})
 }
 
-func (p workbenchAcceptancePolicy) accountCatalog(empty, projectTools bool) gin.HandlerFunc {
-	contract := "ztapi-workbench-responses-v1"
-	if p.messagesChannelType != 0 {
-		contract = "ztapi-workbench-messages-v1"
-	}
+func (p workbenchAcceptancePolicy) accountCatalog(empty, projectTools, marketHealth bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		user, ok := p.allowedAccount(c.GetInt("id"))
 		if !ok {
@@ -287,23 +484,73 @@ func (p workbenchAcceptancePolicy) accountCatalog(empty, projectTools bool) gin.
 			c.JSON(http.StatusOK, gin.H{"success": true, "data": []string{}, "catalog": []gin.H{}})
 			return
 		}
-		catalog, err := model.ListZTAPIPublicCatalog()
+		load := model.ListZTAPIPublicCatalogAndRuntime
+		if p.followsWorkbenchPublication() {
+			load = func() ([]model.ZTAPIPublicCatalogItem, map[string]model.ZTAPIRuntimePublication, error) {
+				return model.ListZTAPIWorkbenchCurrentCatalog(c.Request.Context())
+			}
+		}
+		catalog, runtimeByName, err := load()
 		if err != nil {
 			c.Status(http.StatusServiceUnavailable)
 			return
 		}
+		var preloaded map[string]model.ZTAPIRuntimePublication
+		if p.jointExecution {
+			preloaded = runtimeByName
+		}
 		rows, ids := make([]gin.H, 0), make([]string, 0)
-		for _, item := range model.FilterZTAPIPublicCatalogByGroups(catalog, []string{user.Group}) {
-			if !p.usableModel(c, item.ModelName, user.Group) {
+		visible := model.FilterZTAPIPublicCatalogByGroups(catalog, []string{user.Group})
+		for _, item := range visible {
+			if (p.jointExecution && !projectTools) || !p.usableModelWithRuntime(c, item.ModelName, user.Group, preloaded) {
 				continue
+			}
+			contract := "ztapi-workbench-" + p.modelProtocol(item.ModelName) + "-v1"
+			workbench := gin.H{"contract": contract, "project_tools": projectTools,
+				"reasoning": model.ZTAPIWorkbenchSupportsReasoning(runtimeByName[item.ModelName].SourceModel)}
+			if p.jointExecution {
+				pin := p.models[item.ModelName]
+				execution := pin.Execution
+				workbench["role"] = execution.Role
+				workbench["reasoning"] = model.ZTAPIWorkbenchSupportsReasoning(execution.SourceModel)
+				if p.generationControls && projectTools {
+					if efforts := workbenchPinnedEfforts(pin); len(efforts) != 0 {
+						workbench["reasoning_efforts"] = efforts
+					}
+				}
+				if execution.ImageProbeBodySHA256 == "" {
+					if tokens := model.WorkbenchPublishedContext(execution.SourceModel); tokens > 0 {
+						workbench["context_window_tokens"] = tokens
+						workbench["context_window_source"] = "publisher"
+					}
+				}
+				if execution.ImageInputs == model.ZTAPIWorkbenchInlineImageInputs && execution.ImageProbeBodySHA256 == "" {
+					workbench["image_inputs"] = execution.ImageInputs
+				}
+				if execution.UsesNativeClaudeMessages() && execution.ImageProbeBodySHA256 == "" {
+					workbench["messages_thinking"] = "native-v1"
+				}
 			}
 			ids = append(ids, item.ModelName)
 			rows = append(rows, gin.H{"model_name": item.ModelName, "modality": item.Modality,
-				"supported_endpoint_types": item.SupportedEndpointTypes, "workbench": gin.H{
-					"contract": contract, "project_tools": projectTools,
-				}})
+				"supported_endpoint_types": item.SupportedEndpointTypes, "workbench": workbench})
 		}
-		c.JSON(http.StatusOK, gin.H{"success": true, "data": ids, "catalog": rows})
+		result := gin.H{"success": true, "data": ids, "catalog": rows}
+		if marketHealth {
+			market, err := model.ZTAPIWorkbenchMarket(c.Request.Context())
+			if err != nil {
+				c.Status(http.StatusServiceUnavailable)
+				return
+			}
+			result["market"] = market
+		} else if p.jointExecution {
+			market := make([]model.ZTAPIWorkbenchMarketItem, 0, len(visible))
+			for _, item := range visible {
+				market = append(market, model.ZTAPIWorkbenchMarketItem{ModelName: item.ModelName, Modality: item.Modality})
+			}
+			result["market"] = market
+		}
+		c.JSON(http.StatusOK, result)
 	}
 }
 

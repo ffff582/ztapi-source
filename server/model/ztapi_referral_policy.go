@@ -70,6 +70,7 @@ type ZTAPIReferralPriceGateItem struct {
 	Key, CustomerRevenue, SupplierCostUpperBound, UsageUpperBound     string
 	BonusRate, GroupMultiplier, CashMultiplier, PlatformFee, Evidence string
 	ModelMappingKnown, CostKnown, UsageKnown, PlatformFeeKnown        bool
+	SampleAdmission                                                   *ZTAPIXcloudSampleAdmission `json:"xcloud_sample_admission,omitempty"`
 }
 
 type ZTAPIReferralPriceGateInput struct {
@@ -100,6 +101,12 @@ func EvaluateZTAPIReferralPriceGate(in ZTAPIReferralPriceGateInput) (ZTAPIReferr
 			continue
 		}
 		seen[item.Key] = true
+		if item.SampleAdmission != nil {
+			if !validXcloudReferralSample(item) {
+				block(item.Key + ":invalid_sample_pricing_evidence")
+			}
+			continue
+		}
 		if !item.ModelMappingKnown || !item.CostKnown || !item.UsageKnown || !item.PlatformFeeKnown || strings.TrimSpace(item.Evidence) == "" {
 			block(item.Key + ":evidence_unknown")
 			continue
@@ -131,7 +138,8 @@ func EvaluateZTAPIReferralPriceGate(in ZTAPIReferralPriceGateInput) (ZTAPIReferr
 			}
 			d[i] = parsed
 		}
-		if !valid || !d[0].IsPositive() || !d[2].IsPositive() || !d[4].IsPositive() || !d[5].IsPositive() || d[3].GreaterThan(decimal.NewFromInt(1)) {
+		freeGLMCache := item.Key == ztapiXcloudGLMFreeCacheKey20261128 && d[0].IsZero() && d[1].IsZero() && d[6].IsZero()
+		if !valid || (!d[0].IsPositive() && !freeGLMCache) || !d[2].IsPositive() || !d[4].IsPositive() || !d[5].IsPositive() || d[3].GreaterThan(decimal.NewFromInt(1)) {
 			block(item.Key + ":amount_or_multiplier_unknown")
 			continue
 		}

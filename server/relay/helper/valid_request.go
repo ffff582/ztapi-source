@@ -73,7 +73,8 @@ func ValidateAndNormalizeZTAPIReasoningJSON(info *relaycommon.RelayInfo, body []
 	if err != nil {
 		return nil, err
 	}
-	return stripZTAPIClaudeChatReasoning(info, updated, format), nil
+	body = stripZTAPIClaudeChatReasoning(info, updated, format)
+	return stripZTAPIClaudeUnsupportedSampling(info, body, format), nil
 }
 
 func recordZTAPIReasoningEffortDrop(info *relaycommon.RelayInfo, requested, reason string) {

@@ -11,7 +11,41 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestZTAPICancelDuringAttemptRegistrationReleasesBeforeHTTP(t *testing.T) {
+	f := newZTAPIHealthE2EFixture(t)
+	before := f.balances(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	const callback = "ztapi_test_cancel_after_attempt_insert"
+	require.NoError(t, f.db.Callback().Create().After("gorm:create").Register(callback, func(tx *gorm.DB) {
+		if tx.Statement.Table == (model.ZTAPIRequestAttempt{}).TableName() && tx.Error == nil {
+			cancel()
+		}
+	}))
+	t.Cleanup(func() { _ = f.db.Callback().Create().Remove(callback) })
+
+	serveCodexDownstreamRequest(t, f, ctx, httptest.NewRecorder(), map[string]any{
+		"model": f.publicName, "input": "local cancellation fixture", "max_output_tokens": 1024,
+	})
+	require.ErrorIs(t, ctx.Err(), context.Canceled)
+	after := f.balances(t)
+	require.Equal(t, before.Calls, after.Calls, "the upstream HTTP client must not send the request")
+	require.Equal(t, before.Attempts+1, after.Attempts, "the recorded attempt remains available for audit")
+	require.Equal(t, before.UserQuota, after.UserQuota)
+	require.Equal(t, before.TokenRemain, after.TokenRemain)
+	require.Equal(t, before.TokenUsed, after.TokenUsed)
+	var row model.ZTAPIRequestSettlement
+	require.NoError(t, f.db.First(&row).Error)
+	require.Equal(t, model.ZTAPISettlementReleased, row.Status)
+	require.False(t, row.Dispatched)
+	require.Zero(t, row.ChargedQuota)
+	var credits int64
+	require.NoError(t, f.db.Model(&model.BalanceLedger{}).Where("request_id = ? AND source_type = ?", row.RequestID, model.BalanceLedgerSourceBillingRefund).Count(&credits).Error)
+	require.EqualValues(t, 1, credits)
+}
 
 func TestZTAPIDownstreamFailureAfterConfirmedUsageBillsExactlyOnce(t *testing.T) {
 	for _, cancelRequest := range []bool{false, true} {

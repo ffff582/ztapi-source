@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -77,33 +77,6 @@ test('exports identical bytes regardless of the caller line-ending settings', pr
     rmSync(withWindowsEndings.output, { recursive: true, force: true });
     rmSync(withUnixEndings.output, { recursive: true, force: true });
   }
-});
-
-test('keeps public manifest hashes after Git stages and archives the export', (t) => {
-  const { output, result } = exportSnapshot(git('rev-parse', 'HEAD'));
-  const scratch = mkdtempSync(path.join(tmpdir(), 'ztapi-public-archive-'));
-  t.after(() => {
-    rmSync(output, { recursive: true, force: true });
-    rmSync(scratch, { recursive: true, force: true });
-  });
-  assert.equal(result.status, 0, result.stderr || result.stdout);
-  const runGit = (...args) => execFileSync('git', args, { cwd: output, encoding: 'utf8' }).trim();
-  runGit('init', '--quiet', '--template=');
-  runGit('-c', 'core.autocrlf=true', '-c', 'core.eol=crlf', 'add', '--all', '--force');
-  const archive = path.join(scratch, 'public.tar');
-  runGit('-c', 'core.autocrlf=false', '-c', 'core.eol=lf', 'archive', '--format=tar', '--output', archive, runGit('write-tree'));
-  const unpacked = path.join(scratch, 'unpacked');
-  mkdirSync(unpacked);
-  execFileSync('tar', ['-xf', archive, '-C', unpacked]);
-
-  const manifestPath = 'PUBLIC-SOURCE-MANIFEST.json';
-  const manifest = readFileSync(path.join(output, manifestPath));
-  assert.deepEqual(readFileSync(path.join(unpacked, manifestPath)), manifest);
-  const mismatches = JSON.parse(manifest).files.filter(({ path: relativePath, size, sha256 }) => {
-    const content = readFileSync(path.join(unpacked, relativePath));
-    return content.length !== size || createHash('sha256').update(content).digest('hex') !== sha256;
-  });
-  assert.deepEqual(mismatches.map(({ path: relativePath }) => relativePath), []);
 });
 
 test('exports a buildable public snapshot from an exact commit', privateHistoryOnly, () => {

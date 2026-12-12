@@ -13,7 +13,7 @@ import (
 // ZTAPIReasoningOutputFloor protects tiny caps from being exhausted by hidden
 // reasoning before visible output. A larger budget can increase actual usage;
 // managed reservations must cover the effective output budget in every protocol.
-const ZTAPIReasoningOutputFloor = 1024
+const ZTAPIReasoningOutputFloor = model.ZTAPIReasoningOutputFloor
 
 // ztapiReasoningFamilyPrefixes covers reasoning models not yet listed in the
 // capability table. Native Claude requests keep their deliberate limits;
@@ -47,7 +47,7 @@ func ztapiClaudeChatReasonsByDefault(sourceModel string) bool {
 // ZTAPIReasoningOutputFloor for a managed reasoning model. A request without a
 // cap is left to the supplier default.
 func applyZTAPIReasoningOutputFloor(info *relaycommon.RelayInfo, body []byte, format types.RelayFormat) []byte {
-	if info == nil || info.ZTAPIPublicationSnapshot == nil {
+	if info == nil || info.ZTAPIPublicationSnapshot == nil || info.ZTAPIWorkbenchBoundOutput {
 		return body
 	}
 	sourceModel := info.ZTAPIPublicationSnapshot.SourceModel

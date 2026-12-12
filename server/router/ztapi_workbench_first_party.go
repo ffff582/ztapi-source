@@ -27,23 +27,26 @@ const workbenchPilotConfigEnv = "ZTAPI_WORKBENCH_PILOT_CONFIG"
 
 type workbenchPilotConfig struct {
 	WorkbenchAcceptanceConfig
-	DrainOnly       bool                    `json:"drain_only"`
-	ReadOnly        bool                    `json:"read_only"`
-	DispatchEnabled bool                    `json:"dispatch_enabled"`
-	OpusBeta        bool                    `json:"opus_beta,omitempty"`
-	AllActiveUsers  bool                    `json:"all_active_users,omitempty"`
-	FableCap        *workbenchFablePilotCap `json:"fable_cap,omitempty"`
-	WalletCap       *workbenchFablePilotCap `json:"wallet_cap,omitempty"`
+	DrainOnly          bool                         `json:"drain_only"`
+	ReadOnly           bool                         `json:"read_only"`
+	DispatchEnabled    bool                         `json:"dispatch_enabled"`
+	OpusBeta           bool                         `json:"opus_beta,omitempty"`
+	JointExecution     bool                         `json:"joint_execution,omitempty"`
+	AllActiveUsers     bool                         `json:"all_active_users,omitempty"`
+	FableCap           *workbenchFablePilotCap      `json:"fable_cap,omitempty"`
+	WalletCap          *workbenchFablePilotCap      `json:"wallet_cap,omitempty"`
+	RC39VisionMetering *workbenchRC39VisionMetering `json:"rc39_vision_metering,omitempty"`
 }
 
 type workbenchFablePilotCap struct {
-	BatchID          string `json:"batch_id"`
-	ExpiresAt        int64  `json:"expires_at"`
-	BudgetBasis      string `json:"budget_basis"`
-	MaxRequests      int    `json:"max_requests"`
-	BudgetNanoU      int64  `json:"budget_nano_u"`
-	UpstreamProtocol string `json:"upstream_protocol,omitempty"`
-	UpstreamModel    string `json:"upstream_model,omitempty"`
+	BatchID          string            `json:"batch_id"`
+	ExpiresAt        int64             `json:"expires_at"`
+	BudgetBasis      string            `json:"budget_basis"`
+	MaxRequests      int               `json:"max_requests"`
+	BudgetNanoU      int64             `json:"budget_nano_u"`
+	UpstreamProtocol string            `json:"upstream_protocol,omitempty"`
+	UpstreamModel    string            `json:"upstream_model,omitempty"`
+	MeteringBodies   map[string]string `json:"metering_bodies,omitempty"`
 }
 
 func (config workbenchPilotConfig) fablePolicy() (model.ZTAPIWorkbenchPilotPolicy, error) {
@@ -51,6 +54,9 @@ func (config workbenchPilotConfig) fablePolicy() (model.ZTAPIWorkbenchPilotPolic
 	rejected := errors.New("workbench pilot wallet cap unavailable")
 	var empty model.ZTAPIWorkbenchPilotPolicy
 	if config.WalletCap != nil {
+		if config.WalletCap.MeteringBodies != nil {
+			return empty, rejected
+		}
 		if cap != nil {
 			return empty, rejected
 		}
@@ -130,6 +136,86 @@ func (config workbenchPilotConfig) fablePolicy() (model.ZTAPIWorkbenchPilotPolic
 	return p, nil
 }
 
+func (config workbenchPilotConfig) jointWalletPolicies() (map[string]model.ZTAPIWorkbenchPilotPolicy, error) {
+	if !config.JointExecution {
+		return nil, nil
+	}
+	invalid := errors.New("joint workbench wallet scope unavailable")
+	cap := config.WalletCap
+	probe := false
+	for _, pin := range config.Models {
+		if pin.Execution == nil {
+			return nil, invalid
+		}
+		probe = probe || pin.Execution.ImageProbeBodySHA256 != ""
+	}
+	if cap == nil {
+		if probe {
+			return nil, invalid
+		}
+		return nil, nil
+	}
+	metering := cap.MeteringBodies != nil
+	if config.AllActiveUsers || config.FableCap != nil || len(config.UserIDs) != 1 || cap.BudgetBasis != "ztapi_wallet" ||
+		cap.UpstreamProtocol != "" || cap.UpstreamModel != "" || len(config.Models) == 0 || cap.BudgetNanoU > 500_000_000 {
+		return nil, invalid
+	}
+	if metering {
+		if len(config.Models) != len(cap.MeteringBodies) || cap.MaxRequests != len(config.Models) ||
+			cap.BudgetNanoU > model.ZTAPIWorkbenchMeteringMaxNanoU {
+			return nil, invalid
+		}
+	} else if len(config.Models) > 2 || probe && (cap.BudgetNanoU > 100_000_000 || cap.MaxRequests != len(config.Models)) {
+		return nil, invalid
+	}
+	quota, ok := model.ZTAPIWorkbenchPilotWalletQuota(cap.BudgetNanoU)
+	if !ok || config.TaskLimitQuota > quota {
+		return nil, invalid
+	}
+	raw, err := common.Marshal(config)
+	if err != nil {
+		return nil, err
+	}
+	digest := common.HashZTAPIKey("joint-wallet-v1/" + string(raw))
+	result := make(map[string]model.ZTAPIWorkbenchPilotPolicy, len(config.Models))
+	for _, pin := range config.Models {
+		e := pin.Execution
+		if !validJointWorkbenchPin(pin) || !metering && probe != (e.ImageProbeBodySHA256 != "") || result[pin.Model].BatchID != "" {
+			return nil, invalid
+		}
+		wire := model.ZTAPIWorkbenchMessagesPath
+		if e.ClientProtocol == workbenchResponsesProtocol {
+			wire = "/hub/v1/responses"
+		}
+		p := model.ZTAPIWorkbenchPilotPolicy{BatchID: cap.BatchID, PolicySHA256: digest, ExpiresAt: cap.ExpiresAt,
+			MaxRequests: cap.MaxRequests, BudgetQuota: quota, UserID: config.UserIDs[0], ChannelID: pin.ChannelID, PublicModel: pin.Model,
+			Native: true, WirePath: wire, UpstreamModel: e.UpstreamModel, ProbeBodySHA256: e.ImageProbeBodySHA256}
+		if metering {
+			p.MeteringSample = true
+			p.MeteringImage = e.ImageProbeBodySHA256 != ""
+			p.ProbeBodySHA256 = cap.MeteringBodies[pin.Model]
+			if !validWorkbenchDigest(p.ProbeBodySHA256) || p.MeteringImage && p.ProbeBodySHA256 != e.ImageProbeBodySHA256 ||
+				e.UsesInlineImages() != p.MeteringImage {
+				return nil, invalid
+			}
+			origin, _ := url.Parse(pin.UpstreamOrigin) // Already validated as a pinned origin.
+			switch e.UpstreamProtocol {
+			case workbenchResponsesProtocol:
+				p.WirePath = origin.Path + "/v1/responses"
+			case "chat-completions":
+				p.WirePath = origin.Path + model.ZTAPIWorkbenchChatPath
+			case workbenchMessagesProtocol:
+				p.WirePath = origin.Path + model.ZTAPIWorkbenchMessagesPath
+			}
+		}
+		if !p.ValidAt(time.Now()) {
+			return nil, invalid
+		}
+		result[pin.Model] = p
+	}
+	return result, nil
+}
+
 func (config workbenchPilotConfig) validMode() bool {
 	switch {
 	case config.Locked || config.LoginOnly:
@@ -160,6 +246,14 @@ func validWorkbenchDispatchBinding(pin WorkbenchAcceptanceModel) bool {
 	return u.Scheme == "https" || u.Scheme == "http" && ip != nil && ip.IsLoopback()
 }
 
+func validWorkbenchDigest(digest string) bool {
+	if len(digest) != 64 || strings.ToLower(digest) != digest || digest == strings.Repeat("0", 64) {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
+}
+
 func mountConfiguredWorkbenchPilot(r gin.IRouter) {
 	path := strings.TrimSpace(os.Getenv(workbenchPilotConfigEnv))
 	if path == "" {
@@ -182,7 +276,7 @@ func workbenchPilotSchemaReady(db *gorm.DB) bool {
 		{&model.Token{}, []string{"WorkbenchOnly"}},
 		{&model.ZTAPIWorkbenchTask{}, []string{"ID", "UserID", "Model", "LimitQuota", "PilotBatchID"}},
 		{&model.ZTAPIRequestSettlement{}, []string{"WorkbenchTaskID", "WorkbenchBatchID", "WorkbenchStage",
-			"WorkbenchBodySHA256", "WorkbenchOutboundMax", "WorkbenchOutputMax"}},
+			"WorkbenchBodySHA256", "WorkbenchOutboundMax", "WorkbenchOutputMax", "WorkbenchMessages"}},
 		{&model.ZTAPIRequestAttempt{}, nil},
 		{&model.ZTAPISettlementFinalizationIntent{}, nil},
 		{&model.BalanceLedger{}, nil},
@@ -199,8 +293,14 @@ func workbenchPilotSchemaReady(db *gorm.DB) bool {
 	return true
 }
 
+func workbenchPilotWalletSchemaReady(db *gorm.DB) bool {
+	m := db.Migrator()
+	spend := &model.ZTAPIWorkbenchPilotSpend{}
+	return m.HasTable(spend) && m.HasColumn(spend, "PolicySHA256") && m.HasColumn(spend, "ClaimsJSON")
+}
+
 func readWorkbenchPilotFile(path string) (workbenchPilotConfig, error) {
-	const maxConfig = 32 << 10
+	const maxConfig = 64 << 10
 	var config workbenchPilotConfig
 	stat, err := os.Stat(path)
 	if err != nil || !stat.Mode().IsRegular() || stat.Size() > maxConfig {
@@ -227,7 +327,7 @@ func mountWorkbenchPilotFile(r gin.IRouter, path string) error {
 	if err != nil {
 		return err
 	}
-	if config.OpusBeta {
+	if config.OpusBeta || config.JointExecution {
 		return errors.New("stable workbench beta requires the dedicated service")
 	}
 	return mountWorkbenchPilotConfig(r, config)
@@ -256,7 +356,7 @@ func MountZTAPIWorkbenchDedicatedPilot(r gin.IRouter, path string, expectedUserI
 	if err != nil {
 		return err
 	}
-	if config.OpusBeta || config.AllActiveUsers || !config.DispatchEnabled || config.WalletCap == nil || config.FableCap != nil ||
+	if config.OpusBeta || config.JointExecution || config.AllActiveUsers || !config.DispatchEnabled || config.WalletCap == nil || config.FableCap != nil ||
 		len(config.UserIDs) != 1 || config.UserIDs[0] != expectedUserID ||
 		len(config.Models) != 1 || config.Models[0].Model != expectedModel ||
 		config.Models[0].CredentialSHA256 == strings.Repeat("0", 64) {
@@ -284,6 +384,9 @@ func MountZTAPIWorkbenchOpusBeta(r gin.IRouter, path string) error {
 	if err != nil {
 		return err
 	}
+	if config.JointExecution {
+		return mountWorkbenchPilotConfig(r, config)
+	}
 	if !config.OpusBeta || config.WalletCap != nil || config.FableCap != nil || len(config.Models) != 1 {
 		return errors.New("an explicit single-model workbench beta scope is required")
 	}
@@ -297,10 +400,16 @@ func MountZTAPIWorkbenchOpusBeta(r gin.IRouter, path string) error {
 }
 
 func mountWorkbenchPilotConfig(r gin.IRouter, config workbenchPilotConfig) error {
+	if config.RC39VisionMetering != nil {
+		return errors.New("RC39 vision metering requires its isolated listener")
+	}
+	if config.JointExecution && (!config.OpusBeta || config.FableCap != nil || config.AllActiveUsers && !validJointPlatformModels(config.Models)) {
+		return errors.New("joint execution requires the dedicated service and approved platform pins or explicit accounts")
+	}
 	if config.AllActiveUsers && (!config.OpusBeta || config.WalletCap != nil || config.FableCap != nil) {
 		return errors.New("platform account scope requires dedicated workbench beta without a test budget")
 	}
-	p, err := newWorkbenchAccountPolicy(config.WorkbenchAcceptanceConfig, config.AllActiveUsers)
+	p, err := newWorkbenchPolicy(config.WorkbenchAcceptanceConfig, config.AllActiveUsers, config.JointExecution)
 	if err != nil {
 		return err
 	}
@@ -314,53 +423,108 @@ func mountWorkbenchPilotConfig(r gin.IRouter, config workbenchPilotConfig) error
 	if !workbenchPilotSchemaReady(model.DB) {
 		return errors.New("workbench pilot schema unavailable")
 	}
-	fable, err := config.fablePolicy()
+	var fable model.ZTAPIWorkbenchPilotPolicy
+	if config.JointExecution {
+		p.jointCaps, err = config.jointWalletPolicies()
+	} else {
+		fable, err = config.fablePolicy()
+	}
 	if err != nil {
 		return err
 	}
-	if fable.BatchID != "" {
-		m := model.DB.Migrator()
-		spend := &model.ZTAPIWorkbenchPilotSpend{}
-		if !m.HasTable(spend) || !m.HasColumn(spend, "PolicySHA256") || !m.HasColumn(spend, "ClaimsJSON") {
-			return errors.New("workbench pilot wallet cap schema unavailable")
-		}
+	if (fable.BatchID != "" || len(p.jointCaps) != 0) && !workbenchPilotWalletSchemaReady(model.DB) {
+		return errors.New("workbench pilot wallet cap schema unavailable")
 	}
 	mountWorkbenchFirstPartyPilot(r, config, p, fable)
 	return nil
 }
 
 func mountWorkbenchFirstPartyPilot(r gin.IRouter, config workbenchPilotConfig, p workbenchAcceptancePolicy, fable model.ZTAPIWorkbenchPilotPolicy) {
+	p.generationControls = config.DispatchEnabled && !config.ReadOnly && !config.DrainOnly && p.followsWorkbenchPublication()
+	walletReady := func() bool {
+		now := time.Now()
+		if fable.BatchID != "" && !fable.ValidAt(now) {
+			return false
+		}
+		for _, policy := range p.jointCaps {
+			if !policy.ValidAt(now) {
+				return false
+			}
+		}
+		return true
+	}
 	if fable.PublicModel != "" {
 		p.messagesChannelType = constant.ChannelTypeAnthropic
 		if fable.ExpectedUpstreamPath() == model.ZTAPIWorkbenchChatPath {
 			p.messagesChannelType = constant.ChannelTypeOpenAI
 		}
 	}
-	if config.OpusBeta {
+	if config.OpusBeta && !config.JointExecution {
 		p.messagesChannelType = constant.ChannelTypeOpenAI
 	}
 	r.GET("/.well-known/ztapi-workbench", workbenchPilotNoStore, func(c *gin.Context) {
 		manifest := gin.H{"protocol": "ztapi-workbench-first-party-v1", "budget": "wire-bound-v1",
 			"dispatch": "enabled", "account_routes": "workbench-v1"}
-		if config.ReadOnly || config.DrainOnly || fable.BatchID != "" && !fable.ValidAt(time.Now()) {
+		if config.ReadOnly || config.DrainOnly || config.JointExecution && len(p.models) == 0 ||
+			!walletReady() {
 			manifest["dispatch"] = "locked"
+		} else if config.DispatchEnabled {
+			manifest["stream"] = workbenchProvisionalStream
+			if (p.jointExecution || p.messagesChannelType == 0) && workbenchStreamResumeEnabled() {
+				manifest["stream_resume"] = service.ZTAPIWorkbenchStreamResumeCapability
+			}
+			if (p.jointExecution || p.messagesChannelType != 0) && service.ZTAPIWorkbenchMessagesStreamResumeEnabled() {
+				manifest["messages_stream_resume"] = service.ZTAPIWorkbenchStreamResumeCapability
+			}
+			if workbenchRC41CBudgetAffinityEnabled() {
+				manifest["parent_budget"] = service.ZTAPIWorkbenchParentBudgetCapability
+				manifest["channel_affinity"] = service.ZTAPIWorkbenchChannelAffinityCapability
+			}
+			if workbenchRC45ZkSyncEnabled() {
+				manifest["zk_sync"] = "slot-v1"
+			}
 		}
 		if config.ReadOnly {
 			manifest["auth"] = "enabled"
 		}
-		if p.messagesChannelType != 0 {
+		if manifest["dispatch"] == "enabled" && config.TaskLimitQuota > 500000 {
+			manifest["task_limit_quota"] = config.TaskLimitQuota
+			if p.followsWorkbenchPublication() {
+				manifest["task_key_ttl_seconds"] = 10800
+				manifest["messages_tool_limit"] = 192
+			}
+		}
+		if p.messagesChannelType != 0 || p.jointExecution {
 			manifest["messages"] = "wire-bound-v1"
 		}
-		c.JSON(http.StatusOK, manifest)
+		if p.jointExecution {
+			manifest["responses"] = "wire-bound-v1"
+		}
+		if p.generationControls && manifest["dispatch"] == "enabled" {
+			manifest["generation_controls"] = workbenchV1GenerationControls(p.models)
+		}
+		renderWorkbenchV1Manifest(c, manifest)
 	})
 	account := r.Group("/api/workbench", workbenchPilotNoStore, middleware.RouteTag("api"),
 		middleware.ZTAPIAdminHostGate(), middleware.GlobalAPIRateLimit(), middleware.ZTAPIUserAuth(), p.accountGate)
 	account.GET("/self", p.accountSnapshot)
-	account.GET("/models", p.accountCatalog(config.DrainOnly, !config.ReadOnly))
+	account.GET("/models", p.accountCatalog(config.DrainOnly, !config.ReadOnly, os.Getenv("ZTAPI_WORKBENCH_MARKET_HEALTH") != "false"))
+	if workbenchRC45ZkSyncEnabled() {
+		account.GET("/zk-sync/slot", controller.GetZTAPIWorkbenchZkSyncSlot)
+		if !config.ReadOnly {
+			account.PUT("/zk-sync/slot", middleware.CriticalRateLimit(), func(c *gin.Context) {
+				if config.DrainOnly {
+					workbenchPilotUnavailable(c)
+					return
+				}
+				controller.PutZTAPIWorkbenchZkSyncSlot(c)
+			})
+		}
+	}
 	budget := r.Group("", workbenchPilotNoStore, middleware.RouteTag("relay"), middleware.GlobalAPIRateLimit(), middleware.BodyStorageCleanup())
 	if config.ReadOnly {
 		account.POST("/keys", workbenchPilotUnavailable)
-		for _, path := range []string{"/reserve", "/responses", "/release"} {
+		for _, path := range []string{"/reserve", "/responses", "/responses/subscribe", "/responses/cancel", "/messages/subscribe", "/messages/cancel", "/release"} {
 			budget.POST("/__workbench_budget"+path, workbenchPilotUnavailable)
 		}
 		if config.OpusBeta {
@@ -370,36 +534,46 @@ func mountWorkbenchFirstPartyPilot(r gin.IRouter, config workbenchPilotConfig, p
 		return
 	}
 	account.POST("/keys", middleware.CriticalRateLimit(), func(c *gin.Context) {
-		if config.DrainOnly || fable.BatchID != "" && !fable.ValidAt(time.Now()) {
+		if config.DrainOnly || !walletReady() {
 			workbenchPilotUnavailable(c)
 			return
 		}
 		p.createTaskKey(c)
 	})
-	keys := account.Group("/keys/:id", p.taskKeyGate)
-	keys.GET("", controller.GetToken)
-	keys.DELETE("", controller.DeleteToken)
+	account.GET("/keys/:id", p.taskKeyGate, controller.GetToken)
+	account.DELETE("/keys/:id", controller.RevokeWorkbenchTaskKey)
 	gate := func(c *gin.Context) {
-		if config.DrainOnly && c.FullPath() != "/__workbench_budget/release" {
+		if config.DrainOnly && !isWorkbenchDrainRoute(c.FullPath()) {
 			c.AbortWithStatus(http.StatusServiceUnavailable)
 			return
 		}
-		if fable.BatchID != "" && c.FullPath() != "/__workbench_budget/release" && !fable.ValidAt(time.Now()) {
+		if fable.BatchID != "" && !isWorkbenchDrainRoute(c.FullPath()) && !fable.ValidAt(time.Now()) {
 			workbenchPilotUnavailable(c)
 			return
 		}
 		if fable.BatchID != "" {
 			service.BindZTAPIWorkbenchPilotPolicy(c, fable)
 		}
-		if config.OpusBeta {
+		if config.OpusBeta && !p.jointExecution {
 			service.BindZTAPIWorkbenchOpusBeta(c)
 		}
 		p.dispatchGate(c)
 	}
-	if p.messagesChannelType != 0 {
+	if p.jointExecution {
+		group := budget.Group("/__workbench_budget", middleware.WorkbenchTokenAuth(), gate)
+		group.POST("/release", controller.ReleaseZTAPIWorkbench)
+		mountWorkbenchResponsesEndpoints(group, config.TaskLimitQuota, p.selectedChannelGate)
+		mountWorkbenchMessagesEndpoints(group, config.TaskLimitQuota, p.selectedChannelGate)
+	} else if p.messagesChannelType != 0 {
 		mountWorkbenchMessagesRoutes(budget, config.TaskLimitQuota, gate, p.selectedChannelGate)
 	} else {
 		mountWorkbenchBudgetRoutesWithSelection(budget, config.TaskLimitQuota, []gin.HandlerFunc{gate}, p.selectedChannelGate)
+		if config.DrainOnly {
+			group := budget.Group("/__workbench_budget", middleware.WorkbenchTokenAuth(), gate)
+			group.POST("/messages/reserve", workbenchPilotUnavailable)
+			group.POST("/messages", workbenchPilotUnavailable)
+			mountWorkbenchMessagesDrainEndpoints(group)
+		}
 	}
 }
 

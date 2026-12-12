@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +24,15 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 	}
 	session.mu.Lock()
 	frozenJSON := session.row.PriceSnapshotJSON
+	channel := 0
+	if session.attempt != nil {
+		channel = session.attempt.ChannelID
+	}
+	authorizedImage := session.row.WorkbenchTaskID != "" && session.row.Dispatched &&
+		session.workbenchImage != nil && session.workbenchImage.dispatchedPath != "" &&
+		session.workbenchImage.authorized.ImageCount > 0 && session.workbenchExecution.UsesInlineImages() &&
+		session.attempt != nil && session.attempt.Attempt == 1 && session.workbenchImage.dispatchedPath == session.attempt.Protocol &&
+		channel == session.workbenchExecution.PinnedChannelID
 	session.mu.Unlock()
 	var snapshot relaycommon.ZTAPIPublicationSnapshot
 	if err := common.UnmarshalJsonStr(frozenJSON, &snapshot); err != nil {
@@ -37,7 +48,12 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 		_ = pendZTAPIBilling(info, usage, []string{"token_tier_invalid"}, check)
 		return true
 	}
-	check := relaycommon.ValidateZTAPIUsageDimensions(c, ztapiUsageValidationInfo(info, selected), usage)
+	validate := relaycommon.ValidateZTAPIUsageDimensions
+	if authorizedImage && snapshot.ImageRatio == 1 && slices.Contains(snapshot.AllowedChannelIDs, channel) &&
+		workbenchImageTokenPricing(&snapshot) && workbenchImageTokenPricing(selected) {
+		validate = relaycommon.ValidateZTAPIWorkbenchSamePriceImageUsageDimensions
+	}
+	check := validate(c, ztapiUsageValidationInfo(info, selected), usage)
 	if check.Pending {
 		missing := append(append([]string{}, check.MissingDimensions...), check.InvalidDimensions...)
 		if check.UsageMissing {
@@ -48,7 +64,7 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 		}
 		return true
 	}
-	quota, dims, err := calculateZTAPIChargeDimensions(check)
+	quota, dims, err := calculateZTAPIFrozenCharge(&snapshot, channel, check)
 	if err != nil {
 		logger.LogError(c, "managed charge calculation requires reconciliation: "+err.Error())
 		_ = pendZTAPIBilling(info, usage, []string{"charge_calculation_invalid"}, check)
@@ -100,6 +116,28 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 			return true
 		}
 	}
+	if err := persistWorkbenchSSEReceipt(session, info.StreamStatus); err != nil {
+		pending, pendingErr := pendBeforeIntent("dispatch_evidence_missing")
+		if pendingErr == nil {
+			session.row = pending
+		} else {
+			logger.LogError(c, "workbench stream evidence persistence failed")
+		}
+		return true
+	}
+	if session.workbenchImage != nil {
+		var attempt model.ZTAPIRequestAttempt
+		err := model.DB.Where("settlement_id = ? AND attempt = ? AND channel_id = ?", session.row.ID, 1, session.attempt.ChannelID).Take(&attempt).Error
+		if reason := workbenchImagePendingReason(session.row.ReservedQuota, int64(quota), attempt, err); reason != "" {
+			pending, err := pendBeforeIntent(reason)
+			if err == nil {
+				session.row = pending
+			} else {
+				logger.LogError(c, "workbench image settlement evidence persistence failed: "+err.Error())
+			}
+			return true
+		}
+	}
 	otherInfo := map[string]any{"billing_source": "wallet", "billing_status": "settled", "billing_dimensions": check.Dimensions, "publication_version": snapshot.Version, "price_source_version": snapshot.PriceSourceVersion, "usage_semantic": check.UsageSemantic}
 	if evidence := ztapiMeteringSnapshot(info, usage); evidence != nil {
 		otherInfo["ztapi_metering_evidence"] = evidence
@@ -115,7 +153,8 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 		elapsed = max(0, int(time.Since(info.StartTime).Seconds()))
 	}
 	logEntry := model.Log{UserId: info.UserId, TokenId: info.TokenId, RequestId: info.RequestId, ChannelId: session.attempt.ChannelID, ModelName: info.OriginModelName, Type: model.LogTypeConsume, Quota: quota, PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens, CreatedAt: time.Now().Unix(), Username: c.GetString("username"), TokenName: c.GetString("token_name"), IsStream: info.IsStream, Group: info.UsingGroup, UseTime: elapsed, Other: string(other)}
-	row, err := model.FinalizeZTAPIRequestSettlementWithEvidence(session.row.OperationID, int64(quota), string(rawUsage), string(rawDimensions), model.ZTAPISettlementEvidence{FinalAttempt: session.attempt.Attempt, ConsumeLog: logEntry})
+	row, err := model.FinalizeZTAPIRequestSettlementWithEvidence(session.row.OperationID, int64(quota), string(rawUsage), string(rawDimensions),
+		model.ZTAPISettlementEvidence{FinalAttempt: session.attempt.Attempt, ConsumeLog: logEntry, PrivateUpstreamRequestID: session.workbenchSSEReceipt != nil})
 	if err != nil {
 		logger.LogError(c, fmt.Sprintf("managed settlement failed request=%s: %v", info.RequestId, err))
 		// An existing intent requires byte-identical usage for its durable retry.
@@ -137,6 +176,16 @@ func postZTAPIDurableTextQuota(c *gin.Context, info *relaycommon.RelayInfo, usag
 		logger.LogError(c, "managed billing log delivery deferred: "+err.Error())
 	}
 	return true
+}
+
+func workbenchImagePendingReason(reserved, actual int64, attempt model.ZTAPIRequestAttempt, readErr error) string {
+	if readErr != nil || attempt.HTTPStatus != http.StatusOK || !safeUpstreamRequestID(attempt.UpstreamRequestID) {
+		return "dispatch_evidence_missing"
+	}
+	if actual > reserved {
+		return "workbench_wallet_cap_exceeded"
+	}
+	return ""
 }
 
 // ztapiClientUserAgentLimit bounds the client-supplied User-Agent kept in logs.

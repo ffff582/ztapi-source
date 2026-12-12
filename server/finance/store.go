@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"os"
 	"reflect"
 	"regexp"
 	"strings"
@@ -68,6 +69,12 @@ func NewStore(db *gorm.DB) (*Store, error) {
 	}
 	return &Store{db: db}, nil
 }
+
+func validVerificationTestCostIdentity(c *TestCost) bool {
+	return c != nil && c.VerificationID > 0 && c.RequestID == fmt.Sprintf("verification:%d", c.VerificationID) &&
+		c.Attempt == 1 && c.ChannelID > 0 && (c.Purpose == "" || c.Purpose == "management_test")
+}
+
 func validateSubmission(in Submission, now time.Time) error {
 	if len(in.IdempotencyKey) < 8 || len(in.IdempotencyKey) > 128 || strings.TrimSpace(in.IdempotencyKey) != in.IdempotencyKey {
 		return ErrInvalid
@@ -122,6 +129,9 @@ func validateSubmission(in Submission, now time.Time) error {
 	case "test_cost":
 		c := in.TestCost
 		if c == nil || in.Funding != nil || in.Cost != nil || len(c.RequestID) == 0 || len(c.RequestID) > 128 || strings.TrimSpace(c.RequestID) != c.RequestID || c.Attempt <= 0 || c.ChannelID <= 0 || in.Ref != fmt.Sprintf("test:%s:%d:%d", c.RequestID, c.Attempt, c.ChannelID) {
+			return ErrInvalid
+		}
+		if c.VerificationID < 0 || c.VerificationID > 0 && !validVerificationTestCostIdentity(c) {
 			return ErrInvalid
 		}
 		if validateInternalCostPurpose(c) != nil {
@@ -234,6 +244,10 @@ func (s *Store) Append(ctx context.Context, in Submission, operator int, now tim
 	if e := validateSubmission(in, now); e != nil {
 		return Fact{}, e
 	}
+	if c := in.DirectCost; c != nil && c.Diagnostic != nil && in.PreviousID == 0 &&
+		(c.Coverage != "unknown" || os.Getenv(directDiagnosticApprovalEnv) != directDiagnosticDigest(c)) {
+		return Fact{}, ErrInvalid
+	}
 	var payload any = in.Funding
 	if in.Kind == "cost" {
 		payload = in.Cost
@@ -286,9 +300,35 @@ func (s *Store) Append(ctx context.Context, in Submission, operator int, now tim
 		if latest.ID != in.PreviousID {
 			return ErrConflict
 		}
+		if latest.ID != 0 && in.Kind == "direct_cost" {
+			var previous DirectCost
+			if common.UnmarshalJsonStr(latest.Payload, &previous) != nil ||
+				(previous.Diagnostic == nil) != (in.DirectCost.Diagnostic == nil) {
+				return ErrConflict
+			}
+			if previous.Diagnostic != nil {
+				if directDiagnosticDigest(&previous) != directDiagnosticDigest(in.DirectCost) {
+					return ErrConflict
+				}
+				var row factRecord
+				monthRef := fmt.Sprintf("%s:%d", in.DirectCost.OccurredAt.In(shanghai).Format("2006-01"), in.DirectCost.ChannelID)
+				err = tx.Where("kind = ? AND ref = ?", "cost", monthRef).Order("id DESC").Take(&row).Error
+				if errors.Is(err, gorm.ErrRecordNotFound) || err == nil && row.ID != in.DirectCost.MonthCostFactID {
+					return ErrConflict
+				}
+				if err != nil {
+					return err
+				}
+				var invoice Cost
+				if common.UnmarshalJsonStr(row.Payload, &invoice) != nil || !directDiagnosticCoverageMatches(in.DirectCost, &invoice) {
+					return ErrConflict
+				}
+			}
+		}
 		if latest.ID != 0 && in.Kind == "test_cost" {
 			var previous TestCost
 			if common.UnmarshalJsonStr(latest.Payload, &previous) != nil ||
+				previous.VerificationID != in.TestCost.VerificationID ||
 				(previous.Purpose == customerServicePurpose) != (in.TestCost.Purpose == customerServicePurpose) {
 				return ErrConflict
 			}

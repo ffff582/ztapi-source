@@ -1,6 +1,8 @@
 package service
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,6 +18,97 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestZTAPIWorkbenchReasoningRequiresDeepSeekPin(t *testing.T) {
+	const input = `[{"role":"user","content":"fixture"},{"type":"reasoning","content":[{"type":"reasoning_text","text":"private fixture"}]}]`
+	wire := func(alias, input string) []byte {
+		return []byte(`{"model":"` + alias + `","input":` + input + `,"stream":true,"store":false,"max_output_tokens":1024}`)
+	}
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/__workbench_budget/reserve", nil)
+	price := &relaycommon.ZTAPIPublicationSnapshot{PublicName: model.ZTAPIWorkbenchDeepSeekModel, SourceModel: model.ZTAPIWorkbenchDeepSeekSource,
+		PriceSourceID: 1, PriceSourceVersion: 2, AllowedChannelIDs: []int{2}}
+	deepSeekWire := wire(price.PublicName, input)
+	_, err := ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, price)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+	pin := model.ZTAPIWorkbenchExecution{Role: "project", ClientProtocol: "responses", UpstreamProtocol: "responses",
+		SourceModel: price.SourceModel, UpstreamModel: price.SourceModel, PriceSourceID: 1, PriceSourceVersion: 2}
+	baseCtx := ctx.Request.Context()
+	ctx.Request = ctx.Request.WithContext(model.WithZTAPIWorkbenchExecution(baseCtx, pin))
+	output, err := ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, price)
+	require.NoError(t, err)
+	require.Equal(t, 1024, output)
+	wrongPrice := price.Clone()
+	wrongPrice.PriceSourceVersion++
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, wrongPrice)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+	wrongPrice = price.Clone()
+	wrongPrice.AllowedChannelIDs = []int{2, 4}
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, wrongPrice)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+	gpt := price.Clone()
+	gpt.PublicName, gpt.SourceModel = "zt-gpt-6.1-sol", "gpt-6.1-sol"
+	gptPin := pin
+	gptPin.SourceModel, gptPin.UpstreamModel = gpt.SourceModel, "gpt-6.1-sol-hc"
+	ctx.Request = ctx.Request.WithContext(model.WithZTAPIWorkbenchExecution(baseCtx, gptPin))
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, wire(gpt.PublicName, input), gpt)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, wire(gpt.PublicName, `"standard GPT request"`), gpt)
+	require.NoError(t, err)
+	ctx.Request = ctx.Request.WithContext(model.WithZTAPIWorkbenchExecution(baseCtx, pin))
+	BindZTAPIWorkbenchPilotPolicy(ctx, model.ZTAPIWorkbenchPilotPolicy{Native: true, MeteringSample: true})
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, price)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+	pin.UpstreamProtocol = "chat-completions"
+	ctx.Request = ctx.Request.WithContext(model.WithZTAPIWorkbenchExecution(baseCtx, pin))
+	BindZTAPIWorkbenchPilotPolicy(ctx, model.ZTAPIWorkbenchPilotPolicy{Native: true})
+	_, err = ZTAPIWorkbenchPinnedResponsesWireOutput(ctx, deepSeekWire, price)
+	require.ErrorIs(t, err, model.ErrZTAPISettlementInvalid)
+}
+
+func TestZTAPIWorkbenchDeepSeekOutboundBindsInputAndDedicatedRoute(t *testing.T) {
+	const input = `[{"type":"reasoning", "content":[{"type":"reasoning_text","text":"first <&>"}]}]`
+	const body = `{"model":"deepseek-v4-pro","input":` + input + `,"stream":true,"store":false,"max_output_tokens":1024}`
+	const origin = model.ZTAPIWorkbenchDeepSeekOrigin
+	const endpoint = origin + "/v1/responses"
+	row := &model.ZTAPIRequestSettlement{PublicModel: model.ZTAPIWorkbenchDeepSeekModel, WorkbenchTaskID: "fixture",
+		WorkbenchOutboundMax: 4096, WorkbenchOutputMax: 1024}
+	info := &relaycommon.RelayInfo{
+		Billing:     &ztapiDurableBilling{row: row, workbenchNativeDeepSeek: true, workbenchDeepSeekInput: json.RawMessage(input)},
+		RelayFormat: types.RelayFormatOpenAIResponses,
+		ZTAPIPublicationSnapshot: &relaycommon.ZTAPIPublicationSnapshot{PublicName: row.PublicModel, SourceModel: model.ZTAPIWorkbenchDeepSeekSource,
+			AllowedChannelIDs: []int{model.ZTAPIWorkbenchDeepSeekChannel}},
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 2, ChannelType: constant.ChannelTypeOpenAI,
+			ChannelBaseUrl: origin, UpstreamModelName: model.ZTAPIWorkbenchDeepSeekSource},
+	}
+	for _, tc := range []struct {
+		name, base, url, wire string
+		channel               int
+		want                  error
+	}{
+		{"exact", origin, endpoint, body, 2, nil},
+		{"changed reasoning", origin, endpoint, strings.Replace(body, "first", "other", 1), 2, model.ErrZTAPISettlementConflict},
+		{"removed reasoning", origin, endpoint, strings.Replace(body, input, `"fixture"`, 1), 2, model.ErrZTAPISettlementConflict},
+		{"wrong channel", origin, endpoint, body, 4, model.ErrZTAPISettlementConflict},
+		{"wrong origin", "https://other.invalid/hub", "https://other.invalid/hub/v1/responses", body, 2, model.ErrZTAPISettlementConflict},
+		{"wrong path", "https://ai.yunxinapi.com", "https://ai.yunxinapi.com/v1/responses", body, 2, model.ErrZTAPISettlementConflict},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info.ChannelBaseUrl, info.ChannelId = tc.base, tc.channel
+			req := httptest.NewRequest(http.MethodPost, tc.url, strings.NewReader(tc.wire))
+			req.Header.Set("Content-Type", "application/json")
+			err := CheckZTAPIWorkbenchOutbound(info, req)
+			if tc.want != nil {
+				require.ErrorIs(t, err, tc.want)
+				return
+			}
+			require.NoError(t, err)
+			out, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.Equal(t, body, string(out))
+		})
+	}
+}
 
 func TestZTAPIWorkbenchHubOutboundKeepsExactBinding(t *testing.T) {
 	const source, mapped = "claude-opus-5-5", "claude-opus-5-5-hc"
@@ -56,6 +149,49 @@ func TestZTAPIWorkbenchHubOutboundKeepsExactBinding(t *testing.T) {
 				require.NoError(t, err)
 			} else {
 				require.Error(t, err)
+			}
+		})
+	}
+}
+
+func TestZTAPIWorkbenchKimiOutboundIsPinnedAndTextOnly(t *testing.T) {
+	const origin = "https://ai.yunxinapi.com/hub"
+	const source, public, path = "kimi-k2.7-code", "zt-kimi-k2.7-code", "/hub/v1/chat/completions"
+	const wire = `{"model":"kimi-k2.7-code","messages":[{"role":"user","content":"fixture"},{"role":"assistant","content":null,"tool_calls":[{"type":"function","id":"call_fixture","function":{"name":"read_fixture","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_fixture","content":"local result"}],"stream":true,"stream_options":{"include_usage":true},"max_tokens":1024,"tools":[{"type":"function","function":{"name":"read_fixture","parameters":{"type":"object"}}}]}`
+	for _, tc := range []struct {
+		name, body string
+		channel    int
+		pilot      bool
+		want       error
+	}{
+		{"pinned tool history", wire, 2, true, nil},
+		{"missing cap", wire, 2, false, model.ErrZTAPISettlementInvalid},
+		{"wrong channel", wire, 8, true, model.ErrZTAPISettlementInvalid},
+		{"forged tool result", strings.Replace(wire, `"tool_call_id":"call_fixture"`, `"tool_call_id":"call_other"`, 1), 2, true, model.ErrZTAPISettlementInvalid},
+		{"hosted tool", strings.Replace(wire, `"tools":[{"type":"function"`, `"tools":[{"type":"web_search"`, 1), 2, true, model.ErrZTAPISettlementInvalid},
+		{"no usage", strings.Replace(wire, `"include_usage":true`, `"include_usage":false`, 1), 2, true, model.ErrZTAPISettlementInvalid},
+		{"over output", strings.Replace(wire, `"max_tokens":1024`, `"max_tokens":1025`, 1), 2, true, model.ErrZTAPIWorkbenchBudget},
+		{"over wire", wire + strings.Repeat(" ", 1100), 2, true, model.ErrZTAPIWorkbenchBudget},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := &model.ZTAPIRequestSettlement{WorkbenchTaskID: "fixture-task", UserID: 12,
+				PublicModel: public, WorkbenchOutputMax: 1024, WorkbenchOutboundMax: 1024}
+			billing := &ztapiDurableBilling{row: row}
+			if tc.pilot {
+				billing.pilot = model.ZTAPIWorkbenchPilotPolicy{BatchID: "fixture-batch", Native: true, MeteringSample: true, UserID: row.UserID,
+					ChannelID: 2, PublicModel: public, UpstreamModel: source, WirePath: path}
+			}
+			info := &relaycommon.RelayInfo{Billing: billing, RelayFormat: types.RelayFormatOpenAIResponses,
+				ZTAPIPublicationSnapshot: &relaycommon.ZTAPIPublicationSnapshot{SourceModel: source, PublicName: public, AllowedChannelIDs: []int{2}},
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelId: tc.channel, ChannelType: constant.ChannelTypeOpenAI,
+					ChannelBaseUrl: origin, UpstreamModelName: source}}
+			req := httptest.NewRequest(http.MethodPost, "https://ai.yunxinapi.com"+path, strings.NewReader(tc.body))
+			req.Header.Set("Content-Type", "application/json")
+			err := CheckZTAPIWorkbenchOutbound(info, req)
+			if tc.want == nil {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, tc.want)
 			}
 		})
 	}
