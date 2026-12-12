@@ -50,7 +50,7 @@ func SanitizeZTAPIUsageIntegrityReasons(reasons []string) []string {
 	var safe []string
 	for _, allowed := range []string{
 		"usage_invalid_json", "usage_invalid_type", "usage_invalid_quantity", "usage_incomplete",
-		"usage_unsupported_cache_field", "usage_missing_cache_split", "usage_missing_token_counts",
+		"usage_unsupported_cache_field", "usage_unsupported_server_tool_charge", "usage_missing_cache_split", "usage_missing_token_counts",
 		"usage_alias_conflict", "usage_total_mismatch", "usage_semantic_conflict", "usage_snapshot_conflict",
 	} {
 		for _, reason := range reasons {
